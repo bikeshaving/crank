@@ -12,10 +12,10 @@ const ACCEPT = "import.meta.hot.accept()";
 
 test("a module which only exports components accepts its own replacement", () => {
 	const code = transform(
-		`export function Page() { return null; }
-export const Card = () => null;
+		`export function Page() { return <p />; }
+export const Card = () => <p />;
 function helper() {}
-export default function Root() { return null; }`,
+export default function Root() { return <p />; }`,
 		options,
 	).code;
 	expect(code).toContain(ACCEPT);
@@ -30,9 +30,11 @@ test("a module which exports anything else does not", () => {
 		'export * from "./other";',
 		'export {thing} from "./other";',
 		"export const Fancy = wrap(Page);",
+		// Named like a component, and called like a function.
+		"export function* Range(end: number) { for (let i = 0; i < end; i++) yield i; }",
 	]) {
 		const code = transform(
-			`export function Page() { return null; }\n${extra}`,
+			`export function Page() { return <p />; }\n${extra}`,
 			options,
 		).code;
 		expect(code).toContain("__hot.register");
@@ -49,19 +51,33 @@ function* numbers() { for (;;) { yield 1; } }`;
 
 test("what is registered", () => {
 	const code = transform(
-		`export function Page() { return null; }
-export const Card = () => null;
-export const Row = function* () { for (;;) { yield null; } };
-export function lower() { return null; }
+		`export function Page() { return <p />; }
+export const Card = () => <p />;
+export const Row = function* (this: any) { for ({} of this) { yield null; } };
+export const Later = function* (props: any, ctx: any) { for (props of ctx) { yield null; } };
+export const Refresher = function () { this.refresh(); return null; };
+export const Tagged = () => jsx\`<p />\`;
+export function lower() { return <p />; }
 export const Fancy = wrap(Page);
 export class Model {}
-function outer() { function Inner() { return null; } return Inner; }`,
+export function* Range(end: number) { for (let i = 0; i < end; i++) yield i; }
+export function Format(value: number) { return "v" + value; }
+export const Nested = () => function () { return this; };
+function outer() { function Inner() { return <p />; } return Inner; }`,
 		options,
 	).code;
 	const registered = [
 		...code.matchAll(/register\("mod\.tsx#(\w+)", "(\w+)"/g),
 	].map((match) => `${match[1]}:${match[2]}`);
-	expect(registered.sort()).toEqual(["Card:fn", "Page:fn", "Row:gen"]);
+	// A name is not enough: a component uses `this`, or makes elements.
+	expect(registered.sort()).toEqual([
+		"Card:fn",
+		"Later:gen",
+		"Page:fn",
+		"Refresher:fn",
+		"Row:gen",
+		"Tagged:fn",
+	]);
 });
 
 test("the variables which a view can reach", () => {
@@ -258,10 +274,10 @@ export const Boxed = wrap(Counter);
 
 test("a default export without a name is registered", () => {
 	for (const source of [
-		"export default function () { return null; }",
+		"export default function () { return <p />; }",
 		"export default function* (this: any) { for ({} of this) { yield null; } }",
-		"export default async function () { return null; }",
-		"export default () => null;",
+		"export default async function () { return <p />; }",
+		"export default () => <p />;",
 		"export default function* (this: any) { for ({} of this) yield null; }",
 	]) {
 		const code = transform(source, options).code;

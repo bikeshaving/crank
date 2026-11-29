@@ -12,7 +12,7 @@ test("an export is the same function after every kind of edit", async () => {
 	const third = await s.load(
 		gen({setup: "const k = 1;", view: "yield <b>{n}</b>;"}),
 	);
-	const fourth = await s.load("export function Counter() { return null; }");
+	const fourth = await s.load("export function Counter() { return <p />; }");
 	expect(second.Counter).toBe(first.Counter);
 	expect(third.Counter).toBe(first.Counter);
 	expect(fourth.Counter).toBe(first.Counter);

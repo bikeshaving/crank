@@ -149,7 +149,7 @@ export async function* Counter(this: Context, {name}: any) {
 	expect(s.h.log).toEqual(["setup", "cleanup"]);
 });
 
-test("a generator which is not a component", async () => {
+test("a function which is named like a component and is not one", async () => {
 	const s = scenario();
 	const source = (step: number) => `
 export function* Range(start: number, end: number) {
@@ -163,8 +163,12 @@ export function Format(value: number) {
 	const {Range, Format} = await s.load(source(1));
 	expect([...Range(1, 4)]).toEqual([1, 2, 3]);
 	expect(Format(1)).toBe("v1:1");
+	// Neither uses \`this\` or makes elements, so the module is as it was
+	// written, and a new module has new functions.
+	expect(s.code).not.toContain("__hot");
 	const next = await s.load(source(2));
-	expect(next.Range).toBe(Range);
-	expect([...Range(1, 6)]).toEqual([1, 3, 5]);
-	expect(Format(1)).toBe("v2:1");
+	expect(next.Range).not.toBe(Range);
+	expect([...next.Range(1, 6)]).toEqual([1, 3, 5]);
+	expect(next.Format(1)).toBe("v2:1");
+	expect(Format(1)).toBe("v1:1");
 });
