@@ -128,6 +128,49 @@ function getKind(fn: ts.Node): string {
 	return getModifier(fn, ts.SyntaxKind.AsyncKeyword) ? "agen" : "gen";
 }
 
+// The tags of the templates which make elements.
+const TEMPLATE_TAGS = new Set(["jsx", "html"]);
+
+/**
+ * Whether some code of a function says that it is a component: it uses
+ * `this`, or it makes elements.
+ */
+function usesCrank(node: ts.Node): boolean {
+	if (
+		node.kind === ts.SyntaxKind.ThisKeyword ||
+		ts.isJsxElement(node) ||
+		ts.isJsxSelfClosingElement(node) ||
+		ts.isJsxFragment(node) ||
+		(ts.isTaggedTemplateExpression(node) &&
+			ts.isIdentifier(node.tag) &&
+			TEMPLATE_TAGS.has(node.tag.text))
+	) {
+		return true;
+	} else if (
+		ts.isTypeNode(node) ||
+		ts.isFunctionDeclaration(node) ||
+		ts.isFunctionExpression(node) ||
+		ts.isClassLike(node)
+	) {
+		// These have a `this` of their own.
+		return false;
+	}
+
+	return !!ts.forEachChild(node, usesCrank);
+}
+
+/**
+ * Whether a function is a component. A function which is taken for one when
+ * it is not is the same function through every edit, and what called it
+ * would keep what the old one returned, so the name alone is not enough.
+ */
+function isComponent(fn: ts.FunctionLikeDeclaration): boolean {
+	return (
+		!!fn.body &&
+		((ts.isBlock(fn.body) && !!findLoop(fn.body, fn)) || usesCrank(fn.body))
+	);
+}
+
 function isLoop(node: ts.Node): node is ts.IterationStatement {
 	return (
 		ts.isForOfStatement(node) ||
@@ -729,7 +772,7 @@ export function compile(
 				continue;
 			} else if (!stmt.name) {
 				const keyword = getModifier(stmt, ts.SyntaxKind.DefaultKeyword);
-				if (keyword && ts.isFunctionDeclaration(stmt)) {
+				if (keyword && ts.isFunctionDeclaration(stmt) && isComponent(stmt)) {
 					// The declaration becomes an expression.
 					exported.add("default");
 					components.push({
@@ -752,7 +795,11 @@ export function compile(
 				exported.add(name);
 			}
 
-			if (ts.isFunctionDeclaration(stmt) && /^[A-Z]/.test(name)) {
+			if (
+				ts.isFunctionDeclaration(stmt) &&
+				/^[A-Z]/.test(name) &&
+				isComponent(stmt)
+			) {
 				bindings.set(name, {kind: "stable", node: stmt});
 				components.push({
 					name,
@@ -797,7 +844,11 @@ export function compile(
 				const name = decl.name.text;
 				const isFunction =
 					ts.isArrowFunction(init) || ts.isFunctionExpression(init);
-				if (isFunction && /^[A-Z]/.test(name)) {
+				if (
+					isFunction &&
+					/^[A-Z]/.test(name) &&
+					isComponent(init as ts.FunctionLikeDeclaration)
+				) {
 					bindings.set(name, {kind: "stable", node: decl});
 					components.push({
 						name,
@@ -844,7 +895,9 @@ export function compile(
 				exported.add(expression.text);
 			} else if (
 				!stmt.isExportEquals &&
-				(ts.isArrowFunction(expression) || ts.isFunctionExpression(expression))
+				(ts.isArrowFunction(expression) ||
+					ts.isFunctionExpression(expression)) &&
+				isComponent(expression)
 			) {
 				exported.add("default");
 				components.push({

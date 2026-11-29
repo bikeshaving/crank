@@ -77,10 +77,15 @@ compiles TypeScript and JSX.
 
 ## What it helps to know
 
-- A component is a function with a capitalized name at the top level of a
-  module, or a default export. What a call returns is not one, so
-  `const Fancy = withTheme(Card)` is evaluated again with its module like
-  any other const.
+- A component is a function at the top level of a module, with a
+  capitalized name or as the default export, which uses `this`, loops over
+  its second parameter, or makes elements with JSX or a `jsx` or `html`
+  template. A capitalized function which does none of these, such as
+  `Range(3)`, is an ordinary function. So is a function component which
+  only returns its children or a string: it works, and an edit to its
+  module starts what it renders again. What a call returns is not a
+  component either, so `const Fancy = withTheme(Card)` is evaluated again
+  with its module like any other const.
 - The loop of a generator component is the loop over its context:
   `for (props of this)`, or of its second parameter. An edit inside it keeps
   the state of the component. An edit anywhere else in it starts it again,
@@ -307,8 +312,11 @@ form, the position of a scroller, and the state of keyed components.
 - A class of a module is a new class in every evaluation of it, so a
   component whose setup uses one is started again by every edit to that
   module.
-- A setup which calls a component of another module, where that module only
-  exports components, is not started again when the component is edited.
+- A setup which calls a component of another module as a function, where
+  that module only exports components, is not started again when the
+  component is edited. A function which does not use `this` or make
+  elements is not a component, so this takes a component which is also
+  called by hand.
 - The debugger tests run in Chromium only, and nobody has looked at the
   panels of the developer tools.
 - With Vite, JSX which is compiled for React's development mode has props
