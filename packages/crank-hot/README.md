@@ -1,7 +1,8 @@
 # @b9g/crank-hot
 
-Hot reloading for [Crank](https://crank.js.org) components. Save a file, and
-the page takes the edit without loading again.
+Hot reloading for [Crank](https://crank.js.org) components. When you save a
+file, the page updates without reloading, and components keep their state
+where they can.
 
 ```tsx
 function* Counter(this: Context, {label}: {label: string}) {
@@ -9,24 +10,28 @@ function* Counter(this: Context, {label}: {label: string}) {
 	const onclick = () => this.refresh(() => count++);
 
 	for ({label} of this) {
-		// Edit anything in here, and `count` is still what it was.
+		// Edit anything in this loop and `count` keeps its value.
 		yield <button onclick={onclick}>{label}: {count}</button>;
 	}
 }
 ```
 
-It is experimental, and it is for development only. An app's own code does
-not change to use it.
+This package is experimental and for development only. You don't change
+your app's code to use it.
 
 ## What an edit does
 
-| The edit | What happens |
+In this README, a component **restarts** when it is unmounted and mounted
+again from scratch: its state is lost and its cleanups run. The page itself
+never reloads.
+
+| You edit | Result |
 | --- | --- |
-| Inside the props loop of a generator component | The component keeps its variables, its children, its DOM nodes, focus and what was typed, and renders the new code. |
-| A function component | It renders the new code, and everything under it is kept. |
-| Anywhere else in a generator component | That component starts again. Nothing above it or beside it does. |
-| A helper or a constant | It is used from the next render. A component which used it outside its loop starts again. |
-| Code which throws | The error is logged, and the page shows what it showed until the next edit. |
+| The body of a generator component's props loop | The component re-renders with the new code. Its variables, child components, DOM nodes, focus and input values are all kept. |
+| A function component | It re-renders with the new code. Its child components keep their state. |
+| Any other part of a generator component | That component restarts. Its parent and siblings are not affected. |
+| A helper function or a constant | The next render uses the new one. Components that used it outside their props loop restart. |
+| Code that throws when it renders | The error is logged and the page keeps showing the last successful render until your next edit. |
 
 ## Installing
 
@@ -34,9 +39,9 @@ not change to use it.
 npm install --save-dev @b9g/crank-hot typescript
 ```
 
-It needs `@b9g/crank` 0.7 or later, and TypeScript 5 or later. TypeScript's
-compiler is how a module is read, whether the module is TypeScript or
-JavaScript.
+Requires `@b9g/crank` 0.7 or later and TypeScript 5 or later. TypeScript is
+required even for JavaScript projects, because the transform uses its
+parser.
 
 ### Vite
 
@@ -57,7 +62,7 @@ plugins = ["@b9g/crank-hot/bun"]
 
 ### esbuild
 
-The build has to be a bundle in the `esm` format with an `outdir`, served by
+The build must be a bundle in `esm` format with an `outdir`, served by
 esbuild's own server.
 
 ```ts
@@ -75,10 +80,10 @@ await ctx.watch();
 await ctx.serve({servedir: "dist"});
 ```
 
-### Another development server
+### Other development servers
 
-A server which has `import.meta.hot` can call the transform itself. This is
-all the plugins for Vite and Bun do.
+Any server that supports `import.meta.hot` can call the transform directly.
+The Vite and Bun plugins do nothing more than this.
 
 ```ts
 import {transform} from "@b9g/crank-hot/transform";
@@ -86,138 +91,174 @@ import {transform} from "@b9g/crank-hot/transform";
 const {code, map} = transform(source, {id: "src/counter.tsx"});
 ```
 
-The code which comes back is in the language the source was in, so the
-transform goes before whatever compiles TypeScript and JSX. The only other
-option is `runtime`, the specifier which the code imports the runtime from,
-which is `"@b9g/crank-hot/runtime"` unless it is given.
+The transform does not compile anything: TypeScript and JSX in the source
+are still TypeScript and JSX in `code`. Run it before the step that compiles
+them.
+
+There is one optional setting, `runtime`. It is the module specifier that
+the output imports the runtime from, and it defaults to
+`"@b9g/crank-hot/runtime"`.
 
 Webpack and Rspack are not supported.
 
-## Writing components for it
+## How your code is treated
 
-Nothing has to be written differently, and these are the rules which decide
-what an edit does.
+You don't need to write components differently. These rules explain why a
+given edit keeps state or restarts a component.
 
-**A component** is a function at the top level of a module, with a
-capitalized name or as the default export, which does at least one of these:
+### What counts as a component
+
+A component is a top-level function that has a capitalized name, or is the
+default export, and does at least one of these:
 
 - uses `this`
-- loops over its second parameter: `for (props of ctx)`
-- makes elements, with JSX or with a `jsx` or `html` template
+- loops over its second parameter, as in `for (props of ctx)`
+- creates elements, with JSX or with a `jsx` or `html` tagged template
 
-A capitalized function which does none of them, such as a `Range(3)` which
-yields numbers, is an ordinary function. So is what a call returns:
-`const Fancy = withTheme(Card)` is evaluated again with its module, like any
-other const.
+A capitalized function that does none of these is treated as an ordinary
+function. An example is a `Range(3)` generator that yields numbers.
 
-**The loop** of a generator component is the loop over its context:
-`for (props of this)`, or the same loop over its second parameter. Edits
-inside it keep the component. A component which renders in some other loop,
-such as `while (true)`, works, and starts again with every edit to it.
+The result of a function call is not a component either. With
+`const Fancy = withTheme(Card)`, `Fancy` is created again each time its
+module is re-evaluated, so anything rendered through it restarts.
 
-**A module which exports only components** is replaced on its own. An edit
-to any other module also evaluates the modules which import it.
+### Which code keeps state when edited
 
-**The code outside the loop ran once**, with what its module had then, and
-kept what it made. So a component also starts again when something that code
-used is no longer what it was:
+In a generator component, only the body of the props loop can be edited
+without a restart. The props loop is `for (props of this)`, or the same loop
+over the component's second parameter.
 
-- A function of the same module which was edited, or which calls one which
-  was.
-- A const, a class, an import or a global which is a different value.
-- A variable of the module declared with `let`, and a module loaded with
-  `import()`. These always count as different, so a component which uses
-  either outside its loop starts again with every edit to its module.
+A component that renders in a different loop, such as `while (true)`, still
+works. Any edit to it restarts it.
 
-When a component starts again, `this.cleanup()` runs, as it does for any
-unmount.
+### Which modules are re-evaluated
+
+A module that exports only components is swapped by itself when you edit it.
+
+When you edit any other module, the modules that import it are re-evaluated
+too.
+
+### When code outside the props loop causes a restart
+
+The code outside the props loop runs once, when the component mounts. Any
+value it read at that time stays in the component's variables. If one of
+those values has since been replaced, the component would be holding a stale
+copy, so it restarts instead.
+
+A component restarts when the code outside its props loop uses any of these:
+
+- A function in the same module that you edited, or that calls a function
+  you edited.
+- A `const`, class, import or global that now holds a different value.
+- A module-level `let` variable, or a dynamic `import()`. Neither can be
+  compared, so they always count as changed, and the component restarts on
+  every edit to its module.
 
 ## Limits
 
-- **Only the page is reloaded.** Nothing here reloads a server. An app which
-  a server renders with the same components takes edits in the page only.
-- **A component with no elements of its own is not seen as one.** A function
-  component which only returns its children, or a string, still renders. An
-  edit to its module starts what it renders again.
-- **Classes are new with every edit.** Every evaluation of a module makes a
-  new class, with static fields of its own. A component which uses a class
-  of its module outside its loop starts again with every edit to that
-  module. With esbuild, a class is kept while its source is the same.
-- **So are functions.** A function whose source is the same is still a new
-  function. When a component uses one as a value both outside its loop and
-  inside it, as with `listeners.add(onTick)` and `listeners.has(onTick)`,
-  the component starts again with every edit to its module. Two different
-  components which share a function that way are not noticed.
-- **A component which is also called as a function.** If code outside a loop
-  calls a component of another module by hand, and that module exports only
-  components, an edit to the component does not start the caller again.
-- **Properties are not followed.** If code outside a loop read
-  `config.limit` and kept it, assigning to the property later is not
-  noticed. Bindings, globals and properties of the global object are.
-- **What a component gave away is still there.** A listener on the window
-  which a component did not remove in a cleanup is still there after the
-  component starts again.
-- **State which a view sets up for itself.** A view which starts a timer the
-  first time it runs, and keeps it in a variable of the component, keeps
-  the timer and the old callback through an edit.
-- **Some loops cannot be separated**, and any edit to their component starts
-  it again: a loop which is left through a label outside it, and a loop
-  inside a block when the code after the loop cannot be moved onto one line.
-- **In a debugger**, a variable of the component reads as `__locals.n`
-  inside its loop. Lines are the lines of the source, with one exception
-  under [What a component becomes](#what-a-component-becomes).
-- **With Vite**, JSX compiled for React's development mode has props which
-  Crank would render, so the plugin turns that mode off unless the app's
-  configuration sets it.
+- **Server code is not reloaded.** Only the page updates. If a server also
+  renders your components, it keeps rendering the old version until you
+  restart it.
+- **A function component that creates no elements is not detected.** For
+  example, one that only returns its children or a string. It still renders
+  correctly, but editing its module restarts the components it renders.
+- **Using a module-level class outside the props loop.** Every time a module
+  is re-evaluated, its classes are new objects with fresh static fields. A
+  component that uses one outside its props loop restarts on every edit to
+  that module. The esbuild plugin is the exception: it keeps a class whose
+  source has not changed.
+- **Using a module-level function as a value in both places.** A function is
+  also a new object after every re-evaluation, even if its source is
+  unchanged. If a component passes or stores the function outside its props
+  loop and also refers to it inside the loop, for example
+  `listeners.add(onTick)` and `listeners.has(onTick)`, the component
+  restarts on every edit to its module. Calling the function in both places
+  does not cause this. The same pattern split across two different
+  components is not detected, and the two will disagree after an edit.
+- **Calling an imported component as a plain function.** Suppose code
+  outside a props loop calls a component directly, like `Row(props)` rather
+  than `<Row />`, and `Row` is imported from a module that exports only
+  components. Editing `Row` does not restart the caller, which keeps the old
+  result.
+- **Changes to object properties are not detected.** If code outside the
+  props loop reads `config.limit`, and something later assigns to
+  `config.limit`, the component does not restart. Only variables, imports,
+  globals and properties of the global object are compared.
+- **Side effects without a cleanup remain after a restart.** A restart runs
+  the component's `this.cleanup()` callbacks, like any unmount. An event
+  listener or timer that the component never removes is still active
+  afterwards.
+- **State created inside the props loop.** If the loop body starts a timer
+  on its first pass and stores it in a component variable, that timer and
+  its original callback survive later edits to the loop body.
+- **Some props loops cannot be swapped.** Any edit to these components
+  restarts them: a loop that is exited with a `break` or `continue` to a
+  label outside it, and a loop nested inside a block when the code after the
+  loop cannot be joined onto a single line, for example because it contains
+  a multi-line template string.
+- **Variable names in the debugger.** Inside a props loop, a component
+  variable `n` appears as `__locals.n`. Line numbers match your source, with
+  the exception described under
+  [What a component becomes](#what-a-component-becomes).
+- **Vite and React's development JSX.** JSX compiled in React's development
+  mode adds props that Crank would render as attributes. The plugin turns
+  that mode off unless your Vite configuration sets it explicitly.
 
 ## Trying it
 
-`todomvc/` is TodoMVC with the configuration for each development server.
+`todomvc/` contains TodoMVC, configured for each development server.
 
 ```
 bun install
-bun run build             # Crank itself, in the root of the repository
+bun run build             # builds Crank; run in the repository root
 cd packages/crank-hot
 bun run build
 bun run todomvc:vite      # or todomvc:bun, or todomvc:esbuild
 ```
 
-It is at http://localhost:8000/, or at `PORT`. Add some todos and type in
-the field. Then edit the JSX in `todomvc/src/todo-item.tsx`: the todos and
-what was typed are still there. Then edit the code above the loop in
-`todomvc/src/app.tsx`: the app starts again, without the page loading.
+Open http://localhost:8000/ (set `PORT` to change it). Add some todos and
+type something in the input. Then:
+
+- Edit the JSX in `todomvc/src/todo-item.tsx`. The todos and the text you
+  typed are still there.
+- Edit the code above the loop in `todomvc/src/app.tsx`. The app restarts
+  and the todos are gone, but the page does not reload.
 
 ## How it works
 
-The body of a component's loop runs once per render and keeps nothing
-between renders. Everything else in the component runs once and holds the
-state. So the body can be replaced between two renders, and nothing else
-can.
+The body of a props loop runs once per render and keeps nothing between
+renders. The rest of the component runs once and holds all the state. That
+is why the loop body can be replaced between two renders and the rest
+cannot.
 
-**The transform** (`src/compile.ts`) turns the body of each loop into a
-generator function declared inside the component, and registers each
-component with the runtime. The body used the variables of the component, so
-each use of one is rewritten to go through an object which the loop hands
-over: `n` becomes `__locals.n`. TypeScript's binder says what each name
-refers to, so the transform has no rules of its own about scope
-(`src/rewrite.ts`).
+**The transform** (`src/compile.ts`) moves the body of each props loop into
+a separate generator function, called the view, declared inside the
+component. It also registers each component with the runtime. The loop body
+used the component's variables directly, so each reference is rewritten to
+read from an object that the loop passes in: `n` becomes `__locals.n`. The
+transform asks TypeScript's binder which declaration each name refers to, so
+it has no scoping rules of its own (`src/rewrite.ts`).
 
-**The runtime** (`src/runtime.js`) gives each component a wrapper, which is
-the function the rest of the app sees, so nothing ever holds an old version.
-Each version of a component comes with a hash of everything outside its
-loop, and a function which returns the values that code uses. When both are
-what they were, the instances carry on and run the newest body. Otherwise
-the wrapper renders the new version as a different component, and Crank
-unmounts the old one.
+**The runtime** (`src/runtime.js`) wraps each component in a function that
+never changes. The rest of the app only ever holds this wrapper, so no code
+is left pointing at an old version. Each version of a component is
+registered with two things: a hash of its code outside the props loop, and a
+function that returns the values that code uses. If both match the previous
+version, existing instances stay mounted and call the new view on their next
+render. If either differs, the wrapper renders the new version as a
+different component, which makes Crank unmount the old instances.
 
-**The plugins** for Vite and Bun (`src/vite.ts`, `src/bun.ts`) run the
-transform, and a module which exports only components accepts its own
-replacement through `import.meta.hot`. esbuild has no module replacement, so
-its plugin (`src/esbuild.ts`) has the page evaluate each new bundle
-alongside the ones before it. Every module runs again, so `src/graph.ts`
-gives each top-level binding of the app a hash of its source and of
-everything it refers to, and a binding whose hash is the same keeps its
-value.
+**The Vite and Bun plugins** (`src/vite.ts`, `src/bun.ts`) run the
+transform. A module that exports only components calls
+`import.meta.hot.accept()`, so the server swaps it without touching its
+importers.
+
+**The esbuild plugin** (`src/esbuild.ts`) works differently, because esbuild
+cannot swap a single module. The page loads each new bundle next to the
+previous ones, which re-evaluates every module. To avoid recreating
+everything, `src/graph.ts` hashes each top-level variable, function and
+class together with everything it refers to. One whose hash is unchanged
+keeps its previous value.
 
 ### What a component becomes
 
@@ -231,24 +272,25 @@ export function* Counter({name}) { if (__hot.isExtracting()) return __hot.extrac
 }
 ```
 
-The transform only adds to lines and to the end of a module, so every line
-is on the line it was written on. On each pass, the loop asks the runtime
-for the newest view and hands it an object with a getter and a setter for
-each variable in scope.
+The transform only appends to existing lines and to the end of the module,
+so every line of your code stays on its original line number. On each pass,
+the loop gets the newest view from the runtime and calls it with an object
+that has a getter and setter for each variable in scope.
 
-A function declaration exists from the start of the function it is in. So
-when the runtime takes up a new version of a component, it calls the
-component once: the first statement returns `__hotView`, and nothing else of
-the component runs. The parameters do run for that call, so the component is
-called with a value which can be read from and destructured without
-throwing, and which is never `undefined`, so that defaults are not
-evaluated.
+To get the view out of a new version of a component, the runtime calls the
+component once in a special mode. Function declarations are hoisted, so the
+first statement can return `__hotView` before any other code in the
+component runs. Parameter destructuring and defaults would still run during
+that call, so the runtime passes a placeholder object. The placeholder can
+be destructured to any depth without throwing, and it is never `undefined`,
+so default values are not evaluated.
 
-A loop inside a `try` statement is common, and a function declared in the
-`try` block could not be reached by that first statement. So the transform
-ends the `try` after the loop and starts it again after the view, and
-whatever was thrown is thrown again into the `catch` and `finally` clauses
-as they were written:
+**Loops inside `try`.** A props loop is often wrapped in `try`/`finally`. A
+function declared inside the `try` block would not be visible to the first
+statement of the component. So the transform closes the `try` after the
+loop, declares the view, and opens a second `try` for the rest. An error
+from the first part is saved and rethrown in the second, so your `catch` and
+`finally` clauses run as written:
 
 ```tsx
 try {
@@ -260,50 +302,54 @@ try {
 }
 ```
 
-Two things differ from the source. A debugger which stops on uncaught errors
-stops where the error is thrown again. And the value passed to the
-generator's `return()` is not what it returns.
+This changes two behaviors. A debugger set to pause on uncaught exceptions
+pauses at the rethrow, not at the original `throw`. And if something calls
+`return(value)` on the generator, that value is not what the generator
+returns.
 
-A loop inside any other block has its view after the whole component. The
-code which came after the loop is moved up to the line the loop starts on,
-so the lines of that code are wrong in a debugger. This is the exception
-mentioned under Limits.
+**Loops inside other blocks.** When the props loop is nested in any other
+kind of block, the view is declared after the whole component. The code that
+followed the loop is moved up onto the line where the loop starts, so the
+debugger shows wrong line numbers for that code. This is the line-number
+exception mentioned under Limits.
 
 ### Source maps
 
-Because lines do not move, whatever compiles the module afterwards writes a
-source map which is right about lines without being given one. This matters
-with Bun, whose development server does not read the source map of a plugin.
-For servers which do read one, the transform returns a map with a mapping
-for every word of the source, so columns are right too, and `__locals.n`
-maps to `n`.
+Because line numbers do not change, the tool that compiles the output
+afterwards produces a source map with correct lines even if it ignores the
+transform's own map. Bun's development server is such a tool: it does not
+read source maps from plugins.
+
+For tools that do read it, the transform returns a source map with a mapping
+for every token, so columns are correct too. A rewritten reference such as
+`__locals.n` maps back to `n`.
 
 ## Working on it
 
 ```
-bun run test          # the transform and the runtime, against the HTML renderer
-bun run test:e2e      # a browser against each development server, and TodoMVC
-bun run dev           # the example which the browser tests use, with Bun
-bun run build         # dist/
+bun run test          # transform and runtime tests, using the HTML renderer
+bun run test:e2e      # browser tests against each development server, plus TodoMVC
+bun run dev           # serves the example used by the browser tests, with Bun
+bun run build         # writes dist/
 ```
 
-- `test/battery/` has one case per kind of edit, each with modules and a
-  root of its own. The files are named for what they cover: `views`,
+- `test/battery/` has one test per kind of edit. Each test gets its own
+  modules and render root. The files are named for what they cover: `views`,
   `setup`, `inputs`, `functions`, `kinds`, `identity`, `crank`, `transform`,
   `maps` and `bundle`.
-- `test/battery/rewrite.test.tsx` holds views and `try` statements which are
-  hard to rewrite correctly, with what each should render as a snapshot. The
-  snapshots were recorded from an earlier way of running a view, since
-  removed, which evaluated the body inside `with` blocks so that the engine
-  itself resolved every name. They are the reference. If one fails, fix the
-  transform, and do not record the snapshot again.
+- `test/battery/rewrite.test.tsx` covers loop bodies and `try` statements
+  that are hard to rewrite correctly. The expected output of each is stored
+  as a snapshot. **Do not regenerate these snapshots to make a failing test
+  pass; fix the transform.** They were recorded from an earlier
+  implementation, since removed, that evaluated the loop body inside `with`
+  blocks and so let the JavaScript engine resolve every name. That makes
+  them a trustworthy reference for what the rewrite should produce.
 - `e2e/` runs the example with each of the three servers in Chromium,
-  Firefox and WebKit: a page which renders, a page which hydrates, and a
-  page with a component for each thing a full reload would lose, such as
-  text in a form, the position of a scroller and keyed children.
-- `e2e/todomvc.e2e.ts` starts TodoMVC with each server from the built
-  package, the way an app would use it.
-- `e2e/debug.ts` uses the protocol of Chrome's developer tools to check that
-  an error names the line of the source it came from, and that a breakpoint
-  on a line of the source stops there, before and after an edit. It runs in
-  Chromium only.
+  Firefox and WebKit. It covers a page that renders on the client, a page
+  that hydrates, and a page with one component for each kind of state a full
+  reload would lose, such as form input, scroll position and keyed children.
+- `e2e/todomvc.e2e.ts` starts TodoMVC with each server, importing the built
+  package by name the way an app would.
+- `e2e/debug.ts` uses the Chrome DevTools Protocol to check that an error
+  reports its original line, and that a breakpoint set on a source line
+  pauses there, both before and after an edit. It runs in Chromium only.
