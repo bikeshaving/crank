@@ -347,3 +347,38 @@ test("a class of the module which the setup uses is made again", async () => {
 	expect(read()).toBe("<b>1</b>");
 	expect(s.h.log).toEqual(["setup", "setup", "cleanup"]);
 });
+
+test("a function which the setup and the view both use as a value", async () => {
+	const s = scenario();
+	const source = (tag: string) =>
+		gen({
+			setup: "const listeners = new Set([onTick]); const first = step();",
+			view: `yield <${tag}>{String(listeners.has(onTick))}{step() - first}</${tag}>;`,
+		}) +
+		"function onTick() {}\n" +
+		"function step() { return 1; }\n";
+	const {Counter} = await s.load(source("p"));
+	const read = () => s.render(<Counter name="a" />);
+	expect(read()).toBe("<p>true0</p>");
+	// The view of the new module names a new function, so the setup runs
+	// again to keep that one. A function which is only called is not compared.
+	await s.load(source("b"));
+	expect(read()).toBe("<b>true0</b>");
+	expect(s.h.log).toEqual(["setup", "setup", "cleanup"]);
+});
+
+test("a function which only the setup uses as a value", async () => {
+	const s = scenario();
+	const source = (tag: string) =>
+		gen({
+			setup: "const listeners = new Set([onTick]);",
+			view: `yield <${tag}>{listeners.size + n}</${tag}>;`,
+		}) + "function onTick() {}\n";
+	const {Counter} = await s.load(source("p"));
+	const read = () => s.render(<Counter name="a" />);
+	read();
+	s.h.inc();
+	await s.load(source("b"));
+	expect(read()).toBe("<b>2</b>");
+	expect(s.h.log).toEqual(["setup"]);
+});

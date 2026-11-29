@@ -962,6 +962,19 @@ export function compile(
 			collectUses(fn, bindings, getLocals(fn, fn.body!), body, uses);
 			// A component which calls itself does not use itself.
 			uses.delete(name + "()");
+			if (body) {
+				// A function of the module is a new function in every evaluation
+				// of it. When the setup and the view both use one as a value,
+				// they have to mean the same function, so it is compared as one.
+				const shared = new Set<string>();
+				collectUses(body, bindings, getLocals(fn, fn.body!), undefined, shared);
+				for (const use of shared) {
+					if (uses.has(use) && bindings.get(use)?.kind === "text") {
+						uses.add("=" + use);
+					}
+				}
+			}
+
 			const [texts, values] = getInputs(sf, options, bindings, uses);
 			inputs = values;
 			const start = getStart(sf, fn);

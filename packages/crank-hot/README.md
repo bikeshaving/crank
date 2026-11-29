@@ -300,9 +300,10 @@ form, the position of a scroller, and the state of keyed components.
   not noticed when the property is assigned to later. Only bindings, globals
   and properties of the global object are compared.
 - A function of a module whose source is the same is still a new function
-  in every evaluation of the module. A view which asks whether a function is
-  the one which the setup kept, as `listeners.has(onTick)` does, is asking
-  about another function after an edit.
+  in every evaluation of the module. So a component whose setup and view
+  both use one as a value, rather than calling it, as with
+  `listeners.add(onTick)` and `listeners.has(onTick)`, is started again by
+  every edit to that module.
 - A class of a module is a new class in every evaluation of it, so a
   component whose setup uses one is started again by every edit to that
   module.
