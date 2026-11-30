@@ -1,6 +1,7 @@
 name: Release
 
-# Publishing a GitHub Release stages the version on npm with provenance.
+# Publishing a GitHub Release stages the version on npm with provenance,
+# for Crank or for one package of the workspace, by the name of the tag.
 # It goes live only when a person runs `npm stage approve`, which asks
 # for 2FA.
 
@@ -31,13 +32,46 @@ jobs:
 
       - run: bun install
 
-      - name: Check the tag matches the version
+      # A tag like v1.2.3 is Crank itself, and a tag like crank-hot-v1.2.3 is
+      # the package in packages/crank-hot.
+      - name: Find the package and check the tag matches its version
+        id: package
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          PKG="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$PKG" ]; then
-            echo "Tag $TAG does not match package version $PKG"
+          TAG="$GITHUB_REF_NAME"
+          NAME="${TAG%-v*}"
+          if [ "$NAME" = "$TAG" ]; then
+            DIR=.
+            VERSION="${TAG#v}"
+          else
+            DIR="packages/$NAME"
+            VERSION="${TAG##*-v}"
+          fi
+
+          if [ ! -f "$DIR/package.json" ]; then
+            echo "Tag $TAG names no package: $DIR/package.json is missing"
             exit 1
           fi
 
-      - run: npx libuild stage --provenance
+          PKG="$(node -p "require('./$DIR/package.json').version")"
+          if [ "$VERSION" != "$PKG" ]; then
+            echo "Tag $TAG does not match version $PKG in $DIR"
+            exit 1
+          fi
+
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - if: steps.package.outputs.dir == '.'
+        run: npx libuild stage --provenance
+
+      # A package of the workspace is built against Crank as it is built
+      # here, and staged from its own directory.
+      - if: steps.package.outputs.dir != '.'
+        run: bun run build
+
+      - if: steps.package.outputs.dir != '.'
+        run: bun run --if-present build
+        working-directory: ${{ steps.package.outputs.dir }}
+
+      - if: steps.package.outputs.dir != '.'
+        run: npm stage publish --provenance --access public
+        working-directory: ${{ steps.package.outputs.dir }}
