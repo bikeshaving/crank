@@ -1,7 +1,8 @@
 import {createHash} from "node:crypto";
 import {existsSync, readFileSync, statSync} from "node:fs";
 import {dirname, extname, join, resolve as resolvePath} from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import {getAPI} from "./api.ts";
 
 // For development servers which evaluate a whole new bundle when a file
 // changes. Every module is evaluated again, so a value such as a store would
@@ -99,7 +100,7 @@ function hasAwait(node: ts.Node): boolean {
 		return false;
 	}
 
-	return !!ts.forEachChild(node, hasAwait);
+	return !!node.forEachChild(hasAwait);
 }
 
 function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
@@ -114,7 +115,8 @@ function getBindingNames(name: ts.BindingName, names: Array<string>): void {
 		names.push(name.text);
 	} else {
 		for (const el of name.elements) {
-			if (!ts.isOmittedExpression(el)) {
+			// A hole has no name.
+			if (el.name) {
 				getBindingNames(el.name, names);
 			}
 		}
@@ -148,7 +150,7 @@ function collectRefs(refs: Set<string>, node: ts.Node): void {
 		}
 	}
 
-	ts.forEachChild(node, (child) => collectRefs(refs, child));
+	node.forEachChild((child) => collectRefs(refs, child));
 }
 
 function link(mod: Module, node: ts.Expression): string | undefined {
@@ -169,13 +171,10 @@ function link(mod: Module, node: ts.Expression): string | undefined {
 
 function parse(file: string): Module {
 	const source = readFileSync(file, "utf8");
-	const sf = ts.createSourceFile(
-		file,
-		source,
-		ts.ScriptTarget.Latest,
-		true,
-		SCRIPT_KINDS[extname(file)],
-	);
+	const retained = getAPI().createSourceFile(file, source, {
+		scriptKind: SCRIPT_KINDS[extname(file)],
+	});
+	const sf = retained.sourceFile;
 	const mod: Module = {
 		file,
 		names: new Map(),
@@ -203,7 +202,7 @@ function parse(file: string): Module {
 		const isDefault = hasModifier(stmt, ts.SyntaxKind.DefaultKeyword);
 		if (ts.isImportDeclaration(stmt)) {
 			const clause = stmt.importClause;
-			if (clause && clause.isTypeOnly) {
+			if (clause && clause.phaseModifier === ts.SyntaxKind.TypeKeyword) {
 				continue;
 			}
 
@@ -238,7 +237,7 @@ function parse(file: string): Module {
 			// The same functions which the transform registers as components.
 			entity.isStable =
 				ts.isFunctionDeclaration(stmt) && (!stmt.name || /^[A-Z]/.test(name));
-			ts.forEachChild(stmt, (child) => collectRefs(entity.refs, child));
+			stmt.forEachChild((child) => collectRefs(entity.refs, child));
 			if (isExport) {
 				mod.exports.set(isDefault ? "default" : name, name);
 			}
@@ -293,6 +292,7 @@ function parse(file: string): Module {
 		}
 	}
 
+	retained.dispose();
 	return mod;
 }
 

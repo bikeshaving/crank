@@ -1,9 +1,13 @@
 import {createHash} from "node:crypto";
 import {extname} from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import {createFileSystem} from "typescript/fs";
+import {JsxEmit, ModuleKind, ScriptTarget} from "typescript/sync";
+import type {Checker} from "typescript/sync";
+import {getAPI} from "./api.ts";
 import {applyEdits} from "./edits.ts";
 import type {Edit} from "./edits.ts";
-import {collapse, createChecker, rewriteLocals} from "./rewrite.ts";
+import {collapse, rewriteLocals} from "./rewrite.ts";
 
 export interface CompileOptions {
 	/**
@@ -71,15 +75,6 @@ interface View {
 	locals: Set<string>;
 }
 
-const SCRIPT_KINDS: Record<string, ts.ScriptKind> = {
-	".ts": ts.ScriptKind.TS,
-	".mts": ts.ScriptKind.TS,
-	".tsx": ts.ScriptKind.TSX,
-	".js": ts.ScriptKind.JS,
-	".mjs": ts.ScriptKind.JS,
-	".jsx": ts.ScriptKind.JSX,
-};
-
 /** The modules which the transform is for, by their paths. */
 export const SOURCE = /\.(?:[jt]sx?|m[jt]s)$/;
 
@@ -103,7 +98,8 @@ function getBindingNames(name: ts.BindingName, names: Array<string>): void {
 		names.push(name.text);
 	} else {
 		for (const el of name.elements) {
-			if (!ts.isOmittedExpression(el)) {
+			// A hole has no name.
+			if (el.name) {
 				getBindingNames(el.name, names);
 			}
 		}
@@ -150,13 +146,13 @@ function usesCrank(node: ts.Node): boolean {
 		ts.isTypeNode(node) ||
 		ts.isFunctionDeclaration(node) ||
 		ts.isFunctionExpression(node) ||
-		ts.isClassLike(node)
+		ts.isClassLikeDeclaration(node)
 	) {
 		// These have a `this` of their own.
 		return false;
 	}
 
-	return !!ts.forEachChild(node, usesCrank);
+	return !!node.forEachChild(usesCrank);
 }
 
 /**
@@ -168,16 +164,6 @@ function isComponent(fn: ts.FunctionLikeDeclaration): boolean {
 	return (
 		!!fn.body &&
 		((ts.isBlock(fn.body) && !!findLoop(fn.body, fn)) || usesCrank(fn.body))
-	);
-}
-
-function isLoop(node: ts.Node): node is ts.IterationStatement {
-	return (
-		ts.isForOfStatement(node) ||
-		ts.isForInStatement(node) ||
-		ts.isForStatement(node) ||
-		ts.isWhileStatement(node) ||
-		ts.isDoStatement(node)
 	);
 }
 
@@ -201,7 +187,7 @@ function hasAwait(node: ts.Node): boolean {
 		return false;
 	}
 
-	return !!ts.forEachChild(node, hasAwait);
+	return !!node.forEachChild(hasAwait);
 }
 
 /**
@@ -226,7 +212,7 @@ function collectReturns(
 		return;
 	}
 
-	ts.forEachChild(node, (child) => collectReturns(sf, child, edits));
+	node.forEachChild((child) => collectReturns(sf, child, edits));
 }
 
 /**
@@ -234,12 +220,12 @@ function collectReturns(
  * whether it has changed.
  */
 function normalize(text: string, options: CompileOptions): string {
-	return ts.transpileModule(text, {
+	return getAPI().transpileModule(text, {
 		fileName: options.id,
 		compilerOptions: {
-			target: ts.ScriptTarget.ESNext,
-			module: ts.ModuleKind.ESNext,
-			jsx: ts.JsxEmit.Preserve,
+			target: ScriptTarget.ESNext,
+			module: ModuleKind.ESNext,
+			jsx: JsxEmit.Preserve,
 			removeComments: true,
 		},
 	}).outputText;
@@ -328,7 +314,7 @@ function getLocals(
 			}
 		}
 
-		ts.forEachChild(node, collectVars);
+		node.forEachChild(collectVars);
 	};
 
 	if (fn.body) {
@@ -397,9 +383,9 @@ function getLocals(
  */
 function getView(
 	sf: ts.SourceFile,
-	loop: ts.IterationStatement,
+	loop: ts.ForOfStatement,
 	// What says what a name refers to.
-	checker: ts.TypeChecker,
+	checker: Checker,
 	// The component.
 	fn: ts.Node,
 ): View | undefined {
@@ -425,7 +411,7 @@ function getView(
 			// An arrow function has the arguments of the component, and nothing
 			// in it leaves the loop.
 			if (ts.isArrowFunction(node)) {
-				ts.forEachChild(node, (child) => visit(child, true, true, true, []));
+				node.forEachChild((child) => visit(child, true, true, true, []));
 			}
 
 			return;
@@ -496,9 +482,9 @@ function getView(
 			labels = [...labels, node.label.text];
 		}
 
-		const loops = inLoop || isLoop(node);
+		const loops = inLoop || ts.isIterationStatement(node, false);
 		const switches = inSwitch || ts.isSwitchStatement(node);
-		ts.forEachChild(node, (child) =>
+		node.forEachChild((child) =>
 			visit(child, loops, switches, inArrow, labels),
 		);
 	};
@@ -609,7 +595,7 @@ function collectUses(
 		}
 	}
 
-	ts.forEachChild(node, (child) =>
+	node.forEachChild((child) =>
 		collectUses(child, bindings, declared, skip, uses),
 	);
 }
@@ -721,14 +707,46 @@ export function compile(
 	source: string,
 	options: CompileOptions,
 ): CompileResult {
-	const sf = ts.createSourceFile(
-		options.id,
-		source,
-		ts.ScriptTarget.Latest,
-		true,
-		SCRIPT_KINDS[extname(options.id)] || ts.ScriptKind.TSX,
-	);
+	// A program of the one module, which TypeScript reads from a file system
+	// of its own, says what the names in it refer to. The extension of its
+	// path says whether the module has types and JSX.
+	const file =
+		"/module" + (SOURCE.test(options.id) ? extname(options.id) : ".tsx");
+	const snapshot = getAPI().createSnapshot({
+		fileSystem: createFileSystem([[file, source]]),
+		createPrograms: [
+			{
+				rootFiles: [file],
+				compilerOptions: {
+					noLib: true,
+					noResolve: true,
+					allowJs: true,
+					jsx: JsxEmit.Preserve,
+					target: ScriptTarget.ESNext,
+					module: ModuleKind.ESNext,
+				},
+			},
+		],
+	});
+	try {
+		const program = snapshot.operation.createdPrograms[0];
+		return compileModule(
+			source,
+			options,
+			program.getSourceFile(file)!,
+			program.getProject().checker,
+		);
+	} finally {
+		snapshot.dispose();
+	}
+}
 
+function compileModule(
+	source: string,
+	options: CompileOptions,
+	sf: ts.SourceFile,
+	checker: Checker,
+): CompileResult {
 	// The bindings of the module, and what it exports.
 	const bindings = new Map<string, Binding>();
 	const exported = new Set<string>();
@@ -748,7 +766,7 @@ export function compile(
 		} else if (ts.isImportDeclaration(stmt)) {
 			lastImportEnd = stmt.end;
 			const clause = stmt.importClause;
-			if (!clause || clause.isTypeOnly) {
+			if (!clause || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) {
 				continue;
 			}
 
@@ -919,8 +937,6 @@ export function compile(
 	}
 
 	const edits: Array<Edit> = [];
-	// Made when the first view needs it.
-	let checker: ts.TypeChecker | undefined;
 	// Nothing is put on a line of its own.
 	let header = `;import * as __hot from ${JSON.stringify(
 		options.runtime || "@b9g/crank-hot/runtime",
@@ -994,9 +1010,7 @@ export function compile(
 			}
 
 			let view =
-				loop && tail !== undefined
-					? getView(sf, loop, (checker ||= createChecker(sf)), fn)
-					: undefined;
+				loop && tail !== undefined ? getView(sf, loop, checker, fn) : undefined;
 			if (view) {
 				// Every variable which the view uses has to be one which the
 				// component hands over. If one is not, the component is left

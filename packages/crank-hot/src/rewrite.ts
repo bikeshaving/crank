@@ -1,4 +1,5 @@
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import type {Checker} from "typescript/sync";
 
 // The body of a loop becomes a function in the module, so nothing resolves
 // its names for it: every use of a variable of the component is rewritten to go through an
@@ -21,39 +22,6 @@ function isName(node: ts.Identifier): boolean {
 }
 
 /**
- * Returns TypeScript's own account of what every name in a module refers
- * to. It is the part of the compiler which every TypeScript and JavaScript
- * editor uses, and it needs nothing but the one file.
- */
-export function createChecker(sf: ts.SourceFile): ts.TypeChecker {
-	const host: ts.CompilerHost = {
-		getSourceFile: (name) => (name === sf.fileName ? sf : undefined),
-		getDefaultLibFileName: () => "lib.d.ts",
-		writeFile: () => {},
-		getCurrentDirectory: () => "",
-		getCanonicalFileName: (name) => name,
-		useCaseSensitiveFileNames: () => true,
-		getNewLine: () => "\n",
-		fileExists: (name) => name === sf.fileName,
-		readFile: () => undefined,
-	};
-	return ts
-		.createProgram(
-			[sf.fileName],
-			{
-				noLib: true,
-				noResolve: true,
-				allowJs: true,
-				jsx: ts.JsxEmit.Preserve,
-				target: ts.ScriptTarget.ESNext,
-				module: ts.ModuleKind.ESNext,
-			},
-			host,
-		)
-		.getTypeChecker();
-}
-
-/**
  * Adds an edit for every use of a variable of the component in the body of
  * its loop, so that it goes through an object: `n` becomes `__locals.n`.
  *
@@ -67,7 +35,7 @@ export function createChecker(sf: ts.SourceFile): ts.TypeChecker {
  */
 export function rewriteLocals(
 	sf: ts.SourceFile,
-	checker: ts.TypeChecker,
+	checker: Checker,
 	fn: ts.Node,
 	body: ts.Node,
 	object: string,
@@ -94,7 +62,8 @@ export function rewriteLocals(
 		const symbol = ts.isShorthandPropertyAssignment(node.parent)
 			? checker.getShorthandAssignmentValueSymbol(node.parent)
 			: checker.getSymbolAtLocation(node);
-		for (const decl of (symbol && symbol.declarations) || []) {
+		for (const handle of (symbol && symbol.declarations) || []) {
+			const decl = handle.resolve()!;
 			if (
 				decl !== fn &&
 				isInside(decl, fn) &&
@@ -120,7 +89,8 @@ export function rewriteLocals(
 		}
 
 		for (const el of name.elements) {
-			if (ts.isOmittedExpression(el)) {
+			if (!el.name) {
+				// A hole.
 				continue;
 			} else if (ts.isIdentifier(el.name) && !el.propertyName) {
 				const text = el.name.text;
@@ -177,8 +147,8 @@ export function rewriteLocals(
 			]);
 			return;
 		} else if (ts.isShorthandPropertyAssignment(node)) {
-			const name = node.name.text;
-			if (isLocal(node.name)) {
+			const name = (node.name as ts.Identifier).text;
+			if (isLocal(node.name as ts.Identifier)) {
 				used.add(name);
 				edits.push([
 					node.name.getStart(sf),
@@ -219,7 +189,7 @@ export function rewriteLocals(
 		const hasArguments = ts.isFunctionLike(node) && !ts.isArrowFunction(node);
 		functions += hasArguments ? 1 : 0;
 		const inner = inFunction || ts.isFunctionLike(node);
-		ts.forEachChild(node, (child) => visit(child, inner));
+		node.forEachChild((child) => visit(child, inner));
 		functions -= hasArguments ? 1 : 0;
 	};
 
@@ -286,7 +256,7 @@ function collectEnds(
 		ends.add(node.end);
 	}
 
-	ts.forEachChild(node, (child) => collectEnds(sf, child, from, to, ends));
+	node.forEachChild((child) => collectEnds(sf, child, from, to, ends));
 }
 
 /**
