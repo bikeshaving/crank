@@ -36,12 +36,13 @@ never reloads.
 ## Installing
 
 ```
-npm install --save-dev @b9g/crank-hot typescript
+npm install --save-dev @b9g/crank-hot typescript@6
 ```
 
-Requires `@b9g/crank` 0.7 or later and TypeScript 5 or later. TypeScript is
+Requires `@b9g/crank` 0.7 or later, and TypeScript 5 or 6. TypeScript is
 required even for JavaScript projects, because the transform uses its
-parser.
+parser. TypeScript 7 does not work yet, because it no longer has the parser
+which the transform calls.
 
 ### Vite
 
