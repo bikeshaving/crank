@@ -277,7 +277,11 @@ function findLoop(
 		}
 
 		if (ts.isForOfStatement(stmt)) {
-			const context = fn.parameters[1] && fn.parameters[1].name;
+			// The type of `this` is written as a parameter.
+			const first = fn.parameters[0] && fn.parameters[0].name;
+			const hasThis = first && ts.isIdentifier(first) && first.text === "this";
+			const parameter = fn.parameters[hasThis ? 2 : 1];
+			const context = parameter && parameter.name;
 			const of = stmt.expression;
 			if (
 				of.kind === ts.SyntaxKind.ThisKeyword ||
@@ -1232,7 +1236,10 @@ export function compile(
 		footer += "if (import.meta.hot) { import.meta.hot.accept(); }\n";
 	}
 
-	edits.push([lastImportEnd, lastImportEnd, header]);
+	// A module without imports can start with comments which say how its
+	// JSX is compiled, and they have to stay before everything else.
+	const headerStart = lastImportEnd || sf.statements[0].getStart(sf);
+	edits.push([headerStart, headerStart, header]);
 	return {
 		code: applyEdits(source, edits).code + footer,
 		map: createMap(source, options, edits),

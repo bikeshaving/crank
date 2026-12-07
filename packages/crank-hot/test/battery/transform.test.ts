@@ -272,6 +272,27 @@ export const Boxed = wrap(Counter);
 	expect(lineOf(hot)).toBe(lineOf(source));
 });
 
+test("comments which start a module without imports stay first", () => {
+	const source = `/** @jsxImportSource @b9g/crank */
+// How the JSX of this module is compiled.
+export function Page() { return <p />; }
+`;
+	const code = transform(source, options).code;
+	expect(code).toContain("__hot.register");
+	expect(code.startsWith("/** @jsxImportSource @b9g/crank */\n")).toBe(true);
+	expect(code.split("\n")[2]).toMatch(/^;import \* as __hot from "runtime";/);
+});
+
+test("a loop over the context when the type of this is a parameter", () => {
+	const code = transform(
+		`export function* Counter(this: any, props: any, ctx: any) { for (props of ctx) { yield <p />; } }
+export function* List(this: any, items: any) { for (const item of items) { yield <p />; } }`,
+		options,
+	).code;
+	expect(code).toContain('__hot.view("mod.tsx#Counter")');
+	expect(code).not.toContain('__hot.view("mod.tsx#List")');
+});
+
 test("a default export without a name is registered", () => {
 	for (const source of [
 		"export default function () { return <p />; }",
