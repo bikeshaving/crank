@@ -19,13 +19,16 @@ function isContext(value) {
 }
 
 /**
- * An edit which cannot render is reported, and what was rendered before it
- * is left in place until the next edit. Once the edit has rendered, what it
+ * An edit which cannot render is reported once, and what was rendered before
+ * it is left in place. Every render tries again, because what throws for
+ * some props can render for others. Once the edit has rendered, what it
  * throws is thrown as it would be without this module.
  */
 function fail(family, err) {
-	family.broken = true;
-	console.error(err);
+	if (!family.reported) {
+		family.reported = true;
+		console.error(err);
+	}
 }
 
 // Runs a view which has replaced the one a component was written with.
@@ -103,10 +106,6 @@ async function* guardAsync(family, iterator) {
 	return step.value;
 }
 
-function* keep() {
-	yield createElement(Copy);
-}
-
 function track(set, ctx) {
 	if (!set.has(ctx)) {
 		set.add(ctx);
@@ -170,7 +169,8 @@ function getView(impl) {
 	extraction.isActive = true;
 	extraction.view = undefined;
 	try {
-		const result = impl.call(undefined, HOLE, HOLE).next();
+		// A default of a parameter can read `this`.
+		const result = impl.call(HOLE, HOLE, HOLE).next();
 		if (result && typeof result.then === "function") {
 			result.then(undefined, () => {});
 		}
@@ -245,7 +245,7 @@ function settle(family) {
 	family.view = family.isExtracted ? getView(next.impl) : next.view;
 	family.inputs = inputs;
 	family.verified = isFirst;
-	family.broken = false;
+	family.reported = false;
 	if (!same) {
 		family.stable = next.impl;
 		family.remount = !isFirst;
@@ -265,9 +265,10 @@ function createFamily(key) {
 		// The newest version, until something needs the component.
 		next: undefined,
 		previous: undefined,
-		// Whether the newest version has rendered, or has failed to.
+		// Whether the newest version has rendered.
 		verified: true,
-		broken: false,
+		// Whether what it threw instead has been reported.
+		reported: false,
 		shells: new Set(),
 		instances: new Set(),
 		remount: false,
@@ -284,8 +285,6 @@ function createFamily(key) {
 		track(family.shells, this);
 		if (family.kind !== "fn") {
 			return createElement(family.stable, props);
-		} else if (family.broken) {
-			return createElement(Copy);
 		} else if (family.verified) {
 			return family.impl.call(this, props, this);
 		}
@@ -422,8 +421,6 @@ export function view(key) {
 		throw new Error(
 			`The view of the component ${family.shell.name} could not be found`,
 		);
-	} else if (family.broken) {
-		return keep;
 	}
 
 	const made = family.view;

@@ -31,7 +31,7 @@ never reloads.
 | A function component | It re-renders with the new code. Its child components keep their state. |
 | Any other part of a generator component | That component restarts. Its parent and siblings are not affected. |
 | A helper function or a constant | The next render uses the new one. Components that used it outside their props loop restart. |
-| Code that throws when it renders | The error is logged and the page keeps showing the last successful render until your next edit. |
+| Code that throws when it renders | The error is logged once and the page keeps showing the last successful render. Every later render tries the new code again. |
 
 ## Installing
 
