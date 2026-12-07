@@ -190,6 +190,38 @@ test("a function component which throws, and the edit which fixes it", async () 
 	expect(s.h.log).toEqual(["setup"]);
 });
 
+test("a component which throws after an edit is tried again by every render", async () => {
+	const s = scenario();
+	const source = (tag: string) => `
+function Risky() {
+	if (h.isBad) {
+		throw new Error("bad");
+	}
+
+	return <i>ok</i>;
+}
+
+export function Page() { return <${tag}><Risky /></${tag}>; }`;
+	const {Page} = await s.load(source("p"));
+	expect(s.render(<Page />)).toBe("<p><i>ok</i></p>");
+	s.h.isBad = true;
+	const errors: Array<unknown> = [];
+	const original = console.error;
+	console.error = (...args: Array<unknown>) => errors.push(args[0]);
+	try {
+		await s.load(source("b"));
+		s.render(<Page />);
+		s.render(<Page />);
+	} finally {
+		console.error = original;
+	}
+
+	// It is reported once, however many times it is tried.
+	expect(errors.length).toBe(1);
+	s.h.isBad = false;
+	expect(s.render(<Page />)).toBe("<b><i>ok</i></b>");
+});
+
 test("an error which the view throws after it has rendered is thrown as usual", async () => {
 	const s = scenario();
 	const {Counter} = await s.load(gen({view: "yield <p>{n}</p>;"}));

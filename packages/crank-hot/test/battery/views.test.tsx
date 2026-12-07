@@ -256,6 +256,24 @@ export function* Counter(props: any, ctx: Context) {
 	expect(read()).toBe("<b>1</b>");
 });
 
+test("a default of a parameter reads this", async () => {
+	const s = scenario();
+	const source = (view: string) => `
+export function* Counter(this: Context, props: any, ctx: any, isGone = this.isUnmounted) {
+	let n = 0;
+	h.inc = () => { n++; this.refresh(); };
+	for (props of this) {
+		${view}
+	}
+}`;
+	const {Counter} = await s.load(source("yield <p>{n}{String(isGone)}</p>;"));
+	const read = () => s.render(<Counter />);
+	expect(read()).toBe("<p>0false</p>");
+	s.h.inc();
+	await s.load(source("yield <b>{n}{String(isGone)}</b>;"));
+	expect(read()).toBe("<b>1false</b>");
+});
+
 test("a loop which is not over the context is not a view", async () => {
 	const s = scenario();
 	const source = (view: string) => `
