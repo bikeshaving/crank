@@ -42,7 +42,8 @@ describe("suspense", () => {
 		);
 
 		expect(document.body.innerHTML).toBe("<span>Loading...</span>");
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		// The child is due 100ms from here, and a timer can fire early.
+		await new Promise((resolve) => setTimeout(resolve, 150));
 		expect(document.body.innerHTML).toBe("<span>Child 200</span>");
 	});
 
