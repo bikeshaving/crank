@@ -277,18 +277,18 @@ function findLoop(
 		}
 
 		if (ts.isForOfStatement(stmt)) {
-			// The type of `this` is written as a parameter.
-			const first = fn.parameters[0] && fn.parameters[0].name;
-			const hasThis = first && ts.isIdentifier(first) && first.text === "this";
-			const parameter = fn.parameters[hasThis ? 2 : 1];
-			const context = parameter && parameter.name;
+			// The context is the second parameter, or the third when the type of
+			// `this` is written as a parameter. The loop can be over either.
 			const of = stmt.expression;
 			if (
 				of.kind === ts.SyntaxKind.ThisKeyword ||
 				(ts.isIdentifier(of) &&
-					context &&
-					ts.isIdentifier(context) &&
-					of.text === context.text)
+					fn.parameters.some(
+						(param, i) =>
+							i > 0 &&
+							ts.isIdentifier(param.name) &&
+							param.name.text === of.text,
+					))
 			) {
 				return stmt;
 			}

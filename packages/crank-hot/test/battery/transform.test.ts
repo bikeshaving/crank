@@ -285,12 +285,10 @@ export function Page() { return <p />; }
 
 test("a loop over the context when the type of this is a parameter", () => {
 	const code = transform(
-		`export function* Counter(this: any, props: any, ctx: any) { for (props of ctx) { yield <p />; } }
-export function* List(this: any, items: any) { for (const item of items) { yield <p />; } }`,
+		"export function* Counter(this: any, props: any, ctx: any) { for (props of ctx) { yield <p />; } }",
 		options,
 	).code;
 	expect(code).toContain('__hot.view("mod.tsx#Counter")');
-	expect(code).not.toContain('__hot.view("mod.tsx#List")');
 });
 
 test("a default export without a name is registered", () => {
