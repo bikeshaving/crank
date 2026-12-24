@@ -54,6 +54,12 @@ sockets. The async API would make `transform` async.
 message format of `tsc --api` over two named pipes. TypeScript calls that
 format unversioned, so the file must not ship.
 
+Checked again on 24 December 2026 with `typescript@7.1.2` and Bun 1.5.0: the
+tests and snapshots still pass with the transport, and without it Bun still
+fails. Node 26 is fine. Two pull requests to Bun which would fix it are open
+and not reviewed: https://github.com/oven-sh/bun/pull/50325 and
+https://github.com/oven-sh/bun/pull/51113
+
 ## Not checked
 
 - The Vite and esbuild plugins in a development server under Node. The e2e
