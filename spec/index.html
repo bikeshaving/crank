@@ -1488,9 +1488,9 @@ Possible extra rowspan handling
 		}
 	}
 </style>
-  <meta content="Bikeshed version e0b165ae4, updated Mon Nov 2 15:16:49 2026 -0800" name="generator">
+  <meta content="Bikeshed version b7db7e507, updated Mon Dec 21 19:47:47 2026 -0800" name="generator">
   <link href="https://crank.js.org/spec" rel="canonical">
-  <meta content="3f8986c815b5e783daa3630feb390632506ab171" name="revision">
+  <meta content="186cf5f4cbaa914a1a35f9152841210a460979e9" name="revision">
   <meta content="dark light" name="color-scheme">
 <style>/* Boilerplate: style-autolinks */
 .css.css, .property.property, .descriptor.descriptor {
@@ -2061,150 +2061,81 @@ a.self-link::before            { content: "¶"; }
 .heading > a.self-link::before { content: "§"; }
 dfn > a.self-link::before      { content: "#"; }
 </style>
-<style>/* Boilerplate: style-syntax-highlighting */
-code.highlight { padding: .1em; border-radius: .3em; }
-pre.highlight, pre > code.highlight { display: block; padding: 1em; margin: .5em 0; overflow: auto; border-radius: 0; }
+<style>/* Boilerplate: style-syntax-theme-monokai */
+/* Reference: VS Code Monokai (MIT; Monokai by Wimer Hazenberg) — https://github.com/microsoft/vscode/blob/main/extensions/theme-monokai/themes/monokai-color-theme.json */
+:root {
+  --syntax-background: light-dark(#ffffff, #272822);
+  --syntax-foreground: light-dark(#272822, #f8f8f2);
+  --syntax-comment: light-dark(#75715e, #75715e);
+  --syntax-keyword: light-dark(#c6004f, #f92672);
+  --syntax-operator: light-dark(#c6004f, #f92672);
+  --syntax-string: light-dark(#8a7b00, #e6db74);
+  --syntax-constant: light-dark(#7040b0, #ae81ff);
+  --syntax-function: light-dark(#668900, #a6e22e);
+  --syntax-type: light-dark(#007f87, #66d9ef);
+  --syntax-variable: light-dark(#272822, #f8f8f2);
+  --syntax-property: light-dark(#668900, #a6e22e);
+  --syntax-tag: light-dark(#c6004f, #f92672);
+  --syntax-selector: light-dark(#668900, #a6e22e);
+  --syntax-inserted: light-dark(#8a7b00, #e6db74);
+  --syntax-deleted: light-dark(#c6004f, #f92672);
 
-.highlight:not(.idl) { background: rgba(0, 0, 0, .03); }
-c-[a] { color: #990055 } /* Keyword.Declaration */
-c-[b] { color: #990055 } /* Keyword.Type */
-c-[c] { color: #708090 } /* Comment */
-c-[d] { color: #708090 } /* Comment.Multiline */
-c-[e] { color: #0077aa } /* Name.Attribute */
-c-[f] { color: #669900 } /* Name.Tag */
-c-[g] { color: #222222 } /* Name.Variable */
-c-[k] { color: #990055 } /* Keyword */
-c-[l] { color: #000000 } /* Literal */
-c-[m] { color: #000000 } /* Literal.Number */
-c-[n] { color: #0077aa } /* Name */
-c-[o] { color: #999999 } /* Operator */
-c-[p] { color: #999999 } /* Punctuation */
-c-[s] { color: #a67f59 } /* Literal.String */
-c-[t] { color: #a67f59 } /* Literal.String.Single */
-c-[u] { color: #a67f59 } /* Literal.String.Double */
-c-[cp] { color: #708090 } /* Comment.Preproc */
-c-[c1] { color: #708090 } /* Comment.Single */
-c-[cs] { color: #708090 } /* Comment.Special */
-c-[kc] { color: #990055 } /* Keyword.Constant */
-c-[kn] { color: #990055 } /* Keyword.Namespace */
-c-[kp] { color: #990055 } /* Keyword.Pseudo */
-c-[kr] { color: #990055 } /* Keyword.Reserved */
-c-[ld] { color: #000000 } /* Literal.Date */
-c-[nc] { color: #0077aa } /* Name.Class */
-c-[no] { color: #0077aa } /* Name.Constant */
-c-[nd] { color: #0077aa } /* Name.Decorator */
-c-[ni] { color: #0077aa } /* Name.Entity */
-c-[ne] { color: #0077aa } /* Name.Exception */
-c-[nf] { color: #0077aa } /* Name.Function */
-c-[nl] { color: #0077aa } /* Name.Label */
-c-[nn] { color: #0077aa } /* Name.Namespace */
-c-[py] { color: #0077aa } /* Name.Property */
-c-[ow] { color: #999999 } /* Operator.Word */
-c-[mb] { color: #000000 } /* Literal.Number.Bin */
-c-[mf] { color: #000000 } /* Literal.Number.Float */
-c-[mh] { color: #000000 } /* Literal.Number.Hex */
-c-[mi] { color: #000000 } /* Literal.Number.Integer */
-c-[mo] { color: #000000 } /* Literal.Number.Oct */
-c-[sb] { color: #a67f59 } /* Literal.String.Backtick */
-c-[sc] { color: #a67f59 } /* Literal.String.Char */
-c-[sd] { color: #a67f59 } /* Literal.String.Doc */
-c-[se] { color: #a67f59 } /* Literal.String.Escape */
-c-[sh] { color: #a67f59 } /* Literal.String.Heredoc */
-c-[si] { color: #a67f59 } /* Literal.String.Interpol */
-c-[sx] { color: #a67f59 } /* Literal.String.Other */
-c-[sr] { color: #a67f59 } /* Literal.String.Regex */
-c-[ss] { color: #a67f59 } /* Literal.String.Symbol */
-c-[vc] { color: #0077aa } /* Name.Variable.Class */
-c-[vg] { color: #0077aa } /* Name.Variable.Global */
-c-[vi] { color: #0077aa } /* Name.Variable.Instance */
-c-[il] { color: #000000 } /* Literal.Number.Integer.Long */
-
-@media (prefers-color-scheme: dark) {
-    .highlight:not(.idl) { background: rgba(255, 255, 255, .05); }
-
-    c-[a] { color: #d33682 } /* Keyword.Declaration */
-    c-[b] { color: #d33682 } /* Keyword.Type */
-    c-[c] { color: #2aa198 } /* Comment */
-    c-[d] { color: #2aa198 } /* Comment.Multiline */
-    c-[e] { color: #268bd2 } /* Name.Attribute */
-    c-[f] { color: #b58900 } /* Name.Tag */
-    c-[g] { color: #cb4b16 } /* Name.Variable */
-    c-[k] { color: #d33682 } /* Keyword */
-    c-[l] { color: #657b83 } /* Literal */
-    c-[m] { color: #657b83 } /* Literal.Number */
-    c-[n] { color: #268bd2 } /* Name */
-    c-[o] { color: #657b83 } /* Operator */
-    c-[p] { color: #657b83 } /* Punctuation */
-    c-[s] { color: #6c71c4 } /* Literal.String */
-    c-[t] { color: #6c71c4 } /* Literal.String.Single */
-    c-[u] { color: #6c71c4 } /* Literal.String.Double */
-    c-[ch] { color: #2aa198 } /* Comment.Hashbang */
-    c-[cp] { color: #2aa198 } /* Comment.Preproc */
-    c-[cpf] { color: #2aa198 } /* Comment.PreprocFile */
-    c-[c1] { color: #2aa198 } /* Comment.Single */
-    c-[cs] { color: #2aa198 } /* Comment.Special */
-    c-[kc] { color: #d33682 } /* Keyword.Constant */
-    c-[kn] { color: #d33682 } /* Keyword.Namespace */
-    c-[kp] { color: #d33682 } /* Keyword.Pseudo */
-    c-[kr] { color: #d33682 } /* Keyword.Reserved */
-    c-[ld] { color: #657b83 } /* Literal.Date */
-    c-[nc] { color: #268bd2 } /* Name.Class */
-    c-[no] { color: #268bd2 } /* Name.Constant */
-    c-[nd] { color: #268bd2 } /* Name.Decorator */
-    c-[ni] { color: #268bd2 } /* Name.Entity */
-    c-[ne] { color: #268bd2 } /* Name.Exception */
-    c-[nf] { color: #268bd2 } /* Name.Function */
-    c-[nl] { color: #268bd2 } /* Name.Label */
-    c-[nn] { color: #268bd2 } /* Name.Namespace */
-    c-[py] { color: #268bd2 } /* Name.Property */
-    c-[ow] { color: #657b83 } /* Operator.Word */
-    c-[mb] { color: #657b83 } /* Literal.Number.Bin */
-    c-[mf] { color: #657b83 } /* Literal.Number.Float */
-    c-[mh] { color: #657b83 } /* Literal.Number.Hex */
-    c-[mi] { color: #657b83 } /* Literal.Number.Integer */
-    c-[mo] { color: #657b83 } /* Literal.Number.Oct */
-    c-[sa] { color: #6c71c4 } /* Literal.String.Affix */
-    c-[sb] { color: #6c71c4 } /* Literal.String.Backtick */
-    c-[sc] { color: #6c71c4 } /* Literal.String.Char */
-    c-[dl] { color: #6c71c4 } /* Literal.String.Delimiter */
-    c-[sd] { color: #6c71c4 } /* Literal.String.Doc */
-    c-[se] { color: #6c71c4 } /* Literal.String.Escape */
-    c-[sh] { color: #6c71c4 } /* Literal.String.Heredoc */
-    c-[si] { color: #6c71c4 } /* Literal.String.Interpol */
-    c-[sx] { color: #6c71c4 } /* Literal.String.Other */
-    c-[sr] { color: #6c71c4 } /* Literal.String.Regex */
-    c-[ss] { color: #6c71c4 } /* Literal.String.Symbol */
-    c-[fm] { color: #268bd2 } /* Name.Function.Magic */
-    c-[vc] { color: #cb4b16 } /* Name.Variable.Class */
-    c-[vg] { color: #cb4b16 } /* Name.Variable.Global */
-    c-[vi] { color: #cb4b16 } /* Name.Variable.Instance */
-    c-[vm] { color: #cb4b16 } /* Name.Variable.Magic */
-    c-[il] { color: #657b83 } /* Literal.Number.Integer.Long */
+  color-scheme: light dark;
 }
 
-@media print {
-    /* Darken colors for print that would otherwise print too faintly */
-    c-[c]  { color: #555555 } /* Comment */
-    c-[d]  { color: #555555 } /* Comment.Multiline */
-    c-[cp] { color: #555555 } /* Comment.Preproc */
-    c-[c1] { color: #555555 } /* Comment.Single */
-    c-[cs] { color: #555555 } /* Comment.Special */
-    c-[o]  { color: #222222 } /* Operator */
-    c-[p]  { color: #222222 } /* Punctuation */
-    c-[ow] { color: #222222 } /* Operator.Word */
-    c-[s]  { color: #664400 } /* Literal.String */
-    c-[t]  { color: #664400 } /* Literal.String.Single */
-    c-[u]  { color: #664400 } /* Literal.String.Double */
-    c-[sb] { color: #664400 } /* Literal.String.Backtick */
-    c-[sc] { color: #664400 } /* Literal.String.Char */
-    c-[sd] { color: #664400 } /* Literal.String.Doc */
-    c-[se] { color: #664400 } /* Literal.String.Escape */
-    c-[sh] { color: #664400 } /* Literal.String.Heredoc */
-    c-[si] { color: #664400 } /* Literal.String.Interpol */
-    c-[sx] { color: #664400 } /* Literal.String.Other */
-    c-[sr] { color: #664400 } /* Literal.String.Regex */
-    c-[ss] { color: #664400 } /* Literal.String.Symbol */
+pre[highlight], pre.highlight {
+  background-color: var(--syntax-background);
+  color: var(--syntax-foreground);
 }
+
+::highlight(comment),
+::highlight(quote) { color: var(--syntax-comment); }
+
+::highlight(keyword),
+::highlight(storage),
+::highlight(at-rule),
+::highlight(doctype),
+::highlight(important),
+::highlight(section) { color: var(--syntax-keyword); }
+
+::highlight(operator),
+::highlight(punctuation) { color: var(--syntax-operator); }
+
+::highlight(string),
+::highlight(regexp),
+::highlight(attribute-value),
+::highlight(link),
+::highlight(raw) { color: var(--syntax-string); }
+
+::highlight(numeric),
+::highlight(boolean),
+::highlight(constant),
+::highlight(symbol),
+::highlight(character-entity),
+::highlight(anchor),
+::highlight(entity) { color: var(--syntax-constant); }
+
+::highlight(function),
+::highlight(decorator),
+::highlight(animation) { color: var(--syntax-function); }
+
+::highlight(type),
+::highlight(support) { color: var(--syntax-type); }
+
+::highlight(variable),
+::highlight(interpolation) { color: var(--syntax-variable); }
+
+::highlight(property),
+::highlight(key),
+::highlight(attribute-name) { color: var(--syntax-property); }
+
+::highlight(tag) { color: var(--syntax-tag); }
+
+::highlight(selector) { color: var(--syntax-selector); }
+
+::highlight(inserted) { color: var(--syntax-inserted); }
+
+::highlight(deleted) { color: var(--syntax-deleted); }
 </style>
  <body class="h-entry">
   <div class="head">
@@ -2992,7 +2923,7 @@ A generator <a data-link-type="dfn" href="#component" id="ref-for-component①�
 <pre>/** @jsxImportSource @b9g/crank */
 </pre>
     <p>Or project-wide via <code>tsconfig.json</code>:</p>
-<pre class="highlight language-json"><c- p>{</c-> <c- f>"compilerOptions"</c-><c- p>:</c-> <c- p>{</c-> <c- f>"jsx"</c-><c- p>:</c-> <c- u>"react-jsx"</c-><c- p>,</c-> <c- f>"jsxImportSource"</c-><c- p>:</c-> <c- u>"@b9g/crank"</c-> <c- p>}</c-> <c- p>}</c->
+<pre class="highlight language-json" data-language="json">{ "compilerOptions": { "jsx": "react-jsx", "jsxImportSource": "@b9g/crank" } }
 </pre>
    </div>
    <p>The framework provides <code>jsx-runtime</code> and <code>jsx-dev-runtime</code> modules at the <code>@b9g/crank</code> package root for use by JSX compilers. These modules export thin adapters that construct <code>Element</code> instances. Unlike React’s automatic transform, Crank’s adapter restores the <code>key</code> back into the <a data-link-type="dfn" href="#props" id="ref-for-props①⑥">props</a> object (<code>props.key = key</code>). In Crank, <code>key</code> is not stripped by the JSX runtime — it passes through to <code>createElement</code> and is handled during reconciliation like any other special prop.</p>
@@ -3006,7 +2937,7 @@ A generator <a data-link-type="dfn" href="#component" id="ref-for-component①�
 import {createElement} from "@b9g/crank";
 </pre>
     <p>Or project-wide via <code>tsconfig.json</code>:</p>
-<pre class="highlight language-json"><c- p>{</c-> <c- f>"compilerOptions"</c-><c- p>:</c-> <c- p>{</c-> <c- f>"jsx"</c-><c- p>:</c-> <c- u>"react"</c-><c- p>,</c-> <c- f>"jsxFactory"</c-><c- p>:</c-> <c- u>"createElement"</c-> <c- p>}</c-> <c- p>}</c->
+<pre class="highlight language-json" data-language="json">{ "compilerOptions": { "jsx": "react", "jsxFactory": "createElement" } }
 </pre>
    </div>
    <p>The automatic transform is preferred for new projects.</p>
@@ -3600,34 +3531,34 @@ function parseHTML(markup) {
 "use strict";
 {
 let dfnPanelData = {
-"block": {"dfnID":"block","dfnText":"block","external":false,"refSections":[{"refs":[{"id":"ref-for-block"}],"title":"3.1. Function Components"},{"refs":[{"id":"ref-for-block\u2460"}],"title":"3.2. Generator Components"},{"refs":[{"id":"ref-for-block\u2461"},{"id":"ref-for-block\u2462"}],"title":"3.3. Async Function Components"},{"refs":[{"id":"ref-for-block\u2463"},{"id":"ref-for-block\u2464"},{"id":"ref-for-block\u2465"}],"title":"3.4. Async Generator Components"},{"refs":[{"id":"ref-for-block\u2466"}],"title":"5.2. Asynchronous (for await...of)"},{"refs":[{"id":"ref-for-block\u2467"}],"title":"7.1. Blocking"}],"url":"#block"},
+"block": {"dfnID":"block","dfnText":"block","external":false,"refSections":[{"refs":[{"id":"ref-for-block"}],"title":"3.1. Function Components"},{"refs":[{"id":"ref-for-block①"}],"title":"3.2. Generator Components"},{"refs":[{"id":"ref-for-block②"},{"id":"ref-for-block③"}],"title":"3.3. Async Function Components"},{"refs":[{"id":"ref-for-block④"},{"id":"ref-for-block⑤"},{"id":"ref-for-block⑥"}],"title":"3.4. Async Generator Components"},{"refs":[{"id":"ref-for-block⑦"}],"title":"5.2. Asynchronous (for await...of)"},{"refs":[{"id":"ref-for-block⑧"}],"title":"7.1. Blocking"}],"url":"#block"},
 "chase": {"dfnID":"chase","dfnText":"chasing","external":false,"refSections":[{"refs":[{"id":"ref-for-chase"}],"title":"3.4. Async Generator Components"}],"url":"#chase"},
 "child": {"dfnID":"child","dfnText":"Child","external":false,"refSections":[{"refs":[{"id":"ref-for-child"}],"title":"6.5. Child Normalization"}],"url":"#child"},
-"component": {"dfnID":"component","dfnText":"component","external":false,"refSections":[{"refs":[{"id":"ref-for-component"},{"id":"ref-for-component\u2460"},{"id":"ref-for-component\u2461"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-component\u2462"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-component\u2463"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-component\u2464"},{"id":"ref-for-component\u2465"},{"id":"ref-for-component\u2466"},{"id":"ref-for-component\u2467"},{"id":"ref-for-component\u2468"},{"id":"ref-for-component\u2460\u24ea"},{"id":"ref-for-component\u2460\u2460"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-component\u2460\u2461"}],"title":"3.1. Function Components"},{"refs":[{"id":"ref-for-component\u2460\u2462"},{"id":"ref-for-component\u2460\u2463"}],"title":"3.2. Generator Components"},{"refs":[{"id":"ref-for-component\u2460\u2464"}],"title":"3.3. Async Function Components"},{"refs":[{"id":"ref-for-component\u2460\u2465"},{"id":"ref-for-component\u2460\u2466"},{"id":"ref-for-component\u2460\u2467"},{"id":"ref-for-component\u2460\u2468"},{"id":"ref-for-component\u2461\u24ea"},{"id":"ref-for-component\u2461\u2460"},{"id":"ref-for-component\u2461\u2461"}],"title":"3.4. Async Generator Components"},{"refs":[{"id":"ref-for-component\u2461\u2462"}],"title":"4. Context"},{"refs":[{"id":"ref-for-component\u2461\u2463"},{"id":"ref-for-component\u2461\u2464"}],"title":"4.1. Properties"},{"refs":[{"id":"ref-for-component\u2461\u2465"},{"id":"ref-for-component\u2461\u2466"},{"id":"ref-for-component\u2461\u2467"},{"id":"ref-for-component\u2461\u2468"},{"id":"ref-for-component\u2462\u24ea"},{"id":"ref-for-component\u2462\u2460"},{"id":"ref-for-component\u2462\u2461"},{"id":"ref-for-component\u2462\u2462"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-component\u2462\u2463"},{"id":"ref-for-component\u2462\u2464"},{"id":"ref-for-component\u2462\u2465"}],"title":"4.3. TypeScript"},{"refs":[{"id":"ref-for-component\u2462\u2466"},{"id":"ref-for-component\u2462\u2467"}],"title":"5. Props Iteration"},{"refs":[{"id":"ref-for-component\u2462\u2468"}],"title":"5.1. Synchronous (for...of)"},{"refs":[{"id":"ref-for-component\u2463\u24ea"}],"title":"5.2. Asynchronous (for await...of)"},{"refs":[{"id":"ref-for-component\u2463\u2460"},{"id":"ref-for-component\u2463\u2461"}],"title":"6. Reconciliation"},{"refs":[{"id":"ref-for-component\u2463\u2462"}],"title":"6.2. Same-Reference Optimization"},{"refs":[{"id":"ref-for-component\u2463\u2463"},{"id":"ref-for-component\u2463\u2464"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-component\u2463\u2465"},{"id":"ref-for-component\u2463\u2466"},{"id":"ref-for-component\u2463\u2467"}],"title":"6.5. Child Normalization"},{"refs":[{"id":"ref-for-component\u2463\u2468"},{"id":"ref-for-component\u2464\u24ea"},{"id":"ref-for-component\u2464\u2460"},{"id":"ref-for-component\u2464\u2461"}],"title":"7.1. Blocking"},{"refs":[{"id":"ref-for-component\u2464\u2462"},{"id":"ref-for-component\u2464\u2463"},{"id":"ref-for-component\u2464\u2464"},{"id":"ref-for-component\u2464\u2465"},{"id":"ref-for-component\u2464\u2466"}],"title":"7.2. Enqueuing"},{"refs":[{"id":"ref-for-component\u2464\u2467"},{"id":"ref-for-component\u2464\u2468"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-component\u2465\u24ea"},{"id":"ref-for-component\u2465\u2460"}],"title":"8.1. Per Update"},{"refs":[{"id":"ref-for-component\u2465\u2461"},{"id":"ref-for-component\u2465\u2462"},{"id":"ref-for-component\u2465\u2463"}],"title":"8.2. On Unmount"},{"refs":[{"id":"ref-for-component\u2465\u2464"}],"title":"9.1. Error Injection"},{"refs":[{"id":"ref-for-component\u2465\u2465"},{"id":"ref-for-component\u2465\u2466"}],"title":"9.2. Async Error Handling"},{"refs":[{"id":"ref-for-component\u2465\u2467"}],"title":"9.3. Generator Return on Error"},{"refs":[{"id":"ref-for-component\u2465\u2468"},{"id":"ref-for-component\u2466\u24ea"},{"id":"ref-for-component\u2466\u2460"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-component\u2466\u2461"},{"id":"ref-for-component\u2466\u2462"}],"title":"10.2. Bubbling"},{"refs":[{"id":"ref-for-component\u2466\u2463"}],"title":"13. Special Props"},{"refs":[{"id":"ref-for-component\u2466\u2464"}],"title":"14.3.1. Tags"},{"refs":[{"id":"ref-for-component\u2466\u2465"}],"title":"15. Async Utilities"},{"refs":[{"id":"ref-for-component\u2466\u2466"},{"id":"ref-for-component\u2466\u2467"},{"id":"ref-for-component\u2466\u2468"},{"id":"ref-for-component\u2467\u24ea"}],"title":"15.1. lazy()"},{"refs":[{"id":"ref-for-component\u2467\u2460"}],"title":"15.2. Suspense"},{"refs":[{"id":"ref-for-component\u2467\u2461"},{"id":"ref-for-component\u2467\u2462"},{"id":"ref-for-component\u2467\u2463"},{"id":"ref-for-component\u2467\u2464"},{"id":"ref-for-component\u2467\u2465"}],"title":"15.3. SuspenseList"}],"url":"#component"},
-"component-context": {"dfnID":"component-context","dfnText":"component context","external":false,"refSections":[{"refs":[{"id":"ref-for-component-context"},{"id":"ref-for-component-context\u2460"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-component-context\u2461"}],"title":"3.4. Async Generator Components"},{"refs":[{"id":"ref-for-component-context\u2462"},{"id":"ref-for-component-context\u2463"},{"id":"ref-for-component-context\u2464"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-component-context\u2465"}],"title":"5. Props Iteration"},{"refs":[{"id":"ref-for-component-context\u2466"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-component-context\u2467"}],"title":"9.1. Error Injection"},{"refs":[{"id":"ref-for-component-context\u2468"},{"id":"ref-for-component-context\u2460\u24ea"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-component-context\u2460\u2460"},{"id":"ref-for-component-context\u2460\u2461"}],"title":"10.2. Bubbling"}],"url":"#component-context"},
-"component-element": {"dfnID":"component-element","dfnText":"Component element","external":false,"refSections":[{"refs":[{"id":"ref-for-component-element"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-component-element\u2460"}],"title":"13. Special Props"}],"url":"#component-element"},
+"component": {"dfnID":"component","dfnText":"component","external":false,"refSections":[{"refs":[{"id":"ref-for-component"},{"id":"ref-for-component①"},{"id":"ref-for-component②"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-component③"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-component④"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-component⑤"},{"id":"ref-for-component⑥"},{"id":"ref-for-component⑦"},{"id":"ref-for-component⑧"},{"id":"ref-for-component⑨"},{"id":"ref-for-component①⓪"},{"id":"ref-for-component①①"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-component①②"}],"title":"3.1. Function Components"},{"refs":[{"id":"ref-for-component①③"},{"id":"ref-for-component①④"}],"title":"3.2. Generator Components"},{"refs":[{"id":"ref-for-component①⑤"}],"title":"3.3. Async Function Components"},{"refs":[{"id":"ref-for-component①⑥"},{"id":"ref-for-component①⑦"},{"id":"ref-for-component①⑧"},{"id":"ref-for-component①⑨"},{"id":"ref-for-component②⓪"},{"id":"ref-for-component②①"},{"id":"ref-for-component②②"}],"title":"3.4. Async Generator Components"},{"refs":[{"id":"ref-for-component②③"}],"title":"4. Context"},{"refs":[{"id":"ref-for-component②④"},{"id":"ref-for-component②⑤"}],"title":"4.1. Properties"},{"refs":[{"id":"ref-for-component②⑥"},{"id":"ref-for-component②⑦"},{"id":"ref-for-component②⑧"},{"id":"ref-for-component②⑨"},{"id":"ref-for-component③⓪"},{"id":"ref-for-component③①"},{"id":"ref-for-component③②"},{"id":"ref-for-component③③"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-component③④"},{"id":"ref-for-component③⑤"},{"id":"ref-for-component③⑥"}],"title":"4.3. TypeScript"},{"refs":[{"id":"ref-for-component③⑦"},{"id":"ref-for-component③⑧"}],"title":"5. Props Iteration"},{"refs":[{"id":"ref-for-component③⑨"}],"title":"5.1. Synchronous (for...of)"},{"refs":[{"id":"ref-for-component④⓪"}],"title":"5.2. Asynchronous (for await...of)"},{"refs":[{"id":"ref-for-component④①"},{"id":"ref-for-component④②"}],"title":"6. Reconciliation"},{"refs":[{"id":"ref-for-component④③"}],"title":"6.2. Same-Reference Optimization"},{"refs":[{"id":"ref-for-component④④"},{"id":"ref-for-component④⑤"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-component④⑥"},{"id":"ref-for-component④⑦"},{"id":"ref-for-component④⑧"}],"title":"6.5. Child Normalization"},{"refs":[{"id":"ref-for-component④⑨"},{"id":"ref-for-component⑤⓪"},{"id":"ref-for-component⑤①"},{"id":"ref-for-component⑤②"}],"title":"7.1. Blocking"},{"refs":[{"id":"ref-for-component⑤③"},{"id":"ref-for-component⑤④"},{"id":"ref-for-component⑤⑤"},{"id":"ref-for-component⑤⑥"},{"id":"ref-for-component⑤⑦"}],"title":"7.2. Enqueuing"},{"refs":[{"id":"ref-for-component⑤⑧"},{"id":"ref-for-component⑤⑨"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-component⑥⓪"},{"id":"ref-for-component⑥①"}],"title":"8.1. Per Update"},{"refs":[{"id":"ref-for-component⑥②"},{"id":"ref-for-component⑥③"},{"id":"ref-for-component⑥④"}],"title":"8.2. On Unmount"},{"refs":[{"id":"ref-for-component⑥⑤"}],"title":"9.1. Error Injection"},{"refs":[{"id":"ref-for-component⑥⑥"},{"id":"ref-for-component⑥⑦"}],"title":"9.2. Async Error Handling"},{"refs":[{"id":"ref-for-component⑥⑧"}],"title":"9.3. Generator Return on Error"},{"refs":[{"id":"ref-for-component⑥⑨"},{"id":"ref-for-component⑦⓪"},{"id":"ref-for-component⑦①"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-component⑦②"},{"id":"ref-for-component⑦③"}],"title":"10.2. Bubbling"},{"refs":[{"id":"ref-for-component⑦④"}],"title":"13. Special Props"},{"refs":[{"id":"ref-for-component⑦⑤"}],"title":"14.3.1. Tags"},{"refs":[{"id":"ref-for-component⑦⑥"}],"title":"15. Async Utilities"},{"refs":[{"id":"ref-for-component⑦⑦"},{"id":"ref-for-component⑦⑧"},{"id":"ref-for-component⑦⑨"},{"id":"ref-for-component⑧⓪"}],"title":"15.1. lazy()"},{"refs":[{"id":"ref-for-component⑧①"}],"title":"15.2. Suspense"},{"refs":[{"id":"ref-for-component⑧②"},{"id":"ref-for-component⑧③"},{"id":"ref-for-component⑧④"},{"id":"ref-for-component⑧⑤"},{"id":"ref-for-component⑧⑥"}],"title":"15.3. SuspenseList"}],"url":"#component"},
+"component-context": {"dfnID":"component-context","dfnText":"component context","external":false,"refSections":[{"refs":[{"id":"ref-for-component-context"},{"id":"ref-for-component-context①"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-component-context②"}],"title":"3.4. Async Generator Components"},{"refs":[{"id":"ref-for-component-context③"},{"id":"ref-for-component-context④"},{"id":"ref-for-component-context⑤"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-component-context⑥"}],"title":"5. Props Iteration"},{"refs":[{"id":"ref-for-component-context⑦"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-component-context⑧"}],"title":"9.1. Error Injection"},{"refs":[{"id":"ref-for-component-context⑨"},{"id":"ref-for-component-context①⓪"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-component-context①①"},{"id":"ref-for-component-context①②"}],"title":"10.2. Bubbling"}],"url":"#component-context"},
+"component-element": {"dfnID":"component-element","dfnText":"Component element","external":false,"refSections":[{"refs":[{"id":"ref-for-component-element"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-component-element①"}],"title":"13. Special Props"}],"url":"#component-element"},
 "delegate": {"dfnID":"delegate","dfnText":"delegate","external":false,"refSections":[],"url":"#delegate"},
-"dfn-child-normalization": {"dfnID":"dfn-child-normalization","dfnText":"Child Normalization","external":false,"refSections":[{"refs":[{"id":"ref-for-dfn-child-normalization"},{"id":"ref-for-dfn-child-normalization\u2460"}],"title":"12. Special Components"}],"url":"#dfn-child-normalization"},
+"dfn-child-normalization": {"dfnID":"dfn-child-normalization","dfnText":"Child Normalization","external":false,"refSections":[{"refs":[{"id":"ref-for-dfn-child-normalization"},{"id":"ref-for-dfn-child-normalization①"}],"title":"12. Special Components"}],"url":"#dfn-child-normalization"},
 "dfn-commit-sequence": {"dfnID":"dfn-commit-sequence","dfnText":"commit sequence","external":false,"refSections":[{"refs":[{"id":"ref-for-dfn-commit-sequence"}],"title":"13. Special Props"}],"url":"#dfn-commit-sequence"},
-"element": {"dfnID":"element","dfnText":"element","external":false,"refSections":[{"refs":[{"id":"ref-for-element"},{"id":"ref-for-element\u2460"},{"id":"ref-for-element\u2461"},{"id":"ref-for-element\u2462"},{"id":"ref-for-element\u2463"},{"id":"ref-for-element\u2464"},{"id":"ref-for-element\u2465"},{"id":"ref-for-element\u2466"},{"id":"ref-for-element\u2467"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-element\u2468"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-element\u2460\u24ea"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-element\u2460\u2460"},{"id":"ref-for-element\u2460\u2461"}],"title":"2.2. hydrate()"},{"refs":[{"id":"ref-for-element\u2460\u2462"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-element\u2460\u2463"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-element\u2460\u2464"},{"id":"ref-for-element\u2460\u2465"},{"id":"ref-for-element\u2460\u2466"},{"id":"ref-for-element\u2460\u2467"}],"title":"6.2. Same-Reference Optimization"},{"refs":[{"id":"ref-for-element\u2460\u2468"},{"id":"ref-for-element\u2461\u24ea"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-element\u2461\u2460"}],"title":"10.2. Bubbling"},{"refs":[{"id":"ref-for-element\u2461\u2461"}],"title":"11.6. Property vs Attribute Resolution"},{"refs":[{"id":"ref-for-element\u2461\u2462"}],"title":"14. JSX"},{"refs":[{"id":"ref-for-element\u2461\u2463"}],"title":"14.3. Template Tags"}],"url":"#element"},
-"element-value": {"dfnID":"element-value","dfnText":"element value","external":false,"refSections":[{"refs":[{"id":"ref-for-element-value"},{"id":"ref-for-element-value\u2460"},{"id":"ref-for-element-value\u2461"},{"id":"ref-for-element-value\u2462"},{"id":"ref-for-element-value\u2463"},{"id":"ref-for-element-value\u2464"},{"id":"ref-for-element-value\u2465"},{"id":"ref-for-element-value\u2466"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-element-value\u2467"},{"id":"ref-for-element-value\u2468"},{"id":"ref-for-element-value\u2460\u24ea"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-element-value\u2460\u2460"},{"id":"ref-for-element-value\u2460\u2461"},{"id":"ref-for-element-value\u2460\u2462"},{"id":"ref-for-element-value\u2460\u2463"}],"title":"8.4. Callback Timing Reference"},{"refs":[{"id":"ref-for-element-value\u2460\u2464"},{"id":"ref-for-element-value\u2460\u2465"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-element-value\u2460\u2466"}],"title":"13. Special Props"}],"url":"#element-value"},
-"enqueue": {"dfnID":"enqueue","dfnText":"enqueues","external":false,"refSections":[{"refs":[{"id":"ref-for-enqueue"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-enqueue\u2460"}],"title":"7.1. Blocking"},{"refs":[{"id":"ref-for-enqueue\u2461"}],"title":"7.2. Enqueuing"}],"url":"#enqueue"},
-"enqueued": {"dfnID":"enqueued","dfnText":"enqueued","external":false,"refSections":[{"refs":[{"id":"ref-for-enqueued"},{"id":"ref-for-enqueued\u2460"},{"id":"ref-for-enqueued\u2461"},{"id":"ref-for-enqueued\u2462"},{"id":"ref-for-enqueued\u2463"}],"title":"7.2. Enqueuing"}],"url":"#enqueued"},
-"fallback": {"dfnID":"fallback","dfnText":"fallback","external":false,"refSections":[{"refs":[{"id":"ref-for-fallback"},{"id":"ref-for-fallback\u2460"}],"title":"7.4.1. Fallback Resurrection"}],"url":"#fallback"},
-"fragment": {"dfnID":"fragment","dfnText":"Fragment","external":false,"refSections":[{"refs":[{"id":"ref-for-fragment"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-fragment\u2460"}],"title":"6.5. Child Normalization"}],"url":"#fragment"},
-"host-element": {"dfnID":"host-element","dfnText":"Host element","external":false,"refSections":[{"refs":[{"id":"ref-for-host-element"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-host-element\u2460"}],"title":"6.5. Child Normalization"},{"refs":[{"id":"ref-for-host-element\u2461"},{"id":"ref-for-host-element\u2462"}],"title":"13. Special Props"}],"url":"#host-element"},
-"host-environment": {"dfnID":"host-environment","dfnText":"host environment","external":false,"refSections":[{"refs":[{"id":"ref-for-host-environment"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-host-environment\u2460"},{"id":"ref-for-host-environment\u2461"},{"id":"ref-for-host-environment\u2462"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-host-environment\u2463"}],"title":"6. Reconciliation"},{"refs":[{"id":"ref-for-host-environment\u2464"}],"title":"7.3. Chasing"},{"refs":[{"id":"ref-for-host-environment\u2465"}],"title":"8.1. Per Update"},{"refs":[{"id":"ref-for-host-environment\u2466"}],"title":"8.3. Commit Sequence"}],"url":"#host-environment"},
-"inflight": {"dfnID":"inflight","dfnText":"inflight","external":false,"refSections":[{"refs":[{"id":"ref-for-inflight"},{"id":"ref-for-inflight\u2460"},{"id":"ref-for-inflight\u2461"},{"id":"ref-for-inflight\u2462"},{"id":"ref-for-inflight\u2463"},{"id":"ref-for-inflight\u2464"}],"title":"7.2. Enqueuing"}],"url":"#inflight"},
+"element": {"dfnID":"element","dfnText":"element","external":false,"refSections":[{"refs":[{"id":"ref-for-element"},{"id":"ref-for-element①"},{"id":"ref-for-element②"},{"id":"ref-for-element③"},{"id":"ref-for-element④"},{"id":"ref-for-element⑤"},{"id":"ref-for-element⑥"},{"id":"ref-for-element⑦"},{"id":"ref-for-element⑧"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-element⑨"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-element①⓪"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-element①①"},{"id":"ref-for-element①②"}],"title":"2.2. hydrate()"},{"refs":[{"id":"ref-for-element①③"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-element①④"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-element①⑤"},{"id":"ref-for-element①⑥"},{"id":"ref-for-element①⑦"},{"id":"ref-for-element①⑧"}],"title":"6.2. Same-Reference Optimization"},{"refs":[{"id":"ref-for-element①⑨"},{"id":"ref-for-element②⓪"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-element②①"}],"title":"10.2. Bubbling"},{"refs":[{"id":"ref-for-element②②"}],"title":"11.6. Property vs Attribute Resolution"},{"refs":[{"id":"ref-for-element②③"}],"title":"14. JSX"},{"refs":[{"id":"ref-for-element②④"}],"title":"14.3. Template Tags"}],"url":"#element"},
+"element-value": {"dfnID":"element-value","dfnText":"element value","external":false,"refSections":[{"refs":[{"id":"ref-for-element-value"},{"id":"ref-for-element-value①"},{"id":"ref-for-element-value②"},{"id":"ref-for-element-value③"},{"id":"ref-for-element-value④"},{"id":"ref-for-element-value⑤"},{"id":"ref-for-element-value⑥"},{"id":"ref-for-element-value⑦"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-element-value⑧"},{"id":"ref-for-element-value⑨"},{"id":"ref-for-element-value①⓪"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-element-value①①"},{"id":"ref-for-element-value①②"},{"id":"ref-for-element-value①③"},{"id":"ref-for-element-value①④"}],"title":"8.4. Callback Timing Reference"},{"refs":[{"id":"ref-for-element-value①⑤"},{"id":"ref-for-element-value①⑥"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-element-value①⑦"}],"title":"13. Special Props"}],"url":"#element-value"},
+"enqueue": {"dfnID":"enqueue","dfnText":"enqueues","external":false,"refSections":[{"refs":[{"id":"ref-for-enqueue"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-enqueue①"}],"title":"7.1. Blocking"},{"refs":[{"id":"ref-for-enqueue②"}],"title":"7.2. Enqueuing"}],"url":"#enqueue"},
+"enqueued": {"dfnID":"enqueued","dfnText":"enqueued","external":false,"refSections":[{"refs":[{"id":"ref-for-enqueued"},{"id":"ref-for-enqueued①"},{"id":"ref-for-enqueued②"},{"id":"ref-for-enqueued③"},{"id":"ref-for-enqueued④"}],"title":"7.2. Enqueuing"}],"url":"#enqueued"},
+"fallback": {"dfnID":"fallback","dfnText":"fallback","external":false,"refSections":[{"refs":[{"id":"ref-for-fallback"},{"id":"ref-for-fallback①"}],"title":"7.4.1. Fallback Resurrection"}],"url":"#fallback"},
+"fragment": {"dfnID":"fragment","dfnText":"Fragment","external":false,"refSections":[{"refs":[{"id":"ref-for-fragment"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-fragment①"}],"title":"6.5. Child Normalization"}],"url":"#fragment"},
+"host-element": {"dfnID":"host-element","dfnText":"Host element","external":false,"refSections":[{"refs":[{"id":"ref-for-host-element"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-host-element①"}],"title":"6.5. Child Normalization"},{"refs":[{"id":"ref-for-host-element②"},{"id":"ref-for-host-element③"}],"title":"13. Special Props"}],"url":"#host-element"},
+"host-environment": {"dfnID":"host-environment","dfnText":"host environment","external":false,"refSections":[{"refs":[{"id":"ref-for-host-environment"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-host-environment①"},{"id":"ref-for-host-environment②"},{"id":"ref-for-host-environment③"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-host-environment④"}],"title":"6. Reconciliation"},{"refs":[{"id":"ref-for-host-environment⑤"}],"title":"7.3. Chasing"},{"refs":[{"id":"ref-for-host-environment⑥"}],"title":"8.1. Per Update"},{"refs":[{"id":"ref-for-host-environment⑦"}],"title":"8.3. Commit Sequence"}],"url":"#host-environment"},
+"inflight": {"dfnID":"inflight","dfnText":"inflight","external":false,"refSections":[{"refs":[{"id":"ref-for-inflight"},{"id":"ref-for-inflight①"},{"id":"ref-for-inflight②"},{"id":"ref-for-inflight③"},{"id":"ref-for-inflight④"},{"id":"ref-for-inflight⑤"}],"title":"7.2. Enqueuing"}],"url":"#inflight"},
 "mount": {"dfnID":"mount","dfnText":"mount","external":false,"refSections":[{"refs":[{"id":"ref-for-mount"}],"title":"6.1. Position-Based Matching"}],"url":"#mount"},
-"position": {"dfnID":"position","dfnText":"position","external":false,"refSections":[{"refs":[{"id":"ref-for-position"}],"title":"6.2. Same-Reference Optimization"},{"refs":[{"id":"ref-for-position\u2460"}],"title":"7.3. Chasing"},{"refs":[{"id":"ref-for-position\u2461"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-position\u2462"}],"title":"12. Special Components"},{"refs":[{"id":"ref-for-position\u2463"}],"title":"13. Special Props"}],"url":"#position"},
-"prop-selector": {"dfnID":"prop-selector","dfnText":"prop selector","external":false,"refSections":[{"refs":[{"id":"ref-for-prop-selector"},{"id":"ref-for-prop-selector\u2460"}],"title":"13. Special Props"}],"url":"#prop-selector"},
-"props": {"dfnID":"props","dfnText":"props","external":false,"refSections":[{"refs":[{"id":"ref-for-props"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-props\u2460"},{"id":"ref-for-props\u2461"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-props\u2462"},{"id":"ref-for-props\u2463"},{"id":"ref-for-props\u2464"}],"title":"3.4. Async Generator Components"},{"refs":[{"id":"ref-for-props\u2465"},{"id":"ref-for-props\u2466"}],"title":"4.3. TypeScript"},{"refs":[{"id":"ref-for-props\u2467"}],"title":"5. Props Iteration"},{"refs":[{"id":"ref-for-props\u2468"}],"title":"5.1. Synchronous (for...of)"},{"refs":[{"id":"ref-for-props\u2460\u24ea"},{"id":"ref-for-props\u2460\u2460"}],"title":"5.2. Asynchronous (for await...of)"},{"refs":[{"id":"ref-for-props\u2460\u2461"}],"title":"6. Reconciliation"},{"refs":[{"id":"ref-for-props\u2460\u2462"}],"title":"6.1. Position-Based Matching"},{"refs":[{"id":"ref-for-props\u2460\u2463"}],"title":"7.2. Enqueuing"},{"refs":[{"id":"ref-for-props\u2460\u2464"}],"title":"10. Events"},{"refs":[{"id":"ref-for-props\u2460\u2465"}],"title":"14.1. JSX Import Source"}],"url":"#props"},
-"provision": {"dfnID":"provision","dfnText":"provision","external":false,"refSections":[{"refs":[{"id":"ref-for-provision"}],"title":"2.3. Bridging"},{"refs":[{"id":"ref-for-provision\u2460"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-provision\u2461"}],"title":"15.3. SuspenseList"}],"url":"#provision"},
-"renderer": {"dfnID":"renderer","dfnText":"renderer","external":false,"refSections":[{"refs":[{"id":"ref-for-renderer"},{"id":"ref-for-renderer\u2460"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-renderer\u2461"},{"id":"ref-for-renderer\u2462"},{"id":"ref-for-renderer\u2463"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-renderer\u2464"},{"id":"ref-for-renderer\u2465"},{"id":"ref-for-renderer\u2466"},{"id":"ref-for-renderer\u2467"},{"id":"ref-for-renderer\u2468"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-renderer\u2460\u24ea"}],"title":"2.2. hydrate()"},{"refs":[{"id":"ref-for-renderer\u2460\u2460"},{"id":"ref-for-renderer\u2460\u2461"}],"title":"2.3. Bridging"},{"refs":[{"id":"ref-for-renderer\u2460\u2462"},{"id":"ref-for-renderer\u2460\u2463"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-renderer\u2460\u2464"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-renderer\u2460\u2465"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-renderer\u2460\u2466"}],"title":"6.5. Child Normalization"},{"refs":[{"id":"ref-for-renderer\u2460\u2467"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-renderer\u2460\u2468"}],"title":"11. DOM Attributes"},{"refs":[{"id":"ref-for-renderer\u2461\u24ea"}],"title":"11.2. React Compatibility"},{"refs":[{"id":"ref-for-renderer\u2461\u2460"},{"id":"ref-for-renderer\u2461\u2461"},{"id":"ref-for-renderer\u2461\u2462"}],"title":"11.5. innerHTML"},{"refs":[{"id":"ref-for-renderer\u2461\u2463"},{"id":"ref-for-renderer\u2461\u2464"},{"id":"ref-for-renderer\u2461\u2465"},{"id":"ref-for-renderer\u2461\u2466"}],"title":"11.6. Property vs Attribute Resolution"},{"refs":[{"id":"ref-for-renderer\u2461\u2467"}],"title":"13. Special Props"},{"refs":[{"id":"ref-for-renderer\u2461\u2468"}],"title":"14.3. Template Tags"}],"url":"#renderer"},
+"position": {"dfnID":"position","dfnText":"position","external":false,"refSections":[{"refs":[{"id":"ref-for-position"}],"title":"6.2. Same-Reference Optimization"},{"refs":[{"id":"ref-for-position①"}],"title":"7.3. Chasing"},{"refs":[{"id":"ref-for-position②"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-position③"}],"title":"12. Special Components"},{"refs":[{"id":"ref-for-position④"}],"title":"13. Special Props"}],"url":"#position"},
+"prop-selector": {"dfnID":"prop-selector","dfnText":"prop selector","external":false,"refSections":[{"refs":[{"id":"ref-for-prop-selector"},{"id":"ref-for-prop-selector①"}],"title":"13. Special Props"}],"url":"#prop-selector"},
+"props": {"dfnID":"props","dfnText":"props","external":false,"refSections":[{"refs":[{"id":"ref-for-props"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-props①"},{"id":"ref-for-props②"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-props③"},{"id":"ref-for-props④"},{"id":"ref-for-props⑤"}],"title":"3.4. Async Generator Components"},{"refs":[{"id":"ref-for-props⑥"},{"id":"ref-for-props⑦"}],"title":"4.3. TypeScript"},{"refs":[{"id":"ref-for-props⑧"}],"title":"5. Props Iteration"},{"refs":[{"id":"ref-for-props⑨"}],"title":"5.1. Synchronous (for...of)"},{"refs":[{"id":"ref-for-props①⓪"},{"id":"ref-for-props①①"}],"title":"5.2. Asynchronous (for await...of)"},{"refs":[{"id":"ref-for-props①②"}],"title":"6. Reconciliation"},{"refs":[{"id":"ref-for-props①③"}],"title":"6.1. Position-Based Matching"},{"refs":[{"id":"ref-for-props①④"}],"title":"7.2. Enqueuing"},{"refs":[{"id":"ref-for-props①⑤"}],"title":"10. Events"},{"refs":[{"id":"ref-for-props①⑥"}],"title":"14.1. JSX Import Source"}],"url":"#props"},
+"provision": {"dfnID":"provision","dfnText":"provision","external":false,"refSections":[{"refs":[{"id":"ref-for-provision"}],"title":"2.3. Bridging"},{"refs":[{"id":"ref-for-provision①"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-provision②"}],"title":"15.3. SuspenseList"}],"url":"#provision"},
+"renderer": {"dfnID":"renderer","dfnText":"renderer","external":false,"refSections":[{"refs":[{"id":"ref-for-renderer"},{"id":"ref-for-renderer①"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-renderer②"},{"id":"ref-for-renderer③"},{"id":"ref-for-renderer④"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-renderer⑤"},{"id":"ref-for-renderer⑥"},{"id":"ref-for-renderer⑦"},{"id":"ref-for-renderer⑧"},{"id":"ref-for-renderer⑨"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-renderer①⓪"}],"title":"2.2. hydrate()"},{"refs":[{"id":"ref-for-renderer①①"},{"id":"ref-for-renderer①②"}],"title":"2.3. Bridging"},{"refs":[{"id":"ref-for-renderer①③"},{"id":"ref-for-renderer①④"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-renderer①⑤"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-renderer①⑥"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-renderer①⑦"}],"title":"6.5. Child Normalization"},{"refs":[{"id":"ref-for-renderer①⑧"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-renderer①⑨"}],"title":"11. DOM Attributes"},{"refs":[{"id":"ref-for-renderer②⓪"}],"title":"11.2. React Compatibility"},{"refs":[{"id":"ref-for-renderer②①"},{"id":"ref-for-renderer②②"},{"id":"ref-for-renderer②③"}],"title":"11.5. innerHTML"},{"refs":[{"id":"ref-for-renderer②④"},{"id":"ref-for-renderer②⑤"},{"id":"ref-for-renderer②⑥"},{"id":"ref-for-renderer②⑦"}],"title":"11.6. Property vs Attribute Resolution"},{"refs":[{"id":"ref-for-renderer②⑧"}],"title":"13. Special Props"},{"refs":[{"id":"ref-for-renderer②⑨"}],"title":"14.3. Template Tags"}],"url":"#renderer"},
 "symbol-element": {"dfnID":"symbol-element","dfnText":"Symbol element","external":false,"refSections":[],"url":"#symbol-element"},
-"tag": {"dfnID":"tag","dfnText":"tag","external":false,"refSections":[{"refs":[{"id":"ref-for-tag"},{"id":"ref-for-tag\u2460"},{"id":"ref-for-tag\u2461"},{"id":"ref-for-tag\u2462"},{"id":"ref-for-tag\u2463"},{"id":"ref-for-tag\u2464"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-tag\u2465"},{"id":"ref-for-tag\u2466"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-tag\u2467"}],"title":"6.1. Position-Based Matching"},{"refs":[{"id":"ref-for-tag\u2468"},{"id":"ref-for-tag\u2460\u24ea"},{"id":"ref-for-tag\u2460\u2460"},{"id":"ref-for-tag\u2460\u2461"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-tag\u2460\u2462"},{"id":"ref-for-tag\u2460\u2463"}],"title":"14.3.1. Tags"}],"url":"#tag"},
-"unmount": {"dfnID":"unmount","dfnText":"unmount","external":false,"refSections":[{"refs":[{"id":"ref-for-unmount"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-unmount\u2460"}],"title":"6.1. Position-Based Matching"},{"refs":[{"id":"ref-for-unmount\u2461"},{"id":"ref-for-unmount\u2462"}],"title":"8.2. On Unmount"}],"url":"#unmount"},
-"update": {"dfnID":"update","dfnText":"update","external":false,"refSections":[{"refs":[{"id":"ref-for-update"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-update\u2460"}],"title":"7.2. Enqueuing"},{"refs":[{"id":"ref-for-update\u2461"}],"title":"15.1. lazy()"}],"url":"#update"},
+"tag": {"dfnID":"tag","dfnText":"tag","external":false,"refSections":[{"refs":[{"id":"ref-for-tag"},{"id":"ref-for-tag①"},{"id":"ref-for-tag②"},{"id":"ref-for-tag③"},{"id":"ref-for-tag④"},{"id":"ref-for-tag⑤"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-tag⑥"},{"id":"ref-for-tag⑦"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-tag⑧"}],"title":"6.1. Position-Based Matching"},{"refs":[{"id":"ref-for-tag⑨"},{"id":"ref-for-tag①⓪"},{"id":"ref-for-tag①①"},{"id":"ref-for-tag①②"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-tag①③"},{"id":"ref-for-tag①④"}],"title":"14.3.1. Tags"}],"url":"#tag"},
+"unmount": {"dfnID":"unmount","dfnText":"unmount","external":false,"refSections":[{"refs":[{"id":"ref-for-unmount"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-unmount①"}],"title":"6.1. Position-Based Matching"},{"refs":[{"id":"ref-for-unmount②"},{"id":"ref-for-unmount③"}],"title":"8.2. On Unmount"}],"url":"#unmount"},
+"update": {"dfnID":"update","dfnText":"update","external":false,"refSections":[{"refs":[{"id":"ref-for-update"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-update①"}],"title":"7.2. Enqueuing"},{"refs":[{"id":"ref-for-update②"}],"title":"15.1. lazy()"}],"url":"#update"},
 "yield-promise": {"dfnID":"yield-promise","dfnText":"yield promise","external":false,"refSections":[{"refs":[{"id":"ref-for-yield-promise"}],"title":"3.4. Async Generator Components"}],"url":"#yield-promise"},
 };
 
@@ -3917,6 +3848,576 @@ function genLinkingSyntaxes(dfn) {
 }
 }
 </script>
+<script>/* Boilerplate: script-microlighter */
+"use strict";
+{
+let highlightGrammars = {
+"json": {"patterns":[{"match":"\"(?:\\\\.|[^\"\\\\])*\"(?=\\s*:)","name":"entity.name.key"},{"match":"\"(?:\\\\.|[^\"\\\\])*\"(?=\\s*[,}\\]])","name":"string.quoted.double"},{"match":"\\b(?:true|false)\\b","name":"constant.language.boolean"},{"match":"\\bnull\\b","name":"constant.language"},{"match":"(?<![\\w.])-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b","name":"constant.numeric"}],"scopeName":"source.json"},
+};
+
+/*
+Microlighter
+MIT License
+Copyright (c) 2026 Dave Rupert
+https://github.com/davatron5000/microlighter
+*/
+
+const languageAliases = {
+  "1c": "bsl",
+  "1c-query": "sdbl",
+  actionscript: "actionscript-3",
+  adoc: "asciidoc",
+  ahk1: "ahk",
+  as3: "actionscript-3",
+  asm: "assembly",
+  batch: "bat",
+  be: "berry",
+  bison: "yacc",
+  bs: "bikeshed",
+  "c#": "csharp",
+  "c++": "cpp",
+  cdc: "cadence",
+  chpl: "chapel",
+  clj: "clojure",
+  "closure-templates": "soy",
+  cmd: "bat",
+  coffeescript: "coffee",
+  console: "shellsession",
+  cql: "cypher",
+  diff: "git-diff",
+  docker: "dockerfile",
+  elisp: "emacs-lisp",
+  erl: "erlang",
+  f: "fortran-fixed-form",
+  "f#": "fsharp",
+  f03: "fortran-free-form",
+  f08: "fortran-free-form",
+  f18: "fortran-free-form",
+  f77: "fortran-fixed-form",
+  f90: "fortran-free-form",
+  f95: "fortran-free-form",
+  flex: "lex",
+  for: "fortran-fixed-form",
+  fs: "fsharp",
+  fsl: "jssm",
+  ftl: "fluent",
+  gd: "gdscript",
+  gjs: "glimmer-js",
+  golang: "go",
+  gql: "graphql",
+  grm: "gold",
+  gts: "glimmer-ts",
+  hbs: "handlebars",
+  hs: "haskell",
+  idl: "webidl",
+  jade: "pug",
+  jl: "julia",
+  js: "javascript",
+  jsx: "javascript",
+  justfile: "just",
+  lean4: "lean",
+  lisp: "common-lisp",
+  makefile: "make",
+  markup: "html",
+  mbt: "moonbit",
+  mbti: "moonbit",
+  md: "markdown",
+  mediawiki: "wikitext",
+  mmd: "mermaid",
+  nar: "narrat",
+  nf: "nextflow",
+  nu: "nushell",
+  peggy: "pegjs",
+  perl6: "raku",
+  pot: "po",
+  protobuf: "proto",
+  py: "python",
+  ql: "codeql",
+  rb: "ruby",
+  regex: "regexp",
+  "ruby-signature": "rbs",
+  sass: "scss",
+  scad: "openscad",
+  sh: "bash",
+  shader: "shaderlab",
+  shell: "bash",
+  shellscript: "bash",
+  spl: "splunk",
+  styl: "stylus",
+  surql: "surrealql",
+  svg: "html",
+  talon: "talonscript",
+  tres: "gdresource",
+  ts: "typescript",
+  tscn: "gdresource",
+  tsp: "typespec",
+  typ: "typst",
+  vim: "viml",
+  vimscript: "viml",
+  vy: "vyper",
+  wiki: "wikitext",
+  wl: "wolfram",
+  yml: "yaml",
+  zsh: "bash",
+  "文言": "wenyan"
+};
+
+const normalizeLanguage = (language, aliases = {}) =>
+  aliases[language] || languageAliases[language] || language;
+
+const getExternalLanguages = value => {
+  const languages = new Set();
+  const visit = item => {
+    if (Array.isArray(item)) {
+      item.forEach(visit);
+    } else if (item && typeof item === "object") {
+      if (typeof item.include === "string" && !/^[#$]/.test(item.include)) {
+        const scope = item.include.split("#")[0];
+        const match = scope.match(/^(?:source|text)\.([a-z0-9_-]+)/);
+        if (match) languages.add(match[1]);
+      }
+      Object.values(item).forEach(visit);
+    }
+  };
+  visit(value);
+  return languages;
+};
+
+const inlinedGrammars = typeof highlightGrammars !== "undefined" ? highlightGrammars : {};
+
+const getGrammar = language => Promise.resolve(inlinedGrammars[language] || null);
+
+const createGrammarLoader = (importLanguage = getGrammar) => {
+  const loadingLanguages = new Map();
+  const grammars = {
+    languages: {},
+    scopes: new Map()
+  };
+
+  for (const [lang, grammar] of Object.entries(inlinedGrammars)) {
+    if (grammar && grammar.scopeName) {
+      grammars.languages[lang] = grammar;
+      grammars.scopes.set(grammar.scopeName, grammar);
+    }
+  }
+
+  const loadGrammar = language => {
+    if (!loadingLanguages.has(language)) {
+      const grammarModule = importLanguage(language).then(grammar => {
+        if (grammar) {
+          grammars.languages[language] = grammar;
+          grammars.scopes.set(grammar.scopeName, grammar);
+        }
+        return grammar;
+      });
+      loadingLanguages.set(language, grammarModule);
+    }
+
+    return loadingLanguages.get(language);
+  };
+
+  return async languages => {
+    const visited = new Set();
+    let pending = [...new Set(languages)]
+      .filter(language => /^[a-z0-9_-]+$/.test(language));
+
+    while (pending.length) {
+      pending.forEach(language => visited.add(language));
+      const loaded = (await Promise.all(pending.map(loadGrammar))).filter(Boolean);
+      pending = [...new Set(loaded.flatMap(grammar =>
+        grammar.dependencies || [...getExternalLanguages(grammar)]
+      ))].map(language => normalizeLanguage(language)).filter(language => !visited.has(language));
+    }
+
+    return grammars;
+  };
+};
+
+const getLanguageClass = element => [...element.classList]
+  .find(className => className.startsWith("language-") || className.startsWith("lang-"))
+  ?.replace(/^(?:language|lang)-/, "");
+
+const getLanguage = codeBlock => {
+  const pre = codeBlock.parentElement;
+  const language = codeBlock.dataset.language
+    || getLanguageClass(codeBlock)
+    || pre?.dataset.language
+    || (pre ? getLanguageClass(pre) : "")
+    || "";
+
+  return language.toLowerCase();
+};
+
+const loadGrammars = createGrammarLoader();
+const highlights = new Map();
+const noMatch = { indices: [[Infinity, Infinity]] };
+
+const themeCategories = new Set([
+  "anchor", "animation", "at-rule", "attribute-name", "attribute-value",
+  "boolean", "character-entity", "comment", "constant", "decorator",
+  "deleted", "doctype", "entity", "function", "important", "inserted",
+  "interpolation", "key", "keyword", "link", "numeric", "operator",
+  "property", "punctuation", "quote", "raw", "regexp", "section",
+  "selector", "storage", "string", "support", "symbol", "tag", "type",
+  "variable"
+]);
+
+const entityNameAliases = {
+  class: "type", struct: "type", interface: "type", enum: "type",
+  trait: "type", module: "type", namespace: "type", record: "type",
+  alias: "type", method: "function", macro: "function",
+  constructor: "function", command: "function", label: "constant",
+  "goto-label": "constant", filename: "string", field: "property",
+  member: "property"
+};
+
+const getScopeCategory = scope => {
+  const parts = scope.split(".");
+  const [first, second, third] = parts;
+
+  if (first === "markup") {
+    if (["quote", "inserted", "deleted", "raw"].includes(second)) return second;
+    if (second === "heading") return "section";
+    if (second === "code" || second === "inline") return "raw";
+    if (second === "underline" || second === "link") return "link";
+    if (second === "bold" || second === "italic") return "keyword";
+    if (second === "list") return "punctuation";
+  }
+  if (first === "entity" && second === "name") {
+    if (themeCategories.has(third)) return third;
+    return entityNameAliases[third] || "type";
+  }
+  if (first === "entity" && second === "other") {
+    if (third === "attribute-name") return "attribute-name";
+    if (third === "inherited-class") return "type";
+  }
+  if (scope.startsWith("constant.character.entity")) return "character-entity";
+  if (parts.includes("numeric")) return "numeric";
+  if (first === "support") {
+    if (second === "function") return "function";
+    if (second === "constant") return "constant";
+    if (second === "variable") return "variable";
+    if (scope.startsWith("support.type.property-name")) return "property";
+    return "support";
+  }
+  if (parts.includes("attribute-value")) return "attribute-value";
+  if (scope.startsWith("string.other.link")) return "link";
+  if (parts.includes("preprocessor")) return "keyword";
+
+  for (const part of [
+    "doctype", "at-rule", "important", "regexp", "boolean",
+    "symbol", "operator", "attribute-name"
+  ]) {
+    if (parts.includes(part)) return part;
+  }
+
+  if ([
+    "comment", "string", "constant", "storage", "keyword",
+    "variable", "punctuation", "entity", "support"
+  ].includes(first)) return first;
+};
+
+const getCategory = scope => {
+  if (!scope) return;
+  if (!scope.includes(" ")) return getScopeCategory(scope);
+  const tokens = scope.split(/\s+/);
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const cat = getScopeCategory(tokens[i]);
+    if (cat) return cat;
+  }
+};
+
+const findNode = (textNodes, offset, isEnd) => {
+  let low = 0;
+  let high = textNodes.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const item = textNodes[mid];
+    if (isEnd ? (offset > item.start && offset <= item.end) : (offset >= item.start && offset < item.end)) {
+      return [item.node, offset - item.start];
+    }
+    if (offset <= item.start) {
+      high = mid - 1;
+    } else {
+      low = mid + 1;
+    }
+  }
+  const fallback = isEnd ? textNodes.at(-1) : textNodes[0];
+  return [fallback.node, isEnd ? fallback.node.data.length : 0];
+};
+
+const addRange = (textNodes, start, end, scope) => {
+  const category = getCategory(scope);
+  if (!category || start === end) return;
+
+  const [startNode, startOffset] = findNode(textNodes, start, false);
+  const [endNode, endOffset] = findNode(textNodes, end, true);
+
+  const range = new Range();
+  range.setStart(startNode, startOffset);
+  range.setEnd(endNode, endOffset);
+
+  if (!highlights.has(category)) highlights.set(category, new Highlight());
+  highlights.get(category).add(range);
+};
+
+const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const expandEnd = (pattern, beginMatch) => pattern.replace(/\\(\d+)/g, (reference, index) => {
+  return beginMatch[index] === undefined ? reference : escapeRegex(beginMatch[index]);
+});
+
+const getRules = rule => {
+  if (!rule) return [];
+  if (Array.isArray(rule)) return rule;
+
+  if (rule.match || rule.begin || rule.include) return [rule];
+  return rule.patterns || [];
+};
+
+const compileRegex = (pattern, flags) => {
+  try {
+    return new RegExp(pattern, flags);
+  } catch {
+    return null;
+  }
+};
+
+const highlightAll = async ({
+  root = document,
+  selector = "[data-language], pre.highlight, code.highlight, pre > code",
+  languageAliases
+} = {}) => {
+  const elements = [...root.querySelectorAll(selector)];
+  const codeBlocks = elements.filter(el => {
+    if (el.tagName === "PRE" && el.querySelector(":scope > code")) return false;
+    const language = normalizeLanguage(getLanguage(el), languageAliases);
+    return language && language !== "none";
+  });
+  const languages = codeBlocks.map(codeBlock =>
+    normalizeLanguage(getLanguage(codeBlock), languageAliases)
+  );
+  const grammars = await loadGrammars(languages);
+  const regexes = new Map();
+  let matches = new Map();
+
+  highlights.forEach((ranges, category) => {
+    if (CSS.highlights.get(category) === ranges) CSS.highlights.delete(category);
+    ranges.clear();
+  });
+
+  const exec = (pattern, text, start, end, anchor = 0) => {
+    if (/(?:^|[^\\])(?:\\\\)*\\G/.test(pattern)) {
+      let entry = regexes.get(pattern);
+      if (!entry) {
+        const atPat = pattern
+          .replace(/((?:^|[^\\])(?:\\\\)*)\(\?(?:<!|!)\\G\)/g, "$1(?!)")
+          .replace(/((?:^|[^\\])(?:\\\\)*)\\G/g, "$1");
+        const afterPat = pattern.replace(/((?:^|[^\\])(?:\\\\)*)\\G/g, "$1(?!)");
+        entry = {
+          at: compileRegex(atPat, "dym"),
+          after: compileRegex(afterPat, "dgm")
+        };
+        regexes.set(pattern, entry);
+      }
+      if (start === anchor && entry.at) {
+        entry.at.lastIndex = anchor;
+        const m = entry.at.exec(text);
+        if (m && m.indices[0][0] < end && m.indices[0][1] <= end) return m;
+      }
+      if (entry.after) {
+        const searchStart = start <= anchor ? anchor + 1 : start;
+        if (searchStart < end) {
+          entry.after.lastIndex = searchStart;
+          const m = entry.after.exec(text);
+          if (m && m.indices[0][0] < end && m.indices[0][1] <= end) return m;
+        }
+      }
+      return null;
+    }
+
+    let match = matches.get(pattern);
+
+    if (!match || match.indices[0][0] < start) {
+      if (!regexes.has(pattern)) regexes.set(pattern, compileRegex(pattern, "dgm"));
+      const regex = regexes.get(pattern);
+      if (!regex) {
+        matches.set(pattern, noMatch);
+        return null;
+      }
+      regex.lastIndex = start;
+      match = regex.exec(text) || noMatch;
+      matches.set(pattern, match);
+    }
+
+    return match.indices[0][0] < end && match.indices[0][1] <= end
+      ? match
+      : null;
+  };
+
+  const resolveInclude = (include, grammar, baseGrammar) => {
+    if (include === "$self") return { grammar, rules: grammar.patterns };
+    if (include === "$base") return { grammar: baseGrammar, rules: baseGrammar.patterns };
+
+    if (include[0] === "#") {
+      return { grammar, rules: getRules(grammar.repository?.[include.slice(1)]) };
+    }
+
+    const [scopeName, repositoryName] = include.split("#");
+    const includedGrammar = grammars.scopes.get(scopeName);
+    if (!includedGrammar) return null;
+
+    return {
+      grammar: includedGrammar,
+      rules: repositoryName
+        ? getRules(includedGrammar.repository?.[repositoryName])
+        : includedGrammar.patterns
+    };
+  };
+
+  const expandRules = (rules, grammar, baseGrammar, activeIncludes = new Set()) => {
+    const expanded = [];
+
+    rules.forEach(rule => {
+      if (rule.include) {
+        const includeKey = `${grammar.scopeName}:${rule.include}`;
+        if (activeIncludes.has(includeKey)) return;
+
+        const included = resolveInclude(rule.include, grammar, baseGrammar);
+        if (!included) return;
+
+        const nestedIncludes = new Set(activeIncludes);
+        nestedIncludes.add(includeKey);
+        expanded.push(...expandRules(included.rules, included.grammar, baseGrammar, nestedIncludes));
+        return;
+      }
+
+      if (rule.match || (rule.begin && rule.end)) {
+        expanded.push({ grammar, rule });
+      } else if (rule.patterns) {
+        expanded.push(...expandRules(rule.patterns, grammar, baseGrammar, activeIncludes));
+      }
+    });
+
+    return expanded;
+  };
+
+  const nextRule = (text, contexts, start, end, anchor) => {
+    let winner = null;
+
+    contexts.forEach(context => {
+      const pattern = context.rule.match || context.rule.begin;
+      const match = exec(pattern, text, start, end, anchor);
+      if (!match) return;
+
+      if (!winner || match.indices[0][0] < winner.match.indices[0][0]) {
+        winner = { ...context, match };
+      }
+    });
+
+    return winner;
+  };
+
+  const addCaptures = (text, textNodes, match, captures, grammar, baseGrammar, depth) => {
+    if (!captures) return;
+    Object.entries(captures).forEach(([index, capture]) => {
+      const offsets = match.indices[+index];
+      if (!offsets) return;
+      if (capture.name) addRange(textNodes, ...offsets, capture.name);
+      if (capture.patterns && offsets[0] < offsets[1]) {
+        scanRegion(text, textNodes, capture.patterns, offsets[0], offsets[1], grammar, baseGrammar, null, depth + 1);
+      }
+    });
+  };
+
+  const scanRegion = (text, textNodes, rules, start, end, grammar, baseGrammar = grammar, closing = null, depth = 0) => {
+    if (depth > 64) return { contentEnd: end, end, match: null };
+    const contexts = expandRules(rules, grammar, baseGrammar);
+    let cursor = start;
+
+    while (cursor < end) {
+      const candidate = nextRule(text, contexts, cursor, end, start);
+      const endMatch = closing ? exec(closing.pattern, text, cursor, end, start) : null;
+      const candidateStart = candidate?.match.indices[0][0] ?? Infinity;
+      const endStart = endMatch?.indices[0][0] ?? Infinity;
+
+      if (endMatch && (endStart < candidateStart || (endStart === candidateStart && !closing?.applyEndPatternLast))) {
+        return { contentEnd: endStart, end: endMatch.indices[0][1], match: endMatch };
+      }
+
+      if (!candidate) return { contentEnd: end, end, match: null };
+
+      const { rule, match, grammar: ruleGrammar } = candidate;
+      if (rule.match) {
+        if (rule.name) addRange(textNodes, ...match.indices[0], rule.name);
+        addCaptures(text, textNodes, match, rule.captures, ruleGrammar, baseGrammar, depth);
+        cursor = match.indices[0][1] > cursor ? match.indices[0][1] : cursor + 1;
+        continue;
+      }
+
+      const nested = scanRegion(
+        text,
+        textNodes,
+        rule.patterns || [],
+        match.indices[0][1],
+        end,
+        ruleGrammar,
+        baseGrammar,
+        { pattern: expandEnd(rule.end, match), applyEndPatternLast: rule.applyEndPatternLast },
+        depth + 1
+      );
+
+      if (rule.name) addRange(textNodes, match.indices[0][0], nested.end, rule.name);
+      if (rule.contentName) addRange(textNodes, match.indices[0][1], nested.contentEnd, rule.contentName);
+      addCaptures(text, textNodes, match, rule.beginCaptures || rule.captures, ruleGrammar, baseGrammar, depth);
+      if (nested.match) addCaptures(text, textNodes, nested.match, rule.endCaptures || rule.captures, ruleGrammar, baseGrammar, depth);
+
+      cursor = nested.end > cursor ? nested.end : cursor + 1;
+    }
+
+    return { contentEnd: end, end, match: null };
+  };
+
+  codeBlocks.forEach((codeBlock, index) => {
+    const language = languages[index];
+    if (!language || language === "none") return;
+    const grammar = grammars.languages[language];
+    if (!grammar) return;
+
+    codeBlock.normalize();
+
+    const walker = document.createTreeWalker(codeBlock, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let text = "";
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.data.length === 0) continue;
+      textNodes.push({
+        node: n,
+        start: text.length,
+        end: text.length + n.data.length,
+      });
+      text += n.data;
+    }
+
+    if (!textNodes.length) return;
+
+    matches = new Map();
+
+    scanRegion(text, textNodes, grammar.patterns, 0, text.length, grammar);
+  });
+
+  highlights.forEach((ranges, category) => {
+    if (ranges.size) CSS.highlights.set(category, ranges);
+  });
+
+  return codeBlocks;
+};
+
+document.addEventListener("syntax-highlight", () => highlightAll());
+highlightAll();
+}
+</script>
 <script>/* Boilerplate: script-ref-hints */
 "use strict";
 {
@@ -3989,7 +4490,7 @@ function mkRefHint(link, ref) {
         class: "ref-hint",
         id: `ref-hint-for-${safeUrl}`,
         "data-for": url,
-        "aria-labelled-by": `ref-hint-for-${safeUrl}`,
+        "aria-label": `Reference details for ${ref.displayText}`,
     },
         mk.ul({},
             dfnTextElements,
