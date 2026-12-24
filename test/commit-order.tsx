@@ -53,6 +53,55 @@ describe("commit order", () => {
 		expect(refs).toEqual(["H1", "SPAN"]);
 	});
 
+	test("schedule callbacks do not wait for slow components after them", async () => {
+		const log: Array<string> = [];
+		let resolveChild!: () => void;
+		let resolveLast!: () => void;
+		async function Child(this: Context): Promise<Children> {
+			await new Promise<void>((resolve) => (resolveChild = resolve));
+			this.schedule(() => log.push("child"));
+			return <span>child</span>;
+		}
+
+		function Parent(this: Context): Children {
+			this.schedule((el: any) => log.push(`parent ${el.outerHTML}`));
+			this.after(() => log.push("parent after"));
+			return (
+				<p>
+					<Child />
+				</p>
+			);
+		}
+
+		async function Last(this: Context): Promise<Children> {
+			await new Promise<void>((resolve) => (resolveLast = resolve));
+			this.schedule(() => log.push("last"));
+			return <b>last</b>;
+		}
+
+		const result = renderer.render(
+			<div>
+				<Parent />
+				<Last />
+			</div>,
+			document.body,
+		);
+		await new Promise((resolve) => setTimeout(resolve));
+		// A component waits for its own children.
+		expect(log).toEqual([]);
+		resolveChild();
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(log).toEqual(["child", "parent <p><span>child</span></p>"]);
+		resolveLast();
+		await result;
+		expect(log).toEqual([
+			"child",
+			"parent <p><span>child</span></p>",
+			"last",
+			"parent after",
+		]);
+	});
+
 	test("updates to a committed root are not committed in parts", async () => {
 		const tree = (title: string, ms: number) => (
 			<div>
