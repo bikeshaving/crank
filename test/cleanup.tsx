@@ -8,6 +8,7 @@ import {
 	Fragment,
 	Portal,
 } from "../src/crank.js";
+import type {Children} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
 
 describe("cleanup", () => {
@@ -419,6 +420,41 @@ describe("cleanup", () => {
 		).toThrow("boom");
 		expect(cleanups).toEqual(["nested", "thrower", "sibling"]);
 		expect(document.body.innerHTML).toBe("");
+	});
+
+	test("a generator component which throws before it yields", async () => {
+		const rejections: Array<unknown> = [];
+		const onRejection = (ev: PromiseRejectionEvent) => {
+			ev.preventDefault();
+			rejections.push(ev.reason);
+		};
+		window.addEventListener("unhandledrejection", onRejection);
+		const log: Array<string> = [];
+		// eslint-disable-next-line require-yield
+		function* Child(this: Context): Generator<Children> {
+			this.cleanup(() => log.push("cleanup"));
+			throw new Error("child");
+		}
+
+		function* Parent(this: Context): Generator<Children> {
+			for ({} of this) {
+				try {
+					yield <Child />;
+				} catch (err: any) {
+					yield <p>{err.message}</p>;
+				}
+			}
+		}
+
+		try {
+			renderer.render(<Parent />, document.body);
+			expect(document.body.innerHTML).toBe("<p>child</p>");
+			expect(log).toEqual(["cleanup"]);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(rejections).toEqual([]);
+		} finally {
+			window.removeEventListener("unhandledrejection", onRejection);
+		}
 	});
 
 	test("components mounted by an update which throws", () => {
