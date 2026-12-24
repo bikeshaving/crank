@@ -3566,6 +3566,9 @@ function runComponent<TNode, TResult>(
 			iteration = ctx.iterator!.next();
 		} catch (err) {
 			setFlag(ctx.ret, IsErrored);
+			// The iterator is finished, so there is nothing to return when the
+			// component is unmounted.
+			ctx.iterator = undefined;
 			throw err;
 		} finally {
 			setFlag(ctx.ret, IsExecuting, false);
