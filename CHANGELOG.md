@@ -151,9 +151,10 @@
 - **The first render of an async tree commits in document order as it progresses** (#402)
   Previously nothing was committed until every async component had rendered.
   The commit now starts as soon as the diff has fanned out, and waits at each
-  component which has not rendered yet. `ref` and `schedule` callbacks run as
-  soon as the commit reaches their component, rather than waiting for slow
-  siblings. `after` callbacks still wait until the root is in place. Updates
+  component which has not rendered yet. `ref` and `schedule` callbacks run once
+  their component and everything before it in the document have rendered,
+  rather than waiting for slow components after it. `after` callbacks still
+  wait until the root is in place. Updates
   to a root which has already been committed, and hydration, still commit all
   at once, and synchronous renders are unchanged.
 
