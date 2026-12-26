@@ -449,6 +449,11 @@ const IsSchedulingRefresh = 1 << 17;
  * children are stale before they have committed.
  */
 const IsSupersededByRefresh = 1 << 18;
+/**
+ * Set when a for await...of loop was superseded before its first yield, and
+ * went on to the props which the enqueued run was going to provide.
+ */
+const DidTakeEnqueuedProps = 1 << 19;
 
 function getFlag(ret: Retainer<unknown>, flag: number): boolean {
 	return !!(ret.f & flag);
@@ -1155,6 +1160,7 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		return diff.then(() => {
 			measureMark("diff");
 			markStart(commitLabel);
+			before(ret);
 			commit(
 				adapter,
 				ret,
@@ -1185,6 +1191,7 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 	measureMark("diff");
 	markStart(commitLabel);
+	before(ret);
 	commit(
 		adapter,
 		ret,
@@ -2420,22 +2427,72 @@ const scheduleMap = new WeakMap<ContextState, Set<ValueCallback>>();
 
 const beforeMap = new WeakMap<ContextState, Set<ValueCallback>>();
 
+// The before() callbacks of components which have re-rendered but have not been
+// committed, with what each component had rendered before.
+const armedBeforeMap = new WeakMap<
+	ContextState,
+	{callbacks: Set<ValueCallback>; value: ElementValue<any>}
+>();
+
+let armedBeforeCount = 0;
+
 const interruptMap = new WeakMap<ContextState, Set<() => unknown>>();
 
 const cleanupMap = new WeakMap<ContextState, Set<ValueCallback>>();
 
-// Called at the top of a re-render's commit, after the new children have been
-// diffed but before anything in this component's subtree touches the DOM. This
-// is the last moment the rendered output still reflects the previous render, so
-// callbacks read state which the commit is about to destroy — scroll offsets,
-// focus, selection, the value of an uncontrolled input.
-function before<TNode>(ctx: ContextState<TNode>): void {
+// Called when a component is about to diff new children, while its old children
+// are still in the tree.
+function armBefore<TNode>(ctx: ContextState<TNode>): void {
 	const callbacks = beforeMap.get(ctx);
 	if (callbacks) {
 		beforeMap.delete(ctx);
-		const value = ctx.adapter.read(getValue(ctx.ret));
-		for (const callback of callbacks) {
+		if (!getFlag(ctx.ret, DidCommit)) {
+			// There is nothing to read before the first commit.
+			return;
+		}
+
+		const armed = armedBeforeMap.get(ctx);
+		if (armed) {
+			for (const callback of callbacks) {
+				armed.callbacks.add(callback);
+			}
+		} else {
+			armedBeforeMap.set(ctx, {callbacks, value: getValue(ctx.ret)});
+			armedBeforeCount++;
+		}
+	}
+}
+
+function disarmBefore(ctx: ContextState): void {
+	if (armedBeforeMap.delete(ctx)) {
+		armedBeforeCount--;
+	}
+}
+
+// Called before a commit starts, so that callbacks read the document before any
+// of the commit has touched it, including the parents of their component. This
+// is the last moment to read state which the commit is about to destroy: scroll
+// offsets, focus, selection, the value of an uncontrolled input.
+function before(ret: Retainer<any>): void {
+	if (!armedBeforeCount) {
+		return;
+	}
+
+	const ctx = typeof ret.el.tag === "function" ? ret.ctx : undefined;
+	const armed = ctx && armedBeforeMap.get(ctx);
+	if (armed) {
+		disarmBefore(ctx!);
+		const value = ctx!.adapter.read(armed.value);
+		for (const callback of armed.callbacks) {
 			callback(value);
+		}
+	}
+
+	const children = wrap(ret.children);
+	for (let i = 0; i < children.length; i++) {
+		const child = children[i];
+		if (child && !(getFlag(child, IsCopied) && getFlag(child, DidCommit))) {
+			before(child);
 		}
 	}
 }
@@ -2448,8 +2505,18 @@ function interrupt(ctx: ContextState): void {
 	const callbacks = interruptMap.get(ctx);
 	if (callbacks) {
 		interruptMap.delete(ctx);
+		if (getFlag(ctx.ret, IsErrored)) {
+			// The execution failed, so there is nothing left to abandon.
+			return;
+		}
+
 		for (const callback of callbacks) {
-			callback();
+			try {
+				callback();
+			} catch (err) {
+				// The render which replaces this one has nothing to do with it.
+				console.error(err);
+			}
 		}
 	}
 }
@@ -2672,7 +2739,13 @@ export class Context<
 		setFlag(ctx.ret, IsInForAwaitOfLoop);
 		try {
 			while (!getFlag(ctx.ret, IsUnmounted) && !getFlag(ctx.ret, IsErrored)) {
-				if (getFlag(ctx.ret, NeedsToYield)) {
+				const didSkipYield = getFlag(ctx.ret, NeedsToYield);
+				if (
+					didSkipYield &&
+					// An execution which was superseded can skip its yield.
+					!getFlag(ctx.ret, PropsAvailable) &&
+					!ctx.enqueued
+				) {
 					throw new Error(
 						`<${getTagName(ctx.ret.el.tag)}> context iterated twice without a yield`,
 					);
@@ -2682,6 +2755,9 @@ export class Context<
 
 				if (getFlag(ctx.ret, PropsAvailable)) {
 					setFlag(ctx.ret, PropsAvailable, false);
+					yield ctx.ret.el.props;
+				} else if (didSkipYield) {
+					setFlag(ctx.ret, DidTakeEnqueuedProps);
 					yield ctx.ret.el.props;
 				} else {
 					const props = await new Promise<ComponentPropsOrProps<T>>(
@@ -2695,6 +2771,9 @@ export class Context<
 					yield props;
 				}
 
+				// Asking for new props means that the work done with the last ones is
+				// complete.
+				checkpointComponent(ctx);
 				if (ctx.onPropsRequested) {
 					ctx.onPropsRequested();
 					ctx.onPropsRequested = undefined;
@@ -2765,6 +2844,7 @@ export class Context<
 				return diff
 					.then(() => {
 						markStart(commitLabel);
+						before(ctx.ret);
 						const value = commitComponent(ctx, schedulePromises);
 						measureMark(commitLabel);
 						return ctx.adapter.read(value);
@@ -2804,6 +2884,7 @@ export class Context<
 			}
 
 			markStart(commitLabel);
+			before(ctx.ret);
 			const result = ctx.adapter.read(commitComponent(ctx, schedulePromises));
 			measureMark(commitLabel);
 			if (schedulePromises.length) {
@@ -2894,22 +2975,41 @@ export class Context<
 	}
 
 	/**
-	 * Registers a callback which fires when the current render is *interrupted* —
-	 * abandoned before it commits, because a re-render superseded it or because
-	 * the component unmounted while it was still in flight. Useful for tearing
-	 * down work the abandoned render started, e.g. aborting a fetch via
-	 * `AbortController`.
+	 * Registers a callback which fires when the component is *interrupted*: a
+	 * re-render or an unmount happens while it is still working on the current
+	 * one. Useful for tearing down work which is no longer needed, e.g. aborting
+	 * a fetch via `AbortController`.
 	 *
-	 * A render which commits never interrupts, so the callback is discarded
-	 * rather than fired. Code which should run for every render belongs inline
-	 * after the `yield` instead.
+	 * The callback is discarded when the component yields, returns, throws or
+	 * asks for new props, so work which finished is never interrupted, and
+	 * neither are sync components. Code which should run for every render belongs
+	 * inline after the `yield` instead.
 	 *
-	 * The callback fires at most once per registration; re-register it on each
-	 * render (typically inside the `for await...of` loop). It never itself
-	 * triggers a re-render.
+	 * Being interrupted does not stop the component. A fetch which is aborted
+	 * rejects, and an error which is not caught ends a generator component, so
+	 * catch it and go on to the next props:
 	 *
-	 * Called with no argument, returns a promise that resolves if the render is
-	 * interrupted.
+	 * ```ts
+	 * for await ({id} of this) {
+	 *   const controller = new AbortController();
+	 *   this.interrupt(() => controller.abort());
+	 *   try {
+	 *     user = await fetchUser(id, {signal: controller.signal});
+	 *   } catch (err) {
+	 *     if (controller.signal.aborted) continue;
+	 *     throw err;
+	 *   }
+	 *
+	 *   yield <User user={user} />;
+	 * }
+	 * ```
+	 *
+	 * The callback fires at most once per registration; re-register it before
+	 * each span of async work. It never itself triggers a re-render. An error it
+	 * throws is logged.
+	 *
+	 * Called with no argument, returns a promise that resolves if the component
+	 * is interrupted.
 	 */
 	interrupt(): Promise<void>;
 	interrupt(callback: () => unknown): void;
@@ -3079,6 +3179,8 @@ function diffComponentChildren<TNode, TResult>(
 		);
 	}
 
+	checkpointComponent(ctx);
+	armBefore(ctx);
 	let diff: Promise<undefined> | undefined;
 	try {
 		// TODO: Use a different flag here to indicate the component is
@@ -3136,6 +3238,7 @@ function enqueueComponent<TNode, TResult>(
 		];
 	}
 
+	setFlag(ctx.ret, DidTakeEnqueuedProps, false);
 	return ctx.enqueued[1];
 }
 
@@ -3304,6 +3407,12 @@ function runComponent<TNode, TResult>(
 			// initializes the async generator loop
 			measureMark(tagName);
 			pullComponent(ctx, iteration);
+			if (getFlag(ctx.ret, DidTakeEnqueuedProps)) {
+				// The loop has already rendered with the props of this run.
+				setFlag(ctx.ret, DidTakeEnqueuedProps, false);
+				return [undefined, ctx.ret.pendingDiff];
+			}
+
 			const block = resumePropsAsyncIterator(ctx);
 			return [block, ctx.pull && ctx.pull.diff];
 		} else {
@@ -3473,6 +3582,7 @@ async function pullComponent<TNode, TResult>(
 					if (
 						!(getFlag(ctx.ret, IsUpdating) || getFlag(ctx.ret, IsRefreshing))
 					) {
+						before(ctx.ret);
 						commitComponent(ctx, []);
 					}
 				},
@@ -3665,22 +3775,11 @@ function commitComponent<TNode>(
 ): ElementValue<TNode> {
 	if (ctx.schedule) {
 		ctx.schedule.promise.then(() => {
+			before(ctx.ret);
 			commitComponent(ctx, []);
 			propagateComponent(ctx);
 		});
 		return getValue(ctx.ret);
-	}
-
-	// A before() callback registered during a render fires as that render
-	// commits, reading the output of the one before it. The initial commit has no
-	// previous output, so its callbacks are discarded rather than fired —
-	// otherwise they would linger and fire against the second render. DidCommit
-	// is set at the end of this function, so it is still false the first time
-	// through.
-	if (getFlag(ctx.ret, DidCommit)) {
-		before(ctx);
-	} else {
-		beforeMap.delete(ctx);
 	}
 
 	const values = commitChildren(
@@ -3876,6 +3975,8 @@ async function unmountComponent(
 
 	// Unmounting abandons any render still in flight.
 	interrupt(ctx);
+	beforeMap.delete(ctx);
+	disarmBefore(ctx);
 
 	let cleanupPromises: Array<PromiseLike<unknown>> | undefined;
 	// TODO: think about errror handling for callbacks
@@ -4102,11 +4203,16 @@ function propagateError<TNode>(
 
 	if (isPromiseLike(diff)) {
 		return diff.then(
-			() => void commitComponent(parent, schedulePromises),
+			() => {
+				before(parent.ret);
+				commitComponent(parent, schedulePromises);
+				return undefined;
+			},
 			(err) => propagateError(parent, err, schedulePromises),
 		);
 	}
 
+	before(parent.ret);
 	commitComponent(parent, schedulePromises);
 }
 

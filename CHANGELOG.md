@@ -85,7 +85,7 @@
 - **`Context.before(callback)`** (#324)
   Registers a callback that fires immediately before a re-render mutates the DOM,
   while the rendered output still reflects the previous render. It receives the
-  current (pre-mutation) value, so a component can capture what the commit is
+  value of the previous render, so a component can capture what the commit is
   about to destroy: a scroll offset, the focused element, a text selection, the
   value of an uncontrolled input. Keep the snapshot in a local variable and
   restore it from `schedule` or `after`. It does not fire on the initial render,
@@ -94,15 +94,16 @@
   form: the value is a live node, accurate only for the duration of the call.
 
 - **`Context.interrupt(callback?)`** (#324)
-  Registers a callback that fires when the component is *interrupted* — abandoned
-  mid-execution because a re-render superseded it or because it unmounted while
-  still in flight — so a single callback tears down whatever the abandoned work
-  started (e.g. aborting a fetch via `AbortController`) in both cases. Callbacks
-  are disarmed once the component reaches its next `yield` or `return`, so work
-  that finishes is never interrupted, and sync components never are. Called with
-  no argument, `interrupt()` returns a promise that resolves if the component is
-  interrupted. Re-register it before each span of async work; it never itself
-  triggers a re-render.
+  Registers a callback that fires when a re-render or an unmount happens while
+  the component is still working on the current render, so that it can tear down
+  what it started, e.g. abort a fetch via `AbortController`. Callbacks are
+  discarded when the component yields, returns, throws or asks for new props, so
+  work that finishes is never interrupted, and sync components never are. An
+  aborted fetch rejects, so catch the error and `continue` to the next props; a
+  `for await...of` loop which was interrupted no longer has to yield first.
+  Called with no argument, `interrupt()` returns a promise that resolves if the
+  component is interrupted. Re-register it before each span of async work; it
+  never itself triggers a re-render.
 
 ### Changed
 - **`window.Crank` (the UMD/CDN browser global) now ships authoring templates and a default renderer.**

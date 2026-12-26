@@ -187,4 +187,147 @@ describe("interrupt", () => {
 		expect(resolved).toBe(true);
 		release();
 	});
+
+	function fetchUser(id: number, signal: AbortSignal): Promise<string> {
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => resolve("user" + id), 20);
+			signal.addEventListener("abort", () => {
+				clearTimeout(timer);
+				reject(new DOMException("aborted", "AbortError"));
+			});
+		});
+	}
+
+	for (const hasLoading of [true, false]) {
+		test(`a loop goes on to the next props when a fetch is aborted, ${hasLoading ? "after" : "before"} its first yield`, async () => {
+			const fetched: Array<number> = [];
+			const onRejection = Sinon.fake();
+			async function* User(this: Context, {id}: {id: number}) {
+				for await ({id} of this) {
+					if (hasLoading) {
+						yield <p>loading {id}</p>;
+					}
+
+					const controller = new AbortController();
+					this.interrupt(() => controller.abort());
+					let name: string;
+					try {
+						fetched.push(id);
+						name = await fetchUser(id, controller.signal);
+					} catch (err) {
+						if (controller.signal.aborted) {
+							continue;
+						}
+
+						throw err;
+					}
+
+					yield <p>{name}</p>;
+				}
+			}
+
+			const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+			window.addEventListener("unhandledrejection", onRejection);
+			try {
+				renderer.render(<User id={1} />, document.body);
+				await wait(5);
+				renderer.render(<User id={2} />, document.body);
+				await wait(5);
+				renderer.render(<User id={3} />, document.body);
+				await wait(60);
+				expect(document.body.innerHTML).toBe("<p>user3</p>");
+				renderer.render(<User id={4} />, document.body);
+				await wait(5);
+				await renderer.render(<User id={5} />, document.body);
+				await wait(60);
+				expect(document.body.innerHTML).toBe("<p>user5</p>");
+				expect(fetched).toEqual([1, 2, 3, 4, 5]);
+				renderer.render(<User id={6} />, document.body);
+				await wait(5);
+				renderer.render(null, document.body);
+				await wait(40);
+				expect(document.body.innerHTML).toBe("");
+				expect(onRejection.callCount).toBe(0);
+			} finally {
+				window.removeEventListener("unhandledrejection", onRejection);
+			}
+		});
+	}
+
+	test("does not fire in a sync function component", () => {
+		const fn = Sinon.fake();
+		function Component(this: Context) {
+			this.interrupt(fn);
+			return <div />;
+		}
+
+		renderer.render(<Component />, document.body);
+		renderer.render(<Component />, document.body);
+		renderer.render(null, document.body);
+		expect(fn.callCount).toBe(0);
+	});
+
+	test("does not fire for work which finished without a yield", async () => {
+		const fn = Sinon.fake();
+		async function* Component(this: Context) {
+			for await ({} of this) {
+				yield <div />;
+				this.interrupt(fn);
+				await tick();
+			}
+		}
+
+		await renderer.render(<Component />, document.body);
+		await tick();
+		await tick();
+		await renderer.render(<Component />, document.body);
+		expect(fn.callCount).toBe(0);
+	});
+
+	test("does not fire after the component has thrown", async () => {
+		const fn = Sinon.fake();
+		async function Component(this: Context): Promise<never> {
+			this.interrupt(fn);
+			await tick();
+			throw new Error("boom");
+		}
+
+		let err: any;
+		try {
+			await renderer.render(<Component />, document.body);
+		} catch (err1) {
+			err = err1;
+		}
+
+		expect(err.message).toBe("boom");
+		renderer.render(null, document.body);
+		expect(fn.callCount).toBe(0);
+	});
+
+	test("an error in a callback does not stop the unmount", async () => {
+		const fn = Sinon.fake();
+		const cleanup = Sinon.fake();
+		const mock = Sinon.stub(console, "error");
+		const [inFlight, release] = deferred();
+		async function Component(this: Context) {
+			this.cleanup(cleanup);
+			this.interrupt(() => {
+				throw new Error("boom");
+			});
+			this.interrupt(fn);
+			await inFlight;
+			return <div />;
+		}
+
+		try {
+			renderer.render(<Component />, document.body);
+			renderer.render(null, document.body);
+			expect(fn.callCount).toBe(1);
+			expect(cleanup.callCount).toBe(1);
+			expect(mock.callCount).toBe(1);
+			release();
+		} finally {
+			mock.restore();
+		}
+	});
 });

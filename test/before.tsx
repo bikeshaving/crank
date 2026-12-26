@@ -247,4 +247,47 @@ describe("before", () => {
 		// The same node now shows the new render.
 		expect(node.textContent).toBe("1");
 	});
+
+	test("receives the previous value when the root element is replaced", () => {
+		const values: Array<any> = [];
+		function* Component(this: Context, {tags}: {tags: Array<string>}) {
+			for ({tags} of this) {
+				this.before((value) => values.push(value));
+				yield tags.map((Tag) => <Tag key={Tag} />);
+			}
+		}
+
+		renderer.render(<Component tags={["p"]} />, document.body);
+		const p = document.body.firstChild;
+		renderer.render(<Component tags={["b", "i"]} />, document.body);
+		const [b, i] = Array.from(document.body.childNodes);
+		renderer.render(<Component tags={["i"]} />, document.body);
+		expect(values).toEqual([p, [b, i]]);
+	});
+
+	test("fires before the props of a parent element change", () => {
+		const seen: Array<string> = [];
+		function* Component(this: Context) {
+			for ({} of this) {
+				this.before(() => seen.push(document.body.innerHTML));
+				yield <i />;
+			}
+		}
+
+		renderer.render(
+			<div class="old">
+				<b>1</b>
+				<Component />
+			</div>,
+			document.body,
+		);
+		renderer.render(
+			<div class="new">
+				<b>2</b>
+				<Component />
+			</div>,
+			document.body,
+		);
+		expect(seen).toEqual(['<div class="old"><b>1</b><i></i></div>']);
+	});
 });
