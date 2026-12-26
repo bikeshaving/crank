@@ -357,20 +357,18 @@ const OPEN_SCRIPT = ["<", "script"].join("");
  */
 const PATCH_SCRIPT =
 	"function $crank(n){" +
-	"var t=document.querySelector('template[for=\"'+n+'\"]'),w=document.createTreeWalker(document,128),s,e,d=0,r;" +
+	"var t=document.querySelector('template[for=\"'+n+'\"]'),w=document.createTreeWalker(document,128),s,e,d=0;" +
 	"document.currentScript.remove();" +
 	"if(!t)return;" +
 	"while((s=w.nextNode())&&s.data!=='?start name=\"'+n+'\"');" +
 	"if(!s)return;" +
-	"for(e=s.nextSibling;e;e=e.nextSibling)" +
+	"while(e=s.nextSibling){" +
+	"e.remove();" +
 	"if(e.nodeType===8)" +
 	"if(!e.data.indexOf('?start'))d++;" +
-	"else if(e.data==='?end'&&!d--)break;" +
-	"r=document.createRange();" +
-	"r.setStartBefore(s);" +
-	"r.setEndAfter(e||s.parentNode.lastChild);" +
-	"r.deleteContents();" +
-	"r.insertNode(t.content);" +
+	"else if(e.data==='?end'&&!d--)break" +
+	"}" +
+	"s.replaceWith(t.content);" +
 	"t.remove()" +
 	"}";
 
