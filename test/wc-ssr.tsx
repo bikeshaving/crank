@@ -1000,6 +1000,43 @@ describe("wc SSR streaming", () => {
 		).toBe(3);
 	});
 
+	test("a light DOM element in the late children of a Suspense component", async () => {
+		const name = tag("x-late");
+		class El extends CrankHTMLElement {
+			static shadow = null;
+			render() {
+				return <b>own</b>;
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		const element = createElement(name, null);
+		const slow = defer();
+		async function Slow() {
+			await slow.promise;
+			return element;
+		}
+
+		const stream = record();
+		const result = html.render(
+			<div>
+				<Suspense fallback={element} timeout={0}>
+					<Slow />
+				</Suspense>
+			</div>,
+			stream.writable,
+		);
+		await wait();
+		const own = `<${name}><b>own</b></${name}>`;
+		expect(stream.text()).toBe(
+			`<div><?start name="crank-0">${own}<?end></div>`,
+		);
+		slow.resolve();
+		expect(await result).toContain(`<template for="crank-0">${own}</template>`);
+	});
+
 	test("a Suspense component which fails still finishes the document", async () => {
 		const name = tag("x-after");
 		class El extends CrankHTMLElement {
