@@ -251,4 +251,50 @@ describe("recovering from render errors", () => {
 		await el.updateComplete;
 		expect(el.innerHTML).toBe("<span>ok</span>");
 	});
+
+	for (const [first, second] of [
+		[5, 20],
+		[20, 5],
+		[5, 0],
+	]) {
+		test(`a render which rejects after ${first}ms leaves a newer one which takes ${second}ms`, async () => {
+			class El extends CrankHTMLElement {
+				static shadow = null;
+				static props = {user: String};
+				render({user}: {user: string}): any {
+					if (user === "2" && !second) {
+						return <span>{user}</span>;
+					}
+
+					return new Promise((resolve) =>
+						setTimeout(resolve, user === "1" ? first : second),
+					).then(() => {
+						if (user === "1") {
+							throw new Error("boom");
+						}
+
+						return <span>{user}</span>;
+					});
+				}
+			}
+
+			const name = `x-stale-${first}-${second}`;
+			customElements.define(name, El);
+			const el = document.createElement(name) as El & {user: string};
+			const errors: Array<Error> = [];
+			el.addEventListener("error", (ev) => {
+				errors.push(ev.error);
+				ev.preventDefault();
+			});
+			el.user = "1";
+			document.body.appendChild(el);
+			await Promise.resolve();
+			el.user = "2";
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			await el.updateComplete;
+			expect(el.innerHTML).toBe("<span>2</span>");
+			expect(errors.length).toBe(1);
+			el.remove();
+		});
+	}
 });

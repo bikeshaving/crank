@@ -430,13 +430,15 @@ function getProps(el: CrankHTMLElementImpl): Props {
 
 // Classes whose declared props have accessors on their prototype.
 const defined = new WeakSet<Function>();
+// The getters of those accessors, which a subclass may declare differently.
+const generated = new WeakSet<Function>();
 
 function hasOwnAccessor(ctor: Function, name: string): boolean {
 	let proto = ctor.prototype;
 	while (proto && proto !== Base.prototype) {
 		const desc = Object.getOwnPropertyDescriptor(proto, name);
 		if (desc && (desc.get || desc.set)) {
-			return true;
+			return !desc.get || !generated.has(desc.get);
 		}
 
 		proto = Object.getPrototypeOf(proto);
@@ -508,7 +510,11 @@ function createAccessor(name: string, type: PropType): PropertyDescriptor {
 				this.setAttribute(attr, String(value));
 			}
 		};
-	} else if (Array.isArray(type)) {
+	} else if (
+		Array.isArray(type) &&
+		type.length &&
+		type.every((keyword) => typeof keyword === "string")
+	) {
 		const keywords = type as ReadonlyArray<string>;
 		const match = (value: string): string | undefined => {
 			const lower = value.toLowerCase();
@@ -531,6 +537,7 @@ function createAccessor(name: string, type: PropType): PropertyDescriptor {
 		);
 	}
 
+	generated.add(descriptor.get!);
 	return descriptor;
 }
 
@@ -583,14 +590,21 @@ function update(el: CrankHTMLElementImpl): void {
 				}
 			},
 			(err) => {
-				if (renders.get(el) === settled) {
+				const isLatest = renders.get(el) === settled;
+				if (isLatest) {
 					renders.delete(el);
 				}
 
 				fail(el, root, err);
+				if (!isLatest) {
+					// Unmounting the failed render took the newer one with it.
+					el.requestUpdate();
+				}
 			},
 		);
 		renders.set(el, settled);
+	} else {
+		renders.delete(el);
 	}
 }
 
@@ -649,7 +663,10 @@ function constructForServer(
 	try {
 		return new ctor();
 	} catch (err) {
-		if (typeof HTMLElement !== "undefined") {
+		if (
+			typeof HTMLElement !== "undefined" &&
+			customElements.get(tagName) !== (ctor as unknown)
+		) {
 			// A real HTMLElement subclass can only be constructed once defined.
 			throw new Error(
 				`<${tagName}> could not be constructed. Where there is a DOM, register the class with customElements.define before rendering it with the HTML renderer.`,
@@ -703,10 +720,16 @@ function applyProps(
 			continue;
 		} else if (name.startsWith("prop:")) {
 			(el as any)[name.slice("prop:".length)] = value;
-		} else if (declared && name in declared) {
+		} else if (
+			declared &&
+			name in declared &&
+			// A string is printed as the attribute, so an empty one is true.
+			!(declared[name] === Boolean && typeof value === "string")
+		) {
 			(el as any)[name] = value;
 		} else if (typeof value === "object" && value !== null) {
-			(el as any)[name] = value;
+			// Does nothing if the property only has a getter.
+			Reflect.set(el, name, value);
 		} else if (value != null && value !== false) {
 			el.setAttribute(
 				name.startsWith("attr:") ? name.slice("attr:".length) : name,
@@ -868,9 +891,11 @@ class CrankHTMLElementImpl<O extends ElementOptions = {}> extends Base {
 		const doc = this.ownerDocument;
 		if (doc.readyState === "loading") {
 			// The parser may still be adding this element's server rendered
-			// content, so wait for the whole document before rendering.
+			// content, so wait for the whole document before rendering. Module
+			// scripts, which may hydrate the page, run after this event and
+			// before DOMContentLoaded.
 			doc.addEventListener(
-				"DOMContentLoaded",
+				"readystatechange",
 				() => this.isConnected && connect(this),
 				{once: true},
 			);

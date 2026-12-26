@@ -219,6 +219,34 @@ describe("wc", () => {
 		expect(() => new El()).toThrow(TypeError);
 	});
 
+	test("a keyword prop without keywords throws", () => {
+		for (const [i, type] of [[], [1, 2]].entries()) {
+			class El extends CrankHTMLElement {
+				static props = {size: type as any};
+			}
+
+			customElements.define(tag("x-no-keywords-" + i), El);
+			expect(() => new El()).toThrow("array of keywords");
+		}
+	});
+
+	test("a subclass redeclares a prop of an element which has been created", () => {
+		class Base extends CrankHTMLElement {
+			static props: Record<string, any> = {size: ["medium", "small"]};
+		}
+
+		class Sub extends Base {
+			static props = {size: ["medium", "small", "large"]};
+		}
+
+		customElements.define(tag("x-base"), Base);
+		customElements.define(tag("x-sub"), Sub);
+		new Base();
+		const el = new Sub() as Sub & {size: string};
+		el.size = "large";
+		expect(el.size).toBe("large");
+	});
+
 	test("observedAttributes is derived from props, lowercased", () => {
 		class El extends CrankHTMLElement<typeof El> {
 			static shadow = null;

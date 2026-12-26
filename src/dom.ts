@@ -599,12 +599,14 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		tagName,
 		node,
 		props,
+		scope,
 		root,
 	}: {
 		tag: string | symbol;
 		tagName: string;
 		node: Node | undefined;
 		props: Record<string, any>;
+		scope: string | undefined;
 		root: Node | undefined;
 	}): Array<Node> | undefined {
 		if (typeof tag !== "string" && tag !== Portal) {
@@ -636,6 +638,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		if (
 			typeof tag === "string" &&
 			tag.includes("-") &&
+			scope === undefined &&
 			props.children == null
 		) {
 			// A custom element which is not passed children renders its own, so

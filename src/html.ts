@@ -54,6 +54,13 @@ function printStyleObject(style: Record<string, any>): string {
 	return cssStrings.join("");
 }
 
+// class={{"foo bar": true, "baz": false}} syntax
+function printClasses(value: Record<string, unknown>): string {
+	return Object.keys(value)
+		.filter((name) => value[name])
+		.join(" ");
+}
+
 function printAttrs(props: Record<string, any>, isSVG?: boolean): string {
 	const attrs: string[] = [];
 	for (let [name, value] of Object.entries(props)) {
@@ -85,10 +92,7 @@ function printAttrs(props: Record<string, any>, isSVG?: boolean): string {
 			if (typeof value === "string") {
 				attrs.push(`class="${escape(value)}"`);
 			} else if (typeof value === "object" && value !== null) {
-				// class={{"foo bar": true, "baz": false}} syntax
-				const classes = Object.keys(value)
-					.filter((k) => value[k])
-					.join(" ");
+				const classes = printClasses(value);
 				if (classes) {
 					attrs.push(`class="${escape(classes)}"`);
 				}
@@ -300,19 +304,12 @@ interface Placeholder {
 	definition: Definition;
 	props: Record<string, any>;
 	children: string;
-	// Arranged since an expansion last read it.
-	pending: boolean;
-	// Its node has been removed. A render without a root removes its nodes
-	// before it resolves, so a pending placeholder outlives its node until the
-	// expansion reads it.
-	removed: boolean;
 }
 
 interface CustomElementState {
 	registry: Map<string, Definition>;
-	// By id. An entry lives as long as its node: a node Crank keeps across
-	// renders (copy, a reused element) expands again, and removing the node
-	// deletes the entry, or marks it for the expansion to delete.
+	// By id. An entry lives as long as its node, because a node Crank keeps
+	// across renders (copy, a reused element) expands again.
 	placeholders: Map<string, Placeholder>;
 	pattern: RegExp;
 }
@@ -356,27 +353,23 @@ function expand(
 			return html;
 		}
 
-		const matches = Array.from(html.matchAll(pattern));
-		if (!matches.length) {
-			return html;
-		}
-
 		const parts: Array<Promise<string> | string> = [];
 		let isAsync = false;
 		let last = 0;
-		try {
-			for (const match of matches) {
-				parts.push(html.slice(last, match.index));
-				const placeholder = placeholders.get(match[1]);
-				const part = placeholder ? expandElement(renderer, placeholder) : "";
-				isAsync = isAsync || part instanceof Promise;
+		for (const match of html.matchAll(pattern)) {
+			parts.push(html.slice(last, match.index));
+			last = match.index + match[0].length;
+			const placeholder = placeholders.get(match[1]);
+			if (placeholder) {
+				const part = expandElement(renderer, placeholder);
+				if (part instanceof Promise) {
+					// A later element may throw before anything reads this one.
+					part.catch(() => {});
+					isAsync = true;
+				}
+
 				parts.push(part);
-				last = match.index + match[0].length;
 			}
-		} finally {
-			// Even if an element throws, every placeholder in this HTML has been
-			// read, so release the ones whose nodes are gone.
-			release(placeholders, matches);
 		}
 
 		parts.push(html.slice(last));
@@ -386,26 +379,34 @@ function expand(
 	});
 }
 
-function release(
-	placeholders: Map<string, Placeholder>,
-	matches: Array<RegExpMatchArray>,
-): void {
-	for (const match of matches) {
-		const placeholder = placeholders.get(match[1]);
-		if (placeholder) {
-			placeholder.pending = false;
-			if (placeholder.removed) {
-				placeholders.delete(match[1]);
-			}
-		}
+// Turns the props which are printed in a different form into attributes, so
+// that render reads the same values from the element as the browser would.
+function normalizeProps(props: Record<string, any>): Record<string, any> {
+	props = {...props};
+	if (typeof props.style === "object" && props.style !== null) {
+		props.style = printStyleObject(props.style);
 	}
+
+	if ("className" in props) {
+		if (!("class" in props)) {
+			props.class = props.className;
+		}
+
+		delete props.className;
+	}
+
+	if (typeof props.class === "object" && props.class !== null) {
+		props.class = printClasses(props.class) || undefined;
+	}
+
+	return props;
 }
 
 function expandElement(
 	renderer: HTMLRenderer,
 	{tag, definition, props, children}: Placeholder,
 ): Promise<string> | string {
-	const prepared = definition.prepare(props);
+	const prepared = definition.prepare(normalizeProps(props));
 	if (prepared.template === null) {
 		if (children) {
 			console.error(
@@ -419,8 +420,14 @@ function expandElement(
 	// Light children follow the declarative shadow root, where slots project
 	// them.
 	const template = printAttrs(prepared.template);
+	const inner = expand(renderer, children);
+	if (inner instanceof Promise) {
+		// The contents may throw before anything reads the children.
+		inner.catch(() => {});
+	}
+
 	return then(renderer.render(prepared.children), (contents) =>
-		then(expand(renderer, children), (children) =>
+		then(inner, (children) =>
 			print(`<template ${template}>${contents}</template>${children}`),
 		),
 	);
@@ -439,6 +446,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		const nonce = Math.random().toString(36).slice(2);
 		const ids = new WeakMap<TextNode, string>();
 		let nextId = 0;
+		let removed: Array<string> = [];
 		super({
 			...impl,
 			arrange(data) {
@@ -471,20 +479,25 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 					definition,
 					props,
 					children: join(children),
-					pending: true,
-					removed: false,
 				});
 				node.value = `<!--crank-element:${nonce}:${id}-->`;
 			},
 			remove(data) {
 				const id = ids.get(data.node);
-				const placeholder = id !== undefined && placeholders.get(id);
-				if (placeholder) {
-					if (placeholder.pending) {
-						placeholder.removed = true;
-					} else {
-						placeholders.delete(id as string);
+				if (id !== undefined) {
+					// A render without a root removes its nodes before its HTML is
+					// expanded, so the placeholders have to outlive them.
+					if (!removed.length) {
+						setTimeout(() => {
+							for (const id of removed) {
+								placeholders.delete(id);
+							}
+
+							removed = [];
+						});
 					}
+
+					removed.push(id);
 				}
 
 				impl.remove?.(data);

@@ -36,6 +36,17 @@ describe("require-cleanup-for-timers", () => {
               }
             `,
 					},
+					{
+						code: `
+              function* Timer(this: Element, props: unknown, ctx: Context) {
+                const timer = setInterval(() => ctx.refresh(), 1000);
+                ctx.cleanup(() => clearInterval(timer));
+                for ({} of ctx) {
+                  yield <div>Tick</div>;
+                }
+              }
+            `,
+					},
 				],
 				invalid: [
 					{

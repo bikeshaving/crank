@@ -60,7 +60,10 @@ export const requireCleanupForTimers: Rule.RuleModule = {
 				return true;
 			}
 
-			const contextParam = funcNode.params && funcNode.params[1];
+			// TypeScript lists a this parameter with the others.
+			const contextParam = (funcNode.params || []).filter(
+				(param: ESLintNode) => param.name !== "this",
+			)[1];
 			return (
 				object.type === "Identifier" &&
 				contextParam != null &&

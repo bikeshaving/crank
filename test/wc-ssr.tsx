@@ -617,6 +617,53 @@ describe("wc SSR parity", () => {
 		expect(errors).toEqual([]);
 	});
 
+	test("render reads the same attributes as are printed", () => {
+		const name = tag("x-attrs");
+		class El extends CrankHTMLElement {
+			static props = {open: Boolean};
+			get fixed() {
+				return 1;
+			}
+
+			render({open}: {open: boolean}) {
+				return [
+					String(open),
+					this.className,
+					String(this.getAttribute("style")),
+				].join(" ");
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		const render = (props: Record<string, unknown>) => {
+			const result = html.render(createElement(name, props)) as string;
+			return result.replace(/<.*?>/g, "");
+		};
+		expect(render({open: ""})).toBe("true  null");
+		expect(render({className: "a"})).toBe("false a null");
+		expect(render({class: {a: true, b: false}})).toBe("false a null");
+		expect(render({style: {color: "red"}})).toBe("false  color:red;");
+		// Objects are not assigned to properties which only have a getter.
+		expect(render({fixed: {}, dataset: {a: 1}})).toBe("false  null");
+	});
+
+	test("an error in a constructor is thrown as it is", () => {
+		const name = tag("x-constructor");
+		class El extends CrankHTMLElement {
+			constructor() {
+				super();
+				throw new Error("mine");
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		expect(() => html.render(createElement(name, null))).toThrow("mine");
+	});
+
 	test("define validates names and classes", () => {
 		const a = tag("x-def");
 		const b = tag("x-def");
@@ -757,6 +804,42 @@ describe("wc SSR early definition", () => {
 		expect(el.shadowRoot!.innerHTML).toBe("<span>ssr</span>");
 		expect(el.shadowRoot!.firstChild).toBe(span);
 		expect(el.innerHTML).toBe("light");
+	});
+
+	test("an element in a loading document connects before module scripts run", () => {
+		const name = "x-loading-ssr";
+		class El extends CrankHTMLElement {
+			render() {
+				return <input />;
+			}
+		}
+
+		customElements.define(name, El);
+		const el = document.createElement(name);
+		el.innerHTML = `<template shadowrootmode="open"><input></template><p>light</p>`;
+		const p = el.querySelector("p");
+		const input = (el.firstElementChild as HTMLTemplateElement).content
+			.firstChild;
+		const container = document.createElement("div");
+		container.appendChild(el);
+		let readyState = "loading";
+		Object.defineProperty(document, "readyState", {
+			configurable: true,
+			get: () => readyState,
+		});
+		try {
+			document.body.appendChild(container);
+			expect(el.shadowRoot!.innerHTML).toBe("");
+			readyState = "interactive";
+			document.dispatchEvent(new Event("readystatechange"));
+		} finally {
+			delete (document as any).readyState;
+		}
+
+		renderer.hydrate(createElement(name, null, <p>light</p>), container);
+		expect(el.shadowRoot!.firstChild).toBe(input);
+		expect(el.firstChild).toBe(p);
+		renderer.render(null, container);
 	});
 
 	test("only standard shadow root options become template attributes", () => {
