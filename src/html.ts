@@ -485,6 +485,8 @@ class Boundary extends Sink {
 	 * node, which reads its value when it is committed.
 	 */
 	declare value: string;
+	/** Whether the value was written by the placeholder. */
+	declare written: boolean;
 	/**
 	 * Templates for the boundaries in the contents of this one, which cannot
 	 * replace anything until the contents are in the document.
@@ -500,6 +502,7 @@ class Boundary extends Sink {
 		this.showing = true;
 		this.deferred = false;
 		this.value = "";
+		this.written = false;
 		this.queue = [];
 		const pending = new Promise<void>((resolve) => (this.settle = resolve));
 		stream.pending.add(pending);
@@ -546,10 +549,8 @@ class Boundary extends Sink {
 			return true;
 		}
 
-		if (!this.deferred) {
-			this.value = this.placeholder.value;
-		}
-
+		this.written = this.deferred;
+		this.value = this.placeholder.value;
 		return false;
 	}
 
@@ -798,7 +799,11 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			value: string | TextNode;
 			root: unknown;
 		}): ElementValue<TextNode> {
-			if (root instanceof Sink && !root.held) {
+			if (
+				root instanceof Sink &&
+				!root.held &&
+				!(value instanceof Boundary && value.written)
+			) {
 				root.write(typeof value === "string" ? value : value.value || "");
 			}
 
