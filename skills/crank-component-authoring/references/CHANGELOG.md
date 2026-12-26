@@ -70,6 +70,8 @@
   such as an `http.ServerResponse`. The render still resolves to the full
   string. The stream is closed when the render finishes and aborted if it
   fails.
+  Custom elements registered with `define()` stream too: what an element
+  renders is sent in one piece, and the children after it as they are ready.
 
 ### Performance
 - **The `jsx` template tag caches static subtrees** (#383)

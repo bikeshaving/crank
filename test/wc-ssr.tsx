@@ -780,3 +780,211 @@ describe("wc SSR early definition", () => {
 		);
 	});
 });
+
+describe("wc SSR streaming", () => {
+	let uid = 0;
+	const tag = (name: string) => `${name}-stream-${uid++}`;
+
+	function record() {
+		const chunks: Array<string> = [];
+		let aborted: unknown;
+		const writable = new WritableStream<string>({
+			write(chunk) {
+				chunks.push(chunk);
+			},
+			abort(reason) {
+				aborted = reason;
+			},
+		});
+		return {
+			writable,
+			text: () => chunks.join(""),
+			aborted: () => aborted,
+		};
+	}
+
+	function defer(): {promise: Promise<void>; resolve: () => void} {
+		let resolve!: () => void;
+		const promise = new Promise<void>((resolve1) => (resolve = resolve1));
+		return {promise, resolve};
+	}
+
+	const wait = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+	test("streams the children of an element after its shadow root", async () => {
+		const name = tag("x-layout");
+		class El extends CrankHTMLElement {
+			static props = {heading: String};
+			render({heading}: {heading: string}) {
+				return (
+					<main>
+						{heading}
+						<slot />
+					</main>
+				);
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		const slow = defer();
+		async function Slow() {
+			await slow.promise;
+			return <p>slow</p>;
+		}
+
+		const stream = record();
+		const result = html.render(
+			createElement(name, {heading: "Hi"}, <p>fast</p>, <Slow />),
+			stream.writable,
+		);
+		await wait();
+		const start = `<${name} heading="Hi"><template shadowrootmode="open"><main>Hi<slot></slot></main></template><p>fast</p>`;
+		expect(stream.text()).toBe(start);
+		slow.resolve();
+		const expected = `${start}<p>slow</p></${name}>`;
+		expect(await result).toBe(expected);
+		expect(stream.text()).toBe(expected);
+	});
+
+	test("an async element holds back only what follows it", async () => {
+		const outer = tag("x-outer");
+		const inner = tag("x-inner");
+		const slow = defer();
+		class Inner extends CrankHTMLElement {
+			async render() {
+				await slow.promise;
+				return "inner";
+			}
+		}
+
+		class Outer extends CrankHTMLElement {
+			static shadow = null;
+			render() {
+				return createElement(inner, null, "light");
+			}
+		}
+
+		customElements.define(inner, Inner);
+		customElements.define(outer, Outer);
+		const html = new HTMLRenderer();
+		html.define(inner, Inner);
+		html.define(outer, Outer);
+		const stream = record();
+		const tree = (
+			<div>
+				<h1>before</h1>
+				{createElement(outer, null)}
+				<p>after</p>
+			</div>
+		);
+		const result = html.render(tree, stream.writable);
+		await wait();
+		expect(stream.text()).toBe(`<div><h1>before</h1><${outer}>`);
+		slow.resolve();
+		const expected = `<div><h1>before</h1><${outer}><${inner}><template shadowrootmode="open">inner</template>light</${inner}></${outer}><p>after</p></div>`;
+		expect(await result).toBe(expected);
+		expect(stream.text()).toBe(expected);
+		expect(await html.render(tree)).toBe(expected);
+	});
+
+	test("a light DOM element streams its contents and not its children", async () => {
+		const name = tag("x-light");
+		class El extends CrankHTMLElement {
+			static shadow = null;
+			render() {
+				return <b>own</b>;
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		const errors: Array<string> = [];
+		const error = console.error;
+		console.error = (message: string) => errors.push(message);
+		try {
+			const stream = record();
+			const expected = `<div><${name}><b>own</b></${name}><p>after</p></div>`;
+			expect(
+				await html.render(
+					<div>
+						{createElement(name, null, <i>child</i>)}
+						<p>after</p>
+					</div>,
+					stream.writable,
+				),
+			).toBe(expected);
+			expect(stream.text()).toBe(expected);
+		} finally {
+			console.error = error;
+		}
+
+		expect(errors.length).toBe(1);
+		expect(errors[0]).toContain("children are ignored");
+	});
+
+	test("ignores innerHTML", async () => {
+		const name = tag("x-inner-html");
+		class El extends CrankHTMLElement {
+			render() {
+				return "ok";
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		const error = console.error;
+		console.error = () => {};
+		try {
+			const el = createElement(name, {innerHTML: "<b></b>"}, "light");
+			const expected = `<${name}><template shadowrootmode="open">ok</template>light</${name}>`;
+			const stream = record();
+			expect(await html.render(el, stream.writable)).toBe(expected);
+			expect(stream.text()).toBe(expected);
+			expect(html.render(el)).toBe(expected);
+		} finally {
+			console.error = error;
+		}
+	});
+
+	for (const isAsync of [false, true]) {
+		test(`${isAsync ? "an async" : "a sync"} element which throws aborts the stream`, async () => {
+			const name = tag("x-throws");
+			class El extends CrankHTMLElement {
+				render(): any {
+					if (isAsync) {
+						return wait().then(() => {
+							throw new Error("boom");
+						});
+					}
+
+					throw new Error("boom");
+				}
+			}
+
+			customElements.define(name, El);
+			const html = new HTMLRenderer();
+			html.define(name, El);
+			const stream = record();
+			let err: any;
+			try {
+				await html.render(
+					<div>
+						{createElement(name, null)}
+						<p>after</p>
+					</div>,
+					stream.writable,
+				);
+			} catch (err1) {
+				err = err1;
+			}
+
+			expect(err.message).toBe("boom");
+			expect(stream.aborted()).toBe(err);
+			expect(stream.text()).not.toContain("after");
+		});
+	}
+});
