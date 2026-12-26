@@ -104,11 +104,6 @@ interface ServerRender {
 	children: Children;
 	/** Attributes for a declarative shadow root's template, or null for light DOM. */
 	template: Record<string, unknown> | null;
-	/**
-	 * Whether the element was given a property which is not in its markup, so
-	 * its first browser render must wait for the parent to set it again.
-	 */
-	defer: boolean;
 }
 
 /*** SERVER SHIM ***/
@@ -550,10 +545,6 @@ function createAccessor(name: string, type: PropType): PropertyDescriptor {
 			}
 
 			values.set(name, value);
-			if (this.hasAttribute("defer-hydration")) {
-				this.removeAttribute("defer-hydration");
-			}
-
 			this.requestUpdate();
 		};
 	}
@@ -589,10 +580,6 @@ function upgradeProperties(el: CrankHTMLElementImpl): void {
 function update(el: CrankHTMLElementImpl): void {
 	if (el.ownerDocument.readyState === "loading") {
 		// The element renders once the document is parsed (connectedCallback).
-		return;
-	} else if (el.hasAttribute("defer-hydration")) {
-		// The server marked the element as missing a property. Assigning one
-		// removes the attribute, as may the parent, and either renders.
 		return;
 	}
 
@@ -707,27 +694,7 @@ function renderForServer(
 	return {
 		children: createElement(components.get(el)!, getProps(el)),
 		template: ctor.shadow == null ? null : getTemplateProps(ctor.shadow),
-		defer: needsDeferredHydration(ctor, props),
 	};
-}
-
-// A property-only prop with a value is not in the HTML, so the element's first
-// browser render would lack it. The defer-hydration attribute holds that render
-// until the parent sets the property and removes the attribute.
-function needsDeferredHydration(
-	ctor: typeof CrankHTMLElementImpl,
-	props: Record<string, any>,
-): boolean {
-	const declared = ctor.props;
-	if (declared) {
-		for (const name in declared) {
-			if (declared[name] === null && props[name] !== undefined) {
-				return true;
-			}
-		}
-	}
-
-	return false;
 }
 
 // The template attributes declarative shadow DOM defines for ShadowRootInit
@@ -744,7 +711,7 @@ function getTemplateProps(init: ShadowRootInit): Record<string, unknown> {
 // Gives the element its props, so render can read them. Declared props go
 // through their accessors. Other props become attributes, except objects (an
 // items array, say), which have no attribute form and are assigned as
-// properties.
+// properties. The prop: and attr: prefixes force one or the other.
 function applyProps(
 	el: CrankHTMLElementImpl,
 	props: Record<string, any>,
@@ -754,14 +721,17 @@ function applyProps(
 		const value = props[name];
 		if (name === "children" || typeof value === "function") {
 			continue;
+		} else if (name.startsWith("prop:")) {
+			(el as any)[name.slice("prop:".length)] = value;
 		} else if (declared && name in declared) {
 			(el as any)[name] = value;
 		} else if (typeof value === "object" && value !== null) {
 			(el as any)[name] = value;
-		} else if (value === true) {
-			el.setAttribute(name, "");
 		} else if (value != null && value !== false) {
-			el.setAttribute(name, String(value));
+			el.setAttribute(
+				name.startsWith("attr:") ? name.slice("attr:".length) : name,
+				value === true ? "" : String(value),
+			);
 		}
 	}
 }
@@ -836,7 +806,7 @@ class CrankHTMLElementImpl<O extends ElementOptions = {}> extends Base {
 	/** Read by the platform. Derived from `props`. */
 	static get observedAttributes(): ReadonlyArray<string> {
 		const declared = this.props;
-		const names: Array<string> = ["defer-hydration"];
+		const names: Array<string> = [];
 		if (declared) {
 			for (const name in declared) {
 				if (declared[name] !== null) {

@@ -403,29 +403,23 @@ describe("wc SSR", () => {
 	});
 });
 
-describe("defer-hydration", () => {
+describe("props which are not in the HTML", () => {
 	afterEach(() => {
+		renderer.render(null, document.body);
 		document.body.innerHTML = "";
 	});
 
 	let uid = 0;
-	const tag = (name: string) => `${name}-defer-${uid++}`;
-
-	function serve(html: string): HTMLElement {
-		const container = document.createElement("div");
-		(container as any).setHTMLUnsafe(html);
-		document.body.appendChild(container);
-		return container;
-	}
+	const tag = (name: string) => `${name}-props-${uid++}`;
 
 	class List extends CrankHTMLElement<typeof List> {
-		static props = {items: null, n: Number};
+		static props = {items: null};
 		static renders = 0;
 		render({items}: ElementProps<typeof List>) {
 			(this.constructor as typeof List).renders++;
 			return (
 				<ul>
-					{((items as Array<string>) ?? []).map((item) => (
+					{((items as Array<string>) || []).map((item) => (
 						<li>{item}</li>
 					))}
 				</ul>
@@ -433,142 +427,107 @@ describe("defer-hydration", () => {
 		}
 	}
 
-	test("the server marks an element given a property-only prop", () => {
+	const list = "<ul><li>a</li><li>b</li></ul>";
+
+	// A page whose app passes items to a list, as the server printed it.
+	function serveList(name: string) {
+		const app = <main>{createElement(name, {"prop:items": ["a", "b"]})}</main>;
+		(document.body as any).setHTMLUnsafe(
+			`<main><${name}><template shadowrootmode="open">${list}</template></${name}></main>`,
+		);
+		const el = document.body.querySelector(name) as List;
+		return {app, el, li: el.shadowRoot!.querySelector("li")};
+	}
+
+	test("the server prints nothing for them", () => {
 		const name = tag("x-list");
 		class El extends List {}
 		customElements.define(name, El);
 		const html = new HTMLRenderer();
 		html.define(name, El);
-		expect(html.render(createElement(name, {items: ["a"]}))).toBe(
-			`<${name} defer-hydration><template shadowrootmode="open"><ul><li>a</li></ul></template></${name}>`,
-		);
-		expect(html.render(createElement(name, {n: 1}))).toBe(
-			`<${name} n="1"><template shadowrootmode="open"><ul></ul></template></${name}>`,
-		);
-		expect(html.render(createElement(name, {items: undefined}))).toBe(
-			`<${name}><template shadowrootmode="open"><ul></ul></template></${name}>`,
+		expect(html.render(createElement(name, {"prop:items": ["a", "b"]}))).toBe(
+			`<${name}><template shadowrootmode="open">${list}</template></${name}>`,
 		);
 	});
 
-	test("a marked element keeps the server's nodes until the page sets its props", async () => {
-		const name = tag("x-wait");
-		class El extends List {}
-		function App({items}: {items: Array<string>}) {
-			return <main>{createElement(name, {items})}</main>;
-		}
-
-		const container = serve(
-			`<main><${name} defer-hydration=""><template shadowrootmode="open"><ul><li>a</li><li>b</li></ul></template></${name}></main>`,
-		);
-		customElements.define(name, El);
-		const el = container.querySelector(name) as El;
-		const li = el.shadowRoot!.querySelector("li");
-		expect(El.renders).toBe(0);
-		expect(el.shadowRoot!.innerHTML).toBe("<ul><li>a</li><li>b</li></ul>");
-
-		renderer.hydrate(<App items={["a", "b"]} />, container);
-		expect(el.hasAttribute("defer-hydration")).toBe(false);
-		await el.updateComplete;
-		expect(El.renders).toBe(1);
-		expect(el.shadowRoot!.innerHTML).toBe("<ul><li>a</li><li>b</li></ul>");
-		expect(el.shadowRoot!.querySelector("li")).toBe(li);
-	});
-
-	test("a marked light DOM element stays empty until then", async () => {
-		const name = tag("x-wait-light");
-		class El extends List {
-			static shadow = null;
-		}
-		function App({items}: {items: Array<string>}) {
-			return <main>{createElement(name, {items})}</main>;
+	test("the prop: and attr: prefixes work on the server", () => {
+		const name = tag("x-prefix");
+		class El extends CrankHTMLElement<typeof El> {
+			static props = {items: null, label: String};
+			render({items, label}: ElementProps<typeof El>) {
+				return `${label}: ${(items as Array<string>).join()}`;
+			}
 		}
 
 		customElements.define(name, El);
 		const html = new HTMLRenderer();
 		html.define(name, El);
-		const page = html.render(<App items={["a"]} />) as string;
-		expect(page).toBe(`<main><${name} defer-hydration></${name}></main>`);
-		const container = serve(page);
-		const el = container.querySelector(name) as El;
-		expect(El.renders).toBe(0);
-
-		renderer.hydrate(<App items={["a"]} />, container);
-		await el.updateComplete;
-		expect(El.renders).toBe(1);
-		expect(el.innerHTML).toBe("<ul><li>a</li></ul>");
-	});
-
-	test("a parent element sets its child's props and lets it render", async () => {
-		const child = tag("x-child");
-		const parent = tag("x-parent");
-		class Child extends List {}
-		class Parent extends CrankHTMLElement {
-			render() {
-				return createElement(child, {items: ["a", "b"]});
-			}
-		}
-
-		const container = serve(
-			`<${parent}><template shadowrootmode="open"><${child} defer-hydration=""><template shadowrootmode="open"><ul><li>a</li><li>b</li></ul></template></${child}></template></${parent}>`,
+		expect(
+			html.render(
+				createElement(name, {"prop:items": ["a", "b"], "attr:label": "list"}),
+			),
+		).toBe(
+			`<${name} label="list"><template shadowrootmode="open">list: a,b</template></${name}>`,
 		);
-		customElements.define(child, Child);
-		const el = container.firstElementChild!.shadowRoot!.querySelector(
-			child,
-		) as Child;
-		const li = el.shadowRoot!.querySelector("li");
-		expect(Child.renders).toBe(0);
-
-		customElements.define(parent, Parent);
-		expect(el.hasAttribute("defer-hydration")).toBe(false);
-		await el.updateComplete;
-		expect(Child.renders).toBe(1);
-		expect(el.shadowRoot!.innerHTML).toBe("<ul><li>a</li><li>b</li></ul>");
-		expect(el.shadowRoot!.querySelector("li")).toBe(li);
 	});
 
-	test("removing the attribute by hand renders the element", async () => {
-		const name = tag("x-manual");
+	test("an element defined after the page hydrates keeps the server's nodes", async () => {
+		const name = tag("x-after");
 		class El extends List {}
-		const container = serve(
-			`<${name} defer-hydration><template shadowrootmode="open"><ul><li>a</li></ul></template></${name}>`,
-		);
+		const {app, el, li} = serveList(name);
+		renderer.hydrate(app, document.body);
 		customElements.define(name, El);
-		const el = container.firstElementChild as El;
-		await el.updateComplete;
-		expect(El.renders).toBe(0);
-
-		el.removeAttribute("defer-hydration");
 		await el.updateComplete;
 		expect(El.renders).toBe(1);
+		expect(el.shadowRoot!.innerHTML).toBe(list);
+		expect(el.shadowRoot!.querySelector("li")).toBe(li);
+		expect(el.getAttributeNames()).toEqual([]);
+	});
+
+	test("an element defined before the page hydrates renders again", async () => {
+		const name = tag("x-before");
+		class El extends List {}
+		const {app, el} = serveList(name);
+		customElements.define(name, El);
 		expect(el.shadowRoot!.innerHTML).toBe("<ul></ul>");
-	});
-
-	test("assigning a property-only prop renders the element", async () => {
-		const name = tag("x-assign");
-		class El extends List {}
-		const container = serve(
-			`<${name} defer-hydration><template shadowrootmode="open"><ul><li>a</li></ul></template></${name}>`,
-		);
-		customElements.define(name, El);
-		const el = container.firstElementChild as El;
-		const li = el.shadowRoot!.querySelector("li");
-		el.items = ["a"];
-		expect(el.hasAttribute("defer-hydration")).toBe(false);
+		renderer.hydrate(app, document.body);
 		await el.updateComplete;
-		expect(El.renders).toBe(1);
-		expect(el.shadowRoot!.innerHTML).toBe("<ul><li>a</li></ul>");
-		expect(el.shadowRoot!.querySelector("li")).toBe(li);
+		expect(El.renders).toBe(2);
+		expect(el.shadowRoot!.innerHTML).toBe(list);
 	});
 
-	test("an unmarked element renders on upgrade as before", () => {
-		const name = tag("x-plain");
-		class El extends List {}
-		serve(
-			`<${name}><template shadowrootmode="open"><ul><li>stale</li></ul></template></${name}>`,
-		);
-		customElements.define(name, El);
-		expect(El.renders).toBe(1);
-	});
+	for (const order of ["outer", "inner"]) {
+		test(`nested elements, with the ${order} one defined first`, async () => {
+			const child = tag("x-child");
+			const parent = tag("x-parent");
+			class Child extends List {}
+			class Parent extends CrankHTMLElement {
+				render() {
+					return createElement(child, {"prop:items": ["a", "b"]});
+				}
+			}
+
+			(document.body as any).setHTMLUnsafe(
+				`<${parent}><template shadowrootmode="open"><${child}><template shadowrootmode="open">${list}</template></${child}></template></${parent}>`,
+			);
+			const el = document.body.firstElementChild!.shadowRoot!.querySelector(
+				child,
+			) as Child;
+			const li = el.shadowRoot!.querySelector("li");
+			if (order === "outer") {
+				customElements.define(parent, Parent);
+				customElements.define(child, Child);
+			} else {
+				customElements.define(child, Child);
+				customElements.define(parent, Parent);
+			}
+
+			await el.updateComplete;
+			expect(el.shadowRoot!.innerHTML).toBe(list);
+			expect(Child.renders).toBe(order === "outer" ? 1 : 2);
+			expect(el.shadowRoot!.querySelector("li") === li).toBe(order === "outer");
+		});
+	}
 });
 
 describe("wc state", () => {
@@ -626,7 +585,7 @@ describe("wc state", () => {
 				}),
 			),
 		).toBe(
-			`<${name} value="5" open size="Small" defer-hydration><template shadowrootmode="open"><span>5:true:small:ab</span></template></${name}>`,
+			`<${name} value="5" open size="Small"><template shadowrootmode="open"><span>5:true:small:ab</span></template></${name}>`,
 		);
 	});
 

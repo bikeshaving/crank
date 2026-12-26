@@ -135,8 +135,10 @@ Crank sets declared props as properties, so a Crank parent can pass any value:
 <x-marquee speed={5} items={["one", "two"]} />
 ```
 
-Properties which are set before the element is defined are kept, and applied
-when it is added to the document.
+Define elements before you render them, so that Crank can tell which props are
+properties. If you can't, add the `prop:` prefix, as in `prop:items={items}`.
+Properties which are set before an element is defined are kept, and applied once
+it is.
 
 ### Custom accessors
 
@@ -522,20 +524,24 @@ run after the page is parsed.
 ### Props which are not in the HTML
 
 A prop declared as `null` has no attribute, so the browser can't read its value
-from the HTML. When the server renders an element with one of these props, it
-adds a `defer-hydration` attribute, which tells the element to wait before it
-renders in the browser.
+from the HTML. If the element is defined before the page sets the prop, it
+renders without the prop, and then again with it. The final result is correct,
+but the HTML from the server is replaced, along with any focus or typed text in
+it.
 
-Setting the prop removes the attribute, and the element renders. A Crank app which
-hydrates the page does this for you. Otherwise, set the prop yourself:
+To keep the HTML from the server, pass the prop with the `prop:` prefix, and
+define the element after you hydrate the page:
 
-```js
-document.querySelector("x-marquee").items = ["one", "two"];
+```jsx
+function App() {
+  return <x-marquee prop:items={["one", "two"]} />;
+}
+
+renderer.hydrate(<App />, document.body);
+customElements.define("x-marquee", XMarqueeElement);
 ```
 
-If the prop has a [custom accessor](#custom-accessors), the attribute is not
-removed for you, so remove it in the setter:
+The prefix is needed because the element isn't defined yet. Without it, Crank
+can't tell that `items` is a property, and sets an attribute instead.
 
-```js
-this.removeAttribute("defer-hydration");
-```
+If one element renders another, define the outer element first.
