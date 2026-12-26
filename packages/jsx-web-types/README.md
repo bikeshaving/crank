@@ -117,8 +117,9 @@ them.
 
 ### ARIA Support
 ```typescript
-// ✅ Full ARIA typing
-<button aria-pressed={true} aria-label="Save">Save</button>
+// ✅ ARIA states are strings, because aria-pressed="false" is not the same as
+// leaving the attribute out
+<button aria-pressed="true" aria-label="Save">Save</button>
 ```
 
 ## Package Exports

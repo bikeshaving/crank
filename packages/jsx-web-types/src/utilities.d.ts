@@ -97,50 +97,71 @@ export type JSXProps<
 	};
 
 /**
- * JSX attribute value type - maximally permissive for JSX semantics
- * - string/number: converted to string attributes
- * - boolean: presence-based attributes (true=present, false=absent)
- * - null/undefined: treated as absent
+ * The values a prop accepts, given the type of the DOM property or attribute.
+ * - functions (event handlers): the function
+ * - numbers: numbers and strings, because width="100" is an attribute
+ * - unions of specific strings: only those strings
+ * - everything else: strings, numbers and booleans, which become attributes,
+ *   along with whatever the property holds (e.g. srcObject)
+ *
+ * Booleans add or remove an attribute, and null and undefined remove it.
  */
-export type JSXAttributeValue<T = unknown> = T extends Function
-	? T | null | undefined // Functions (event handlers) - keep original type but allow null/undefined
+export type JSXAttributeValue<T = unknown> =
+	// null and undefined are taken out first. The conditional type distributes
+	// over unions, and they would each match the last branch.
+	JSXDefinedValue<NonNullable<T>> | null | undefined;
+
+type JSXDefinedValue<T> = T extends (...args: any[]) => unknown
+	? T
 	: T extends number
-		? number | `${number}` // Numbers can be strings: width="100"
+		? number | string
 		: T extends string
 			? string extends T
-				? T | number | boolean | null | undefined // Generic string - keep flexibility
-				: T | boolean | null | undefined // Specific string union - no arbitrary numbers
-			: string | number | boolean | null | undefined; // Fallback (includes boolean case for now)
+				? string | number | boolean
+				: T | boolean
+			: T | string | number | boolean;
+
+/**
+ * Whether two types are identical, including their readonly modifiers.
+ */
+type IsIdentical<A, B> =
+	(<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+		? true
+		: false;
+
+/**
+ * The type of an event handler property like onclick, without null.
+ */
+type EventHandler = (event: any, ...rest: any[]) => unknown;
 
 /**
  * Convert DOM element interfaces to JSX-compatible property types
  *
  * This mapped type:
- * - Removes readonly modifiers (JSX props should be settable)
  * - Filters out methods but keeps event handler properties (which can be null)
- * - Makes all properties optional (JSX doesn't require all props)
+ * - Filters out readonly properties, which cannot be set. The ones which have
+ *   an attribute (form, list, the dimensions of SVG elements) are still props,
+ *   because attributes are typed separately
+ * - Filters out index signatures. The ones on form and select elements would
+ *   otherwise allow any prop
  * - Filters out children property - handled by framework's ElementChildrenAttribute
+ * - Makes all properties optional (JSX doesn't require all props)
  */
 export type JSXAbleProperties<T> = {
-	-readonly [K in keyof T as
-		// The DOM `children` property (an HTMLCollection) is not a JSX prop;
-		// children come from the framework's ElementChildrenAttribute.
-		K extends "children"
+	[K in keyof T as string extends K
+		? never
+		: number extends K
 			? never
-			: // Check if it's a function type
-			T[K] extends (...args: any[]) => any
-				? // Inspect function signature to detect event handlers
-					T[K] extends (event: infer E, ...rest: any[]) => infer R
-					? // First parameter must extend Event and return type should be void or any
-						E extends Event
-						? R extends void
-							? K // Return type is void (event handler) - keep it
-							: never // Return type is specific (method) - filter out
-						: never // First param not Event - filter out method
-					: // Function with no params or different signature - filter out
-						never
-				: // Not a function - keep all other properties
-					K]?: T[K]; // Keep the original type
+			: K extends "children"
+				? never
+				: T[K] extends EventHandler
+					? never // Methods. Event handler properties are nullable.
+					: IsIdentical<
+								{[P in K]: T[P]},
+								{-readonly [P in K]: T[P]}
+						  > extends true
+						? K
+						: never]?: T[K];
 };
 
 /**
