@@ -4,6 +4,7 @@ import {describe, test, afterEach, expect} from "@b9g/libuild/test";
 import {createElement} from "../src/crank.js";
 import type {Context} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
+import {Suspense, SuspenseList} from "../src/async.js";
 import {HTMLRenderer} from "../src/html.js";
 import {CrankHTMLElement} from "../src/wc.js";
 import type {ElementProps} from "../src/wc.js";
@@ -948,6 +949,95 @@ describe("wc SSR streaming", () => {
 		} finally {
 			console.error = error;
 		}
+	});
+
+	test("a Suspense fallback keeps its shadow root until it is sent", async () => {
+		const name = tag("x-spinner");
+		class El extends CrankHTMLElement {
+			render() {
+				return "shadow";
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		const releases = [defer(), defer(), defer()];
+		async function Slow({index}: {index: number}) {
+			await releases[index].promise;
+			return index;
+		}
+
+		const spinner = createElement(name, null);
+		const stream = record();
+		const result = html.render(
+			<div>
+				<SuspenseList tail="collapsed">
+					<Suspense fallback={spinner} timeout={0}>
+						<Slow index={0} />
+					</Suspense>
+					<Suspense fallback={spinner} timeout={0}>
+						<Slow index={1} />
+					</Suspense>
+				</SuspenseList>
+				<Slow index={2} />
+			</div>,
+			stream.writable,
+		);
+		// The second fallback is sent after the document, which finishes long
+		// after the fallback has been unmounted.
+		for (const {resolve} of releases) {
+			await wait();
+			resolve();
+		}
+
+		const text = await result;
+		expect(stream.text()).toBe(text);
+		expect(
+			text.split(
+				`<${name}><template shadowrootmode="open">shadow</template></${name}>`,
+			).length,
+		).toBe(3);
+	});
+
+	test("a Suspense component which fails still finishes the document", async () => {
+		const name = tag("x-after");
+		class El extends CrankHTMLElement {
+			async render() {
+				await wait();
+				return "shadow";
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		async function Fails(): Promise<never> {
+			await wait();
+			throw new Error("boom");
+		}
+
+		const stream = record();
+		let err: any;
+		try {
+			await html.render(
+				<div>
+					<Suspense fallback="loading" timeout={0}>
+						<Fails />
+					</Suspense>
+					{createElement(name, null)}
+					<p>after</p>
+				</div>,
+				stream.writable,
+			);
+		} catch (err1) {
+			err = err1;
+		}
+
+		expect(err.message).toBe("boom");
+		expect(stream.aborted()).toBe(undefined);
+		expect(stream.text()).toContain("shadow</template>");
+		expect(stream.text().endsWith("<p>after</p></div>")).toBe(true);
 	});
 
 	for (const isAsync of [false, true]) {

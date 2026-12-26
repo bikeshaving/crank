@@ -135,6 +135,7 @@ interface TextNode {
  * it is arranged.
  */
 class Sink {
+	declare stream: StreamRoot;
 	/** Everything which has been written, with placeholders. */
 	declare text: string;
 	/**
@@ -165,6 +166,11 @@ class StreamRoot extends Sink {
 	/** Settles when everything flushed has been sent, if any of it is async. */
 	declare sending: Promise<void> | undefined;
 	declare error: unknown;
+	/** Whether nothing more can be sent. */
+	declare failed: boolean;
+	/** Resolves when nothing more is going to be sent. */
+	declare finished: Promise<void>;
+	declare finish: () => void;
 	/** What has been written but not flushed to the stream. */
 	declare buffer: string;
 	declare timer: ReturnType<typeof setTimeout> | undefined;
@@ -190,11 +196,14 @@ class StreamRoot extends Sink {
 		writer: WritableStreamDefaultWriter<string>,
 	) {
 		super();
+		this.stream = this;
 		this.renderer = renderer;
 		this.sent = "";
 		this.sending = undefined;
 		this.writer = writer;
 		this.error = undefined;
+		this.failed = false;
+		this.finished = new Promise((resolve) => (this.finish = resolve));
 		this.buffer = "";
 		this.timer = undefined;
 		this.boundaries = 0;
@@ -255,13 +264,14 @@ class StreamRoot extends Sink {
 	}
 
 	sendNow(html: string): void {
-		if (html && this.error === undefined) {
+		if (html && !this.failed) {
 			this.sent += html;
 			this.writer.write(html).catch((err) => this.fail(err));
 		}
 	}
 
 	fail(err: unknown): void {
+		this.failed = true;
 		if (this.error === undefined) {
 			this.error = err;
 		}
@@ -317,7 +327,7 @@ class StreamRoot extends Sink {
 
 		this.flush();
 		await this.sending;
-		if (this.error === undefined) {
+		if (!this.failed) {
 			await this.writer.close();
 		}
 
@@ -325,10 +335,12 @@ class StreamRoot extends Sink {
 			throw this.error;
 		}
 
+		this.finish();
 		return this.sent;
 	}
 
 	abort(reason: unknown): void {
+		this.finish();
 		clearTimeout(this.timer);
 		this.writer.abort(reason).catch(() => {});
 	}
@@ -375,6 +387,7 @@ class Placeholder extends Sink {
 	declare written: string | undefined;
 	constructor(boundary: Boundary) {
 		super();
+		this.stream = boundary.stream;
 		this.boundary = boundary;
 		this.written = undefined;
 	}
@@ -400,7 +413,6 @@ class Placeholder extends Sink {
  * replaces the placeholder with.
  */
 class Boundary extends Sink {
-	declare stream: StreamRoot;
 	/** The boundary whose contents this boundary is in. */
 	declare parent: Boundary | undefined;
 	declare name: string;
@@ -1014,9 +1026,9 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 					return;
 				} else if (isLight(definition)) {
 					// Its children are not printed, so nothing in them is written.
-					(root as unknown as StreamRoot).held = node;
+					(root as unknown as Sink).held = node;
 				} else {
-					(root as unknown as StreamRoot).write(
+					(root as unknown as Sink).write(
 						createPlaceholder(node, definition, props),
 					);
 				}
@@ -1049,7 +1061,11 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 			},
 			remove(data) {
 				const id = ids.get(data.node);
-				if (id !== undefined) {
+				const root: unknown = data.root;
+				if (id !== undefined && root instanceof Sink) {
+					// A fallback can be unmounted before its HTML is sent.
+					root.stream.finished.then(() => placeholders.delete(id));
+				} else if (id !== undefined) {
 					// A render without a root removes its nodes before its HTML is
 					// expanded, so the placeholders have to outlive them.
 					if (!removed.length) {
