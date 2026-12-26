@@ -57,6 +57,48 @@ Manually triggers a re-render of the component.
 
 **Returns:** The rendered result, or a promise if async.
 
+### before()
+
+```ts
+before(callback: (value: TResult) => unknown): void;
+```
+
+Registers a callback that fires before a re-render changes anything in the document, including the parents of the component. Use it to read what the update is about to destroy, such as a scroll offset or the focused element. Fires once per update, and not on the initial render.
+
+**Parameters:**
+- **callback** - Called with the value of the previous render.
+
+### interrupt()
+
+```ts
+interrupt(): Promise<void>;
+interrupt(callback: () => unknown): void;
+```
+
+Registers a callback that fires if the component is re-rendered or unmounted while it is still working on the current render. It is discarded when the component yields, returns, throws or asks for new props.
+
+```tsx
+async function *User({id}) {
+  for await ({id} of this) {
+    const controller = new AbortController();
+    this.interrupt(() => controller.abort());
+    let user;
+    try {
+      user = await fetchUser(id, {signal: controller.signal});
+    } catch (err) {
+      // The fetch rejects when it is aborted. An error which is not caught
+      // ends the component.
+      if (controller.signal.aborted) continue;
+      throw err;
+    }
+
+    yield <div>{user.name}</div>;
+  }
+}
+```
+
+**Returns:** A promise which resolves if the component is interrupted if no callback provided, otherwise void.
+
 ### schedule()
 
 ```ts
