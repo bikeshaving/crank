@@ -7,7 +7,8 @@ import type {Browser} from "playwright";
 import {createElement, Raw} from "../src/crank.js";
 import type {Children} from "../src/crank.js";
 import {Suspense, SuspenseList} from "../src/async.js";
-import {renderer} from "../src/html.js";
+import {HTMLRenderer} from "../src/html.js";
+import {CrankHTMLElement} from "../src/wc.js";
 import {App} from "./app.js";
 
 // WebKit on Linux does not start parsing a response until it has received
@@ -55,6 +56,45 @@ function SuspensePage(): Children {
 						<p id="slow">Slow</p>
 					</Slow>
 				</Suspense>
+				<footer>Footer</footer>
+			</body>
+		</html>
+	);
+}
+
+class XCardElement extends CrankHTMLElement {
+	render(): Children {
+		return (
+			<b>
+				<slot />
+			</b>
+		);
+	}
+}
+
+const renderer = new HTMLRenderer();
+renderer.define("x-card", XCardElement);
+
+// A page with custom elements around, in the fallback of and in the children
+// of a Suspense component.
+function ElementPage(): Children {
+	return (
+		<html>
+			<head>
+				<Raw value={PADDING} />
+				<title>Streaming</title>
+			</head>
+			<body>
+				<x-card id="layout">
+					<Suspense
+						fallback={<x-card id="fallback">Loading</x-card>}
+						timeout={0}
+					>
+						<Slow>
+							<x-card id="slow">Slow</x-card>
+						</Slow>
+					</Suspense>
+				</x-card>
 				<footer>Footer</footer>
 			</body>
 		</html>
@@ -188,6 +228,8 @@ beforeAll(async () => {
 						<SuspensePage />
 					) : pathname === "/hydrate" ? (
 						<HydratedPage />
+					) : pathname === "/element" ? (
+						<ElementPage />
 					) : pathname === "/script" ? (
 						<ScriptPage />
 					) : pathname === "/list" ? (
@@ -391,6 +433,30 @@ test("scripts in the children of a Suspense component run once", async () => {
 				JSON.parse(document.getElementById("data")!.textContent!),
 			),
 		).toEqual({posts: 3});
+	} finally {
+		await page.close();
+	}
+});
+
+test("custom elements have shadow roots before and after a fallback is replaced", async () => {
+	const page = await browser.newPage();
+	const getShadow = (id: string) =>
+		page.evaluate(
+			(id) => document.getElementById(id)?.shadowRoot?.innerHTML,
+			id,
+		);
+	try {
+		await page.goto(server.url.href + "element", {waitUntil: "commit"});
+		await page.waitForSelector("footer");
+		expect(await getShadow("layout")).toBe("<b><slot></slot></b>");
+		expect(await getShadow("fallback")).toBe("<b><slot></slot></b>");
+
+		release();
+		await page.waitForLoadState("load");
+		expect(await getShadow("slow")).toBe("<b><slot></slot></b>");
+		expect(await page.evaluate(() => document.body.innerHTML)).toBe(
+			'<x-card id="layout"><x-card id="slow">Slow</x-card></x-card><footer>Footer</footer>',
+		);
 	} finally {
 		await page.close();
 	}
