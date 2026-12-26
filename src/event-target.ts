@@ -50,6 +50,12 @@ const _listeners = Symbol.for("CustomEventTarget.listeners");
 const _delegates = Symbol.for("CustomEventTarget.delegates");
 const _dispatchEventOnSelf = Symbol.for("CustomEventTarget.dispatchSelf");
 
+// Events which are about a component rather than anything it rendered. Their
+// listeners are never added to delegates.
+const lifecycleTypes = new Set(["crankbeforerender", "crankrender"]);
+
+let hasLifecycleListeners = false;
+
 interface EventListenerRecord {
 	type: string;
 	// listener is the original value passed to addEventListener, callback is the
@@ -114,6 +120,10 @@ export class CustomEventTarget<
 		}
 
 		listeners.push(record);
+		if (lifecycleTypes.has(type)) {
+			hasLifecycleListeners = true;
+			return;
+		}
 
 		for (const delegate of this[_delegates]) {
 			delegate.addEventListener(type, record.callback, record.options);
@@ -296,7 +306,13 @@ export function addEventTargetDelegates<T extends CustomEventTarget>(
 
 			target1[_delegates].add(delegate);
 			for (const record of target1[_listeners]) {
-				delegate.addEventListener(record.type, record.callback, record.options);
+				if (!lifecycleTypes.has(record.type)) {
+					delegate.addEventListener(
+						record.type,
+						record.callback,
+						record.options,
+					);
+				}
 			}
 		}
 	}
@@ -328,6 +344,34 @@ export function removeEventTargetDelegates<T extends CustomEventTarget>(
 			}
 		}
 	}
+}
+
+/**
+ * Whether a lifecycle event dispatched on the target would reach a listener.
+ * The events do not bubble, but like other events they can be captured.
+ */
+export function hasLifecycleListener(
+	target: CustomEventTarget,
+	type: string,
+): boolean {
+	if (hasLifecycleListeners) {
+		for (
+			let target1: CustomEventTarget | null = target;
+			target1;
+			target1 = target1[_parent]
+		) {
+			for (const record of target1[_listeners]) {
+				if (
+					record.type === type &&
+					(target1 === target || record.options.capture)
+				) {
+					return true;
+				}
+			}
+		}
+	}
+
+	return false;
 }
 
 export function clearEventListeners(target: CustomEventTarget): void {

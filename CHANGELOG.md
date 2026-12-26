@@ -93,6 +93,17 @@
   re-render. Unlike the other lifecycle methods there is no promise-returning
   form: the value is a live node, accurate only for the duration of the call.
 
+- **Lifecycle events: `crankbeforerender` and `crankrender`** (#318, #373)
+  Components can listen for their own renders. `crankbeforerender` fires before
+  a re-render changes the document and `crankrender` fires after every render,
+  once the nodes are in it. Unlike `before()` and `after()`, a listener does not
+  have to be registered again on each render, and can be removed.
+  ```js
+  this.addEventListener("crankrender", (ev) => {
+    const {result, oldResult} = ev.detail;
+  });
+  ```
+
 - **`Context.interrupt(callback?)`** (#324)
   Registers a callback that fires when a re-render or an unmount happens while
   the component is still working on the current render, so that it can tear down

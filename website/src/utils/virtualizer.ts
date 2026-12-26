@@ -27,13 +27,7 @@ function useVirtualizerBase<
 		unmount && unmount();
 	});
 
-	const afterUpdate = () => {
-		virtualizer._willUpdate();
-		// TODO: Is this necessary?
-		_this.after(afterUpdate);
-	};
-
-	_this.after(afterUpdate);
+	_this.addEventListener("crankrender", () => virtualizer._willUpdate());
 
 	return virtualizer;
 }

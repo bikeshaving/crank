@@ -208,6 +208,11 @@ function* Button() {
 }
 ```
 
+Crank dispatches two events on every component which listens for them. They do not bubble.
+
+- **`crankbeforerender`** - Before a re-render changes anything in the document. `ev.detail` is `{oldResult}`.
+- **`crankrender`** - After every render, once the nodes are in the document. `ev.detail` is `{result, oldResult}`.
+
 ## Examples
 
 ### Complete lifecycle example

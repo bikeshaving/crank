@@ -2,6 +2,7 @@ import {
 	CustomEventTarget,
 	addEventTargetDelegates,
 	clearEventListeners,
+	hasLifecycleListener,
 	removeEventTargetDelegates,
 } from "./event-target.js";
 import {
@@ -2314,7 +2315,17 @@ function flush<TRoot>(
 		for (const [ctx, callbacks] of afterMap) {
 			const value = adapter.read(getValue(ctx.ret));
 			for (const callback of callbacks) {
-				callback(value);
+				if (callback !== dispatchRender) {
+					callback(value);
+				}
+			}
+
+			if (callbacks.has(dispatchRender) && !getFlag(ctx.ret, IsUnmounted)) {
+				const oldResult = oldResultMap.get(ctx);
+				oldResultMap.delete(ctx);
+				ctx.ctx.dispatchEvent(
+					new CustomEvent("crankrender", {detail: {result: value, oldResult}}),
+				);
 			}
 		}
 	}
@@ -2428,13 +2439,30 @@ const scheduleMap = new WeakMap<ContextState, Set<ValueCallback>>();
 const beforeMap = new WeakMap<ContextState, Set<ValueCallback>>();
 
 // The before() callbacks of components which have re-rendered but have not been
-// committed, with what each component had rendered before.
+// committed, with what each component had rendered before. Components with
+// listeners for lifecycle events are in it too.
 const armedBeforeMap = new WeakMap<
 	ContextState,
 	{callbacks: Set<ValueCallback>; value: ElementValue<any>}
 >();
 
 let armedBeforeCount = 0;
+
+// The oldResult of the next crankrender event of each component.
+const oldResultMap = new WeakMap<ContextState, unknown>();
+
+function listens(
+	ctx: ContextState<any, any, any, any>,
+	type: "crankbeforerender" | "crankrender",
+): boolean {
+	return (
+		typeof (ctx.ret.el.props as any)["on" + type] === "function" ||
+		hasLifecycleListener(ctx.ctx, type)
+	);
+}
+
+// Stands for the crankrender event among the after() callbacks of a component.
+const dispatchRender: ValueCallback = () => {};
 
 const interruptMap = new WeakMap<ContextState, Set<() => unknown>>();
 
@@ -2444,21 +2472,29 @@ const cleanupMap = new WeakMap<ContextState, Set<ValueCallback>>();
 // are still in the tree.
 function armBefore<TNode>(ctx: ContextState<TNode>): void {
 	const callbacks = beforeMap.get(ctx);
-	if (callbacks) {
-		beforeMap.delete(ctx);
-		if (!getFlag(ctx.ret, DidCommit)) {
-			// There is nothing to read before the first commit.
-			return;
-		}
+	beforeMap.delete(ctx);
+	if (
+		// There is nothing to read before the first commit.
+		!getFlag(ctx.ret, DidCommit) ||
+		!(
+			callbacks ||
+			listens(ctx, "crankbeforerender") ||
+			listens(ctx, "crankrender")
+		)
+	) {
+		return;
+	}
 
-		const armed = armedBeforeMap.get(ctx);
-		if (armed) {
-			for (const callback of callbacks) {
-				armed.callbacks.add(callback);
-			}
-		} else {
-			armedBeforeMap.set(ctx, {callbacks, value: getValue(ctx.ret)});
-			armedBeforeCount++;
+	let armed = armedBeforeMap.get(ctx);
+	if (!armed) {
+		armed = {callbacks: new Set(), value: getValue(ctx.ret)};
+		armedBeforeMap.set(ctx, armed);
+		armedBeforeCount++;
+	}
+
+	if (callbacks) {
+		for (const callback of callbacks) {
+			armed.callbacks.add(callback);
 		}
 	}
 }
@@ -2485,6 +2521,16 @@ function before(ret: Retainer<any>): void {
 		const value = ctx!.adapter.read(armed.value);
 		for (const callback of armed.callbacks) {
 			callback(value);
+		}
+
+		if (listens(ctx!, "crankbeforerender")) {
+			ctx!.ctx.dispatchEvent(
+				new CustomEvent("crankbeforerender", {detail: {oldResult: value}}),
+			);
+		}
+
+		if (listens(ctx!, "crankrender") && !oldResultMap.has(ctx!)) {
+			oldResultMap.set(ctx!, value);
 		}
 	}
 
@@ -3799,6 +3845,9 @@ function commitComponent<TNode>(
 	}
 
 	addEventTargetDelegates(ctx.ctx, values);
+	if (listens(ctx, "crankrender")) {
+		ctx.ctx.after(dispatchRender);
+	}
 
 	// Execute schedule callbacks early to check for async deferral
 	const wasScheduling = getFlag(ctx.ret, IsScheduling);
@@ -3977,6 +4026,7 @@ async function unmountComponent(
 	interrupt(ctx);
 	beforeMap.delete(ctx);
 	disarmBefore(ctx);
+	oldResultMap.delete(ctx);
 
 	let cleanupPromises: Array<PromiseLike<unknown>> | undefined;
 	// TODO: think about errror handling for callbacks
@@ -4252,6 +4302,16 @@ declare global {
 	namespace Crank {
 		export interface EventMap {
 			[tag: string]: Event;
+			/**
+			 * Dispatched on a component before a re-render changes anything in the
+			 * document. The detail has what the component rendered last.
+			 */
+			crankbeforerender: CustomEvent<{oldResult: any}>;
+			/**
+			 * Dispatched on a component whenever it has rendered and its nodes are
+			 * in the document.
+			 */
+			crankrender: CustomEvent<{result: any; oldResult: any}>;
 		}
 
 		export interface ProvisionMap {}

@@ -160,13 +160,40 @@ renderer.render(<KeyboardListener />, document.body);
 
 For cleanup that lives inside the component, code after the `for...of` loop is usually sufficient (see [Generator Regions](#generator-regions)).
 
+### Lifecycle events: On Every Render
+
+The callback methods fire once per registration. To run something on every render, listen for an event on the component:
+
+- `crankbeforerender` fires before a re-render changes anything in the document. It does not fire for the first render. `ev.detail.oldResult` is what the component rendered last.
+- `crankrender` fires after every render, including the first, once the nodes are in the document. `ev.detail.result` is what the component rendered, and `ev.detail.oldResult` is what it rendered before, or `undefined` the first time.
+
+```jsx
+function *Resizable({children}) {
+  const observer = new ResizeObserver(() => this.refresh());
+  this.addEventListener("crankrender", (ev) => {
+    const {result, oldResult} = ev.detail;
+    if (result !== oldResult) {
+      if (oldResult) observer.unobserve(oldResult);
+      observer.observe(result);
+    }
+  });
+  this.cleanup(() => observer.disconnect());
+
+  for ({children} of this) {
+    yield <div>{children}</div>;
+  }
+}
+```
+
+A parent can listen with a prop on the component, such as `<Resizable oncrankrender={fn} />`. The events do not bubble and cannot be canceled. Refreshing a component in its own `crankrender` listener causes another `crankrender`, so do it conditionally.
+
 ### Execution Order
 
 For any given render:
 1. `ref` callbacks fire (host nodes created, children arranged, not yet inserted)
 2. `schedule()` callbacks run (same timing — nodes exist, not inserted)
 3. Host nodes are inserted into the document
-4. `after()` callbacks run (nodes live in DOM)
+4. `after()` callbacks run (nodes live in DOM), followed by `crankrender` listeners
 5. `cleanup()` callbacks run on unmount
 
 ### Promise-based API
