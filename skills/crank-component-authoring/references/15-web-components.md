@@ -492,6 +492,10 @@ define the elements and hydrate the app in either order.
 Attributes come from the props passed to the element. Attributes which the
 element sets on itself during a server render are not printed.
 
+When rendering to a stream, an element's tag, contents and children are sent as
+they are ready, so an element around the whole page does not hold it back. The
+contents are sent in one piece, once everything in them has rendered.
+
 ### Code which runs on the server
 
 Element classes can be imported and rendered without a DOM. Attributes, `id`,

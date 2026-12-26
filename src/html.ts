@@ -122,6 +122,198 @@ function printAttrs(props: Record<string, any>, isSVG?: boolean): string {
 interface TextNode {
 	value?: string;
 	raw?: string;
+	// The opening tag of an element which has been written to a stream, and the
+	// props it was printed from.
+	open?: string;
+	props?: Record<string, any>;
+}
+
+/**
+ * The root of a render into a stream.
+ *
+ * The renderer commits nodes in document order, so the adapter writes each
+ * node the first time it is committed: the opening tag of an element when it
+ * is patched, text when it is created, and the closing tag of an element when
+ * it is arranged.
+ */
+class StreamRoot {
+	declare renderer: HTMLRenderer;
+	declare writer: WritableStreamDefaultWriter<string>;
+	/** Everything which has been written, with placeholders. */
+	declare text: string;
+	/** Everything which has been sent to the stream. */
+	declare sent: string;
+	/** Settles when everything flushed has been sent, if any of it is async. */
+	declare sending: Promise<void> | undefined;
+	/**
+	 * An element whose contents are not its children as they are committed:
+	 * the innerHTML prop replaces them, and the contents of style and script
+	 * elements are escaped as a whole. Nothing is written until the element is
+	 * arranged, when its contents are written with its closing tag.
+	 */
+	declare held: TextNode | undefined;
+	declare error: unknown;
+	/** What has been written but not flushed to the stream. */
+	declare buffer: string;
+	declare timer: ReturnType<typeof setTimeout> | undefined;
+	constructor(
+		renderer: HTMLRenderer,
+		writer: WritableStreamDefaultWriter<string>,
+	) {
+		this.renderer = renderer;
+		this.writer = writer;
+		this.text = "";
+		this.sent = "";
+		this.sending = undefined;
+		this.held = undefined;
+		this.error = undefined;
+		this.buffer = "";
+		this.timer = undefined;
+	}
+
+	write(chunk: string): void {
+		if (chunk) {
+			this.text += chunk;
+			this.buffer += chunk;
+			if (this.timer === undefined) {
+				// The commit only resumes from promises, so by the time a timer
+				// fires, it has written everything it can without waiting for a
+				// component.
+				this.timer = setTimeout(() => this.flush());
+			}
+		}
+	}
+
+	flush(): void {
+		clearTimeout(this.timer);
+		this.timer = undefined;
+		if (this.buffer) {
+			const buffer = this.buffer;
+			this.buffer = "";
+			try {
+				let html = "";
+				for (const part of expand(this.renderer, buffer)) {
+					if (part instanceof Promise) {
+						this.send(html);
+						this.send(part);
+						html = "";
+					} else {
+						html += part;
+					}
+				}
+
+				this.send(html);
+			} catch (err) {
+				this.fail(err);
+			}
+		}
+	}
+
+	/** Sends HTML to the stream, after everything sent before it. */
+	send(html: Promise<string> | string): void {
+		if (this.sending || html instanceof Promise) {
+			this.sending = Promise.all([html, this.sending]).then(
+				([html]) => this.sendNow(html),
+				(err) => this.fail(err),
+			);
+		} else {
+			this.sendNow(html);
+		}
+	}
+
+	sendNow(html: string): void {
+		if (html && this.error === undefined) {
+			this.sent += html;
+			this.writer.write(html).catch((err) => this.fail(err));
+		}
+	}
+
+	fail(err: unknown): void {
+		if (this.error === undefined) {
+			this.error = err;
+		}
+	}
+
+	/**
+	 * Writes whatever part of the result has not been written, and closes the
+	 * stream.
+	 */
+	async end(result: string): Promise<string> {
+		if (!result.startsWith(this.text)) {
+			// Part of the tree which had already been written changed before the
+			// render finished.
+			throw new Error("Rendered HTML does not match what was streamed");
+		}
+
+		this.write(result.slice(this.text.length));
+		this.flush();
+		await this.sending;
+		if (this.error === undefined) {
+			await this.writer.close();
+		}
+
+		if (this.error !== undefined) {
+			throw this.error;
+		}
+
+		return this.sent;
+	}
+
+	abort(reason: unknown): void {
+		clearTimeout(this.timer);
+		this.writer.abort(reason).catch(() => {});
+	}
+}
+
+/**
+ * Returns a writer for a root which is a stream: a WritableStream, or a
+ * Node.js writable stream such as an http.ServerResponse.
+ */
+function getWriter(root: any): WritableStreamDefaultWriter<string> | undefined {
+	if (root == null) {
+		return undefined;
+	} else if (typeof root.getWriter === "function") {
+		return root.getWriter();
+	} else if (
+		typeof root.write === "function" &&
+		typeof root.end === "function"
+	) {
+		return new WritableStream<string>({
+			write(chunk) {
+				return new Promise((resolve, reject) =>
+					root.write(chunk, (err: unknown) => (err ? reject(err) : resolve())),
+				);
+			},
+			close() {
+				return new Promise((resolve) => root.end(resolve));
+			},
+			abort(reason) {
+				root.destroy(reason);
+			},
+		}).getWriter();
+	}
+}
+
+function printOpen(
+	tag: string,
+	props: Record<string, any>,
+	scope: string | undefined,
+): string {
+	const attrs = printAttrs(props, scope === "svg" || tag === "foreignObject");
+	return `<${tag}${attrs.length ? " " : ""}${attrs}>`;
+}
+
+// Whether the contents of an element are something other than its children.
+function hasOwnContents(
+	tag: string,
+	props: Record<string, any>,
+	scope: string | undefined,
+): boolean {
+	return (
+		"innerHTML" in props ||
+		"dangerouslySetInnerHTML" in props ||
+		(rawTextTags.has(tag) && scope !== "svg")
+	);
 }
 
 function join(children: Array<TextNode | string>): string {
@@ -216,8 +408,67 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			return {value: ""};
 		},
 
-		text({value}: {value: string}): TextNode {
-			return {value: escape(value), raw: value};
+		text({
+			value,
+			oldNode,
+			root,
+		}: {
+			value: string;
+			oldNode: TextNode | undefined;
+			root: unknown;
+		}): TextNode {
+			const node = {value: escape(value), raw: value};
+			if (root instanceof StreamRoot && !root.held && !oldNode) {
+				root.write(node.value);
+			}
+
+			return node;
+		},
+
+		raw({
+			value,
+			root,
+		}: {
+			value: string | TextNode;
+			root: unknown;
+		}): ElementValue<TextNode> {
+			if (root instanceof StreamRoot && !root.held) {
+				root.write(typeof value === "string" ? value : value.value || "");
+			}
+
+			return value as ElementValue<TextNode>;
+		},
+
+		patch({
+			tag,
+			node,
+			props,
+			scope,
+			root,
+		}: {
+			tag: string | symbol;
+			node: TextNode;
+			props: Record<string, any>;
+			scope: string | undefined;
+			root: unknown;
+		}): void {
+			if (
+				!(root instanceof StreamRoot) ||
+				root.held ||
+				typeof tag !== "string"
+			) {
+				return;
+			}
+
+			if (node.open === undefined) {
+				node.open = printOpen(tag, props, scope);
+				node.props = props;
+				root.write(node.open);
+			}
+
+			if (!voidTags.has(tag) && hasOwnContents(tag, props, scope)) {
+				root.held = node;
+			}
 		},
 
 		read(value: ElementValue<TextNode>): string {
@@ -239,6 +490,7 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			props,
 			children,
 			scope,
+			root,
 		}: {
 			tag: string | symbol;
 			tagName: string;
@@ -246,7 +498,7 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			props: Record<string, any>;
 			children: Array<TextNode | string>;
 			scope: string | undefined;
-			root: TextNode | undefined;
+			root: unknown;
 		}): void {
 			if (tag === Portal) {
 				return;
@@ -254,11 +506,8 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				throw new Error(`Unknown tag: ${tagName}`);
 			}
 
-			const attrs = printAttrs(
-				props,
-				scope === "svg" || tag === "foreignObject",
-			);
-			const open = `<${tag}${attrs.length ? " " : ""}${attrs}>`;
+			const open =
+				node.props === props ? node.open! : printOpen(tag, props, scope);
 			let result: string;
 			if (voidTags.has(tag)) {
 				result = open;
@@ -273,6 +522,16 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 								? joinRawText(children, tag, props["type"])
 								: join(children);
 				result = `${open}${contents}${close}`;
+				if (root instanceof StreamRoot) {
+					if (root.held === node) {
+						root.held = undefined;
+						if (!node.value) {
+							root.write(`${contents}${close}`);
+						}
+					} else if (!root.held && !node.value) {
+						root.write(close);
+					}
+				}
 			}
 
 			node.value = result;
@@ -295,25 +554,16 @@ interface Definition {
 	prepare(props: Record<string, any>): ServerRender;
 }
 
-interface Placeholder {
-	tag: string;
+interface ContentsPlaceholder {
 	definition: Definition;
 	props: Record<string, any>;
-	children: string;
-	// Arranged since an expansion last read it.
-	pending: boolean;
-	// Its node has been removed. A render without a root removes its nodes
-	// before it resolves, so a pending placeholder outlives its node until the
-	// expansion reads it.
-	removed: boolean;
 }
 
 interface CustomElementState {
 	registry: Map<string, Definition>;
-	// By id. An entry lives as long as its node: a node Crank keeps across
-	// renders (copy, a reused element) expands again, and removing the node
-	// deletes the entry, or marks it for the expansion to delete.
-	placeholders: Map<string, Placeholder>;
+	// By id. An entry lives as long as its node, because a node Crank keeps
+	// across renders (copy, a reused element) expands again.
+	placeholders: Map<string, ContentsPlaceholder>;
 	pattern: RegExp;
 }
 
@@ -344,111 +594,133 @@ function then<T, U>(
 	return value instanceof Promise ? value.then(fn) : fn(value as T);
 }
 
-// Replaces each placeholder in rendered HTML with its element, rendered in a
-// root of its own as it would be in a browser.
+// Splits rendered HTML at its placeholders, and replaces each with the contents
+// of its element, rendered in a root of their own as they would be in a
+// browser.
 function expand(
 	renderer: HTMLRenderer,
-	html: Promise<string> | string,
-): Promise<string> | string {
-	return then(html, (html) => {
-		const {registry, placeholders, pattern} = states.get(renderer)!;
-		if (!registry.size) {
-			return html;
-		}
+	html: string,
+): Array<Promise<string> | string> {
+	const {registry, placeholders, pattern} = states.get(renderer)!;
+	if (!registry.size) {
+		return [html];
+	}
 
-		const matches = Array.from(html.matchAll(pattern));
-		if (!matches.length) {
-			return html;
-		}
-
-		const parts: Array<Promise<string> | string> = [];
-		let isAsync = false;
-		let last = 0;
-		try {
-			for (const match of matches) {
-				parts.push(html.slice(last, match.index));
-				const placeholder = placeholders.get(match[1]);
-				const part = placeholder ? expandElement(renderer, placeholder) : "";
-				isAsync = isAsync || part instanceof Promise;
-				parts.push(part);
-				last = match.index + match[0].length;
-			}
-		} finally {
-			// Even if an element throws, every placeholder in this HTML has been
-			// read, so release the ones whose nodes are gone.
-			release(placeholders, matches);
-		}
-
-		parts.push(html.slice(last));
-		return isAsync
-			? Promise.all(parts).then((parts) => parts.join(""))
-			: parts.join("");
-	});
-}
-
-function release(
-	placeholders: Map<string, Placeholder>,
-	matches: Array<RegExpMatchArray>,
-): void {
-	for (const match of matches) {
+	const parts: Array<Promise<string> | string> = [];
+	let last = 0;
+	for (const match of html.matchAll(pattern)) {
+		parts.push(html.slice(last, match.index));
+		last = match.index + match[0].length;
 		const placeholder = placeholders.get(match[1]);
 		if (placeholder) {
-			placeholder.pending = false;
-			if (placeholder.removed) {
-				placeholders.delete(match[1]);
+			const part = renderContents(renderer, placeholder);
+			if (part instanceof Promise) {
+				// Whoever reads the parts may fail before it gets to this one.
+				part.catch(() => {});
 			}
+
+			parts.push(part);
 		}
 	}
+
+	parts.push(html.slice(last));
+	return parts;
 }
 
-function expandElement(
+function renderContents(
 	renderer: HTMLRenderer,
-	{tag, definition, props, children}: Placeholder,
+	{definition, props}: ContentsPlaceholder,
 ): Promise<string> | string {
-	const prepared = definition.prepare(props);
-	if (prepared.template === null) {
-		if (children) {
-			console.error(
-				`<${tag}> renders into itself, so its children are ignored. Use a shadow root and a <slot> to show them.`,
-			);
-		}
-
-		return then(renderer.render(prepared.children), print);
+	const {children, template} = definition.prepare(props);
+	const contents = renderer.render(children);
+	if (template === null) {
+		return contents;
 	}
 
-	// Light children follow the declarative shadow root, where slots project
-	// them.
-	const template = printAttrs(prepared.template);
-	return then(renderer.render(prepared.children), (contents) =>
-		then(expand(renderer, children), (children) =>
-			print(`<template ${template}>${contents}</template>${children}`),
-		),
+	return then(
+		contents,
+		(contents) => `<template ${printAttrs(template)}>${contents}</template>`,
 	);
+}
 
-	function print(inner: string): string {
-		// The tag's attributes come from its props, as for any element.
-		const attrs = printAttrs(props);
-		return `<${tag}${attrs.length ? " " : ""}${attrs}>${inner}</${tag}>`;
+function isLight({ctor}: Definition): boolean {
+	return (ctor as any).shadow == null;
+}
+
+// What is in a defined element always comes from the element.
+function omitInnerHTML(props: Record<string, any>): Record<string, any> {
+	if ("innerHTML" in props || "dangerouslySetInnerHTML" in props) {
+		props = {...props};
+		delete props.innerHTML;
+		delete props.dangerouslySetInnerHTML;
 	}
+
+	return props;
 }
 
 export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 	constructor() {
 		const registry = new Map<string, Definition>();
-		const placeholders = new Map<string, Placeholder>();
+		const placeholders = new Map<string, ContentsPlaceholder>();
 		const nonce = Math.random().toString(36).slice(2);
 		const ids = new WeakMap<TextNode, string>();
 		let nextId = 0;
+		let removed: Array<string> = [];
+
+		// Inside SVG and MathML, a hyphenated tag is a foreign element, not a
+		// custom element.
+		function getDefinition(
+			tag: string | symbol,
+			scope: string | undefined,
+		): Definition | undefined {
+			return typeof tag === "string" && scope === undefined
+				? registry.get(tag)
+				: undefined;
+		}
+
+		// The contents of a defined element render in a root of their own once
+		// the HTML around it is ready, so until then a placeholder stands for them.
+		// Text is escaped, so no rendered text can contain one.
+		function createPlaceholder(
+			node: TextNode,
+			definition: Definition,
+			props: Record<string, any>,
+		): string {
+			let id = ids.get(node);
+			if (id === undefined) {
+				id = String(nextId++);
+				ids.set(node, id);
+			}
+
+			placeholders.set(id, {definition, props});
+			return `<!--crank-element:${nonce}:${id}-->`;
+		}
+
 		super({
 			...impl,
+			patch(data) {
+				const {tag, node, props, scope, root} = data;
+				const definition = getDefinition(tag, scope);
+				if (!definition) {
+					return impl.patch!(data);
+				}
+
+				const isNew = node.open === undefined;
+				impl.patch!({...data, props: omitInnerHTML(props)});
+				if (!isNew || node.open === undefined) {
+					return;
+				} else if (isLight(definition)) {
+					// Its children are not printed, so nothing in them is written.
+					(root as unknown as StreamRoot).held = node;
+				} else {
+					(root as unknown as StreamRoot).write(
+						createPlaceholder(node, definition, props),
+					);
+				}
+			},
 			arrange(data) {
 				const {tag, node, props, children, scope} = data;
-				// Inside SVG and MathML, a hyphenated tag is a foreign element, not
-				// a custom element.
-				const definition =
-					typeof tag === "string" && scope === undefined
-						? registry.get(tag)
-						: undefined;
+				const definition = getDefinition(tag, scope);
 				if (!definition) {
 					return impl.arrange!(data);
 				} else if ("innerHTML" in props || "dangerouslySetInnerHTML" in props) {
@@ -457,34 +729,37 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 					);
 				}
 
-				// A defined element renders in a root of its own once this render
-				// finishes, so for now it is a placeholder. Text is escaped, so no
-				// rendered text can contain one.
-				let id = ids.get(node);
-				if (id === undefined) {
-					id = String(nextId++);
-					ids.set(node, id);
+				if (isLight(definition) && children.length) {
+					console.error(
+						`<${tag as string}> renders into itself, so its children are ignored. Use a shadow root and a <slot> to show them.`,
+					);
 				}
 
-				placeholders.set(id, {
-					tag: tag as string,
-					definition,
-					props,
-					children: join(children),
-					pending: true,
-					removed: false,
+				impl.arrange!({
+					...data,
+					props: omitInnerHTML(props),
+					children: [
+						{value: createPlaceholder(node, definition, props)},
+						...(isLight(definition) ? [] : children),
+					],
 				});
-				node.value = `<!--crank-element:${nonce}:${id}-->`;
 			},
 			remove(data) {
 				const id = ids.get(data.node);
-				const placeholder = id !== undefined && placeholders.get(id);
-				if (placeholder) {
-					if (placeholder.pending) {
-						placeholder.removed = true;
-					} else {
-						placeholders.delete(id as string);
+				if (id !== undefined) {
+					// A render without a root removes its nodes before its HTML is
+					// expanded, so the placeholders have to outlive them.
+					if (!removed.length) {
+						setTimeout(() => {
+							for (const id of removed) {
+								placeholders.delete(id);
+							}
+
+							removed = [];
+						});
 					}
+
+					removed.push(id);
 				}
 
 				impl.remove?.(data);
@@ -495,14 +770,6 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 			placeholders,
 			pattern: new RegExp(`<!--crank-element:${nonce}:(\\d+)-->`, "g"),
 		});
-	}
-
-	render(
-		children: Children,
-		root?: any,
-		bridge?: Context,
-	): Promise<string> | string {
-		return expand(this, super.render(children, root, bridge));
 	}
 
 	/**
@@ -541,6 +808,49 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 			ctor,
 			prepare: (ctor as any)[_ServerRender](tagName),
 		});
+	}
+
+	/**
+	 * Renders an element tree to a string of HTML.
+	 *
+	 * @param root - An optional WritableStream of strings, or a Node.js
+	 * writable stream. When it is passed, the HTML is also written to the
+	 * stream as it is rendered: everything before an async component is
+	 * written without waiting for the component. The stream is closed when the
+	 * render finishes and aborted if it fails, and the render always returns a
+	 * promise. Any other object is a key, as for other renderers: rendering
+	 * with the same key updates the same tree.
+	 */
+	render(
+		children: Children,
+		root?: unknown,
+		bridge?: Context | undefined,
+	): Promise<string> | string {
+		const writer = getWriter(root);
+		if (writer === undefined) {
+			return then(super.render(children, root, bridge), (html) => {
+				const parts = expand(this, html);
+				return parts.some((part) => part instanceof Promise)
+					? Promise.all(parts).then((parts) => parts.join(""))
+					: parts.join("");
+			});
+		}
+
+		const stream = new StreamRoot(this, writer);
+		return new Promise<string>((resolve) =>
+			resolve(super.render(children, stream, bridge)),
+		)
+			.then((result) => {
+				// Renders without a root unmount when they finish, and the stream
+				// is not a root anything can render into again.
+				super.render(null, stream, bridge);
+				return stream.end(result);
+			})
+			.catch((err) => {
+				super.render(null, stream, bridge);
+				stream.abort(err);
+				throw err;
+			});
 	}
 }
 
