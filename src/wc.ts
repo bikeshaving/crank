@@ -599,12 +599,10 @@ function render(
 	root: Element | ShadowRoot,
 	children: Children,
 ): unknown {
-	// A shadow root with content holds a declarative shadow root, which only a
-	// server produces, so it is hydrated. Hydrating a root which has already
-	// rendered just updates it. A light DOM element renders in front of its
-	// children and leaves them be: a Crank parent passes its children before
-	// the element connects, and the server prints only those.
-	return root !== el && root.firstChild
+	// Content in the root comes from the server, or is a fallback in the page,
+	// so it is hydrated. Hydrating a root which has already rendered just
+	// updates it.
+	return root.firstChild
 		? renderer.hydrate(children, root)
 		: renderer.render(children, root);
 }
@@ -799,7 +797,7 @@ class CrankHTMLElementImpl<O extends ElementOptions = {}> extends Base {
 	/**
 	 * Options for the element's shadow root, passed to `attachShadow`. Defaults
 	 * to an open shadow root. `null` renders into the element itself (light
-	 * DOM) instead.
+	 * DOM) instead, which then cannot be passed children.
 	 */
 	static shadow: ShadowRootInit | null = {mode: "open"};
 

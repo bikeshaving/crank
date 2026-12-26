@@ -407,9 +407,13 @@ function expandElement(
 ): Promise<string> | string {
 	const prepared = definition.prepare(props);
 	if (prepared.template === null) {
-		// A light DOM element renders its own content on upgrade, in front of
-		// the children passed to it, so only those print.
-		return then(expand(renderer, children), print);
+		if (children) {
+			console.error(
+				`<${tag}> renders into itself, so its children are ignored. Use a shadow root and a <slot> to show them.`,
+			);
+		}
+
+		return then(renderer.render(prepared.children), print);
 	}
 
 	// Light children follow the declarative shadow root, where slots project
@@ -505,9 +509,8 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 	 * Registers a custom element class with this renderer, the server's
 	 * equivalent of `customElements.define`. A shadow DOM element renders its
 	 * contents as a declarative shadow root, in a root of its own as in a
-	 * browser, and hydrates it in the browser. A light DOM element prints only
-	 * its tag and the children passed to it, and renders its own content in
-	 * front of them on upgrade.
+	 * browser. A light DOM element renders its contents inside its tag, and
+	 * ignores children passed to it. Both hydrate in the browser.
 	 *
 	 * Defining the same tag with the same class again does nothing.
 	 */

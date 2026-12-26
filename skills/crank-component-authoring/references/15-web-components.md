@@ -67,7 +67,7 @@ context has its usual methods, including `refresh`, `schedule`, `after` and
 
 The element first renders when it is added to the document. If `render` is
 async, a shadow DOM element is blank until the first render finishes, unless the
-server already rendered it. A light DOM element shows its children in the
+server already rendered it. A light DOM element shows its fallback in the
 meantime.
 
 ## Props
@@ -241,18 +241,12 @@ class XTimeElement extends CrankHTMLElement {
 customElements.define("x-time", XTimeElement);
 ```
 
-A light DOM element renders in front of its children and doesn't remove them.
-This means you can write a fallback for when JavaScript is unavailable, and hide
-it with CSS once the element is defined:
+A light DOM element owns everything inside it, so don't pass it children. Use a
+shadow root and `<slot>` for that. In HTML, you can write a fallback inside the
+element, which it replaces when it renders:
 
 ```html
-<style>
-  x-time:defined > .fallback { display: none }
-</style>
-
-<x-time datetime="2027-01-15T17:00Z">
-  <span class="fallback">January 15, 2027, 5:00 PM UTC</span>
-</x-time>
+<x-time datetime="2027-01-15T17:00Z">January 15, 2027, 5:00 PM UTC</x-time>
 ```
 
 ## Styling
@@ -445,7 +439,6 @@ To render custom elements on the server, define them on an `HTMLRenderer`:
 ```jsx
 import {HTMLRenderer} from "@b9g/crank/html";
 import {CrankHTMLElement} from "@b9g/crank/wc";
-import {XTimeElement} from "./x-time.js";
 
 class XCardElement extends CrankHTMLElement {
   static props = {heading: String};
@@ -462,7 +455,6 @@ class XCardElement extends CrankHTMLElement {
 
 const renderer = new HTMLRenderer();
 renderer.define("x-card", XCardElement);
-renderer.define("x-time", XTimeElement);
 
 const html = await renderer.render(
   <x-card heading="Next meeting">
@@ -482,14 +474,20 @@ This is the HTML, with whitespace added:
 </x-card>
 ```
 
+Elements you don't define, like `x-time` here, are printed as plain tags. Leave
+out elements whose content depends on the browser, such as the reader's time
+zone.
+
 The two kinds of element are rendered differently:
 
-- **Shadow DOM elements** are rendered in full. In the browser, the element
-  hydrates the HTML from the server, so focus and text typed into inputs are
-  kept. Closed shadow roots are the exception: they are rendered again.
-- **Light DOM elements** only print their tag and children. Their own content
-  appears when the element is defined in the browser. Use shadow DOM for content
-  which search engines or readers without JavaScript need.
+- **Shadow DOM elements** print their contents in a declarative shadow root,
+  followed by their children.
+- **Light DOM elements** print their contents directly inside the tag.
+
+In the browser, each element hydrates its own contents when it is defined, so
+the nodes from the server are kept. Closed shadow roots are the exception: they
+are rendered again. If the page around the elements is also a Crank app, you can
+define the elements and hydrate the app in either order.
 
 Attributes come from the props passed to the element. Attributes which the
 element sets on itself during a server render are not printed.

@@ -26,7 +26,7 @@ describe("wc SSR", () => {
 		return container;
 	}
 
-	test("prints a light DOM element without its own content", () => {
+	test("a light DOM element hydrates its content", () => {
 		const name = tag("x-money");
 		class El extends CrankHTMLElement {
 			static shadow = null;
@@ -41,12 +41,14 @@ describe("wc SSR", () => {
 		const html = new HTMLRenderer();
 		html.define(name, El);
 		const page = html.render(createElement(name, {amount: "4999"})) as string;
-		expect(page).toBe(`<${name} amount="4999"></${name}>`);
+		expect(page).toBe(`<${name} amount="4999"><span>$49.99</span></${name}>`);
 
-		const container = serve(page);
-		expect(container.innerHTML).toBe(
-			`<${name} amount="4999"><span>$49.99</span></${name}>`,
-		);
+		const container = document.createElement("div");
+		container.innerHTML = page;
+		const span = container.querySelector("span");
+		document.body.appendChild(container);
+		expect(container.innerHTML).toBe(page);
+		expect(container.querySelector("span")).toBe(span);
 	});
 
 	test("renders a shadow DOM element as a declarative shadow root", () => {
@@ -184,7 +186,7 @@ describe("wc SSR", () => {
 		return warnings;
 	}
 
-	test("a light DOM element renders in front of hand-written fallback content", () => {
+	test("a light DOM element replaces hand-written fallback content", () => {
 		const name = tag("x-time");
 		class El extends CrankHTMLElement {
 			static shadow = null;
@@ -197,9 +199,9 @@ describe("wc SSR", () => {
 		const container = serve(`<${name} datetime="2026-10-22">Oct 22</${name}>`);
 		const warnings = captureWarnings(() => customElements.define(name, El));
 		expect(container.innerHTML).toBe(
-			`<${name} datetime="2026-10-22"><time>2026-10-22</time>Oct 22</${name}>`,
+			`<${name} datetime="2026-10-22"><time>2026-10-22</time></${name}>`,
 		);
-		expect(warnings).toEqual([]);
+		expect(warnings.length).toBe(1);
 	});
 
 	test("an async light DOM render shows the fallback content until it commits", async () => {
@@ -217,7 +219,7 @@ describe("wc SSR", () => {
 		const el = container.firstElementChild as El;
 		expect(el.innerHTML).toBe("loading");
 		await el.updateComplete;
-		expect(el.innerHTML).toBe("<b>ready</b>loading");
+		expect(el.innerHTML).toBe("<b>ready</b>");
 	});
 
 	test("an undefined custom element's children hydrate like any element's", () => {
@@ -380,7 +382,7 @@ describe("wc SSR", () => {
 		expect(container.querySelector("p")).toBe(p);
 	});
 
-	test("children passed to a light DOM element are its children", async () => {
+	test("children passed to a light DOM element are ignored with an error", () => {
 		const name = tag("x-kids");
 		class El extends CrankHTMLElement {
 			static shadow = null;
@@ -393,21 +395,57 @@ describe("wc SSR", () => {
 		customElements.define(name, El);
 		const html = new HTMLRenderer();
 		html.define(name, El);
-		expect(html.render(createElement(name, null, <b>child</b>))).toBe(
-			`<${name}><b>child</b></${name}>`,
-		);
+		const errors: Array<string> = [];
+		const error = console.error;
+		console.error = (message: string) => errors.push(message);
+		try {
+			expect(html.render(createElement(name, null, <b>child</b>))).toBe(
+				`<${name}><span>own</span></${name}>`,
+			);
+		} finally {
+			console.error = error;
+		}
 
-		renderer.render(createElement(name, null, <b>child</b>), document.body);
-		expect(document.body.innerHTML).toBe(
-			`<${name}><span>own</span><b>child</b></${name}>`,
-		);
-		const el = document.body.firstElementChild as El;
-		el.requestUpdate();
-		await el.updateComplete;
-		expect(document.body.innerHTML).toBe(
-			`<${name}><span>own</span><b>child</b></${name}>`,
-		);
+		expect(errors.length).toBe(1);
+		expect(errors[0]).toContain("children are ignored");
 	});
+
+	for (const first of ["the element", "the page"]) {
+		for (const isAsync of [false, true]) {
+			test(`${isAsync ? "an async" : "a sync"} light DOM element keeps its nodes when ${first} hydrates first`, async () => {
+				const name = tag("x-order");
+				class El extends CrankHTMLElement {
+					static shadow = null;
+					render(): any {
+						return isAsync ? flush().then(() => <input />) : <input />;
+					}
+				}
+
+				function App() {
+					return <main>{createElement(name, null)}</main>;
+				}
+
+				const page = `<main><${name}><input></${name}></main>`;
+				const container = serve(page);
+				const input = container.querySelector("input");
+				const warnings = captureWarnings(() => {
+					if (first === "the element") {
+						customElements.define(name, El);
+						renderer.hydrate(<App />, container);
+					} else {
+						renderer.hydrate(<App />, container);
+						customElements.define(name, El);
+					}
+				});
+				const el = container.querySelector(name) as El;
+				await el.updateComplete;
+				expect(container.innerHTML).toBe(page);
+				expect(container.querySelector("input")).toBe(input);
+				expect(warnings).toEqual([]);
+				renderer.render(null, container);
+			});
+		}
+	}
 });
 
 describe("wc state", () => {

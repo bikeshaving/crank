@@ -47,10 +47,13 @@
 - **Server rendering for web components**
   `HTMLRenderer.prototype.define(tagName, ctor)` registers a `CrankHTMLElement`
   class with the HTML renderer, which then renders a shadow DOM element's
-  contents as a declarative shadow root, which the element hydrates in the
-  browser. A light DOM element prints only its tag and the children passed to
-  it, and renders its own content in front of them on upgrade. The module loads
+  contents as a declarative shadow root, and a light DOM element's contents
+  inside its tag. The element hydrates them in the browser. The module loads
   where there is no DOM.
+
+- **Hydration leaves the contents of childless custom elements alone**
+  A custom element which is not passed children renders its own, so
+  `hydrate()` no longer removes what the server put in it.
 
 ### Performance
 - **The `jsx` template tag caches static subtrees** (#383)

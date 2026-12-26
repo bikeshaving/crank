@@ -598,11 +598,13 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		tag,
 		tagName,
 		node,
+		props,
 		root,
 	}: {
 		tag: string | symbol;
 		tagName: string;
 		node: Node | undefined;
+		props: Record<string, any>;
 		root: Node | undefined;
 	}): Array<Node> | undefined {
 		if (typeof tag !== "string" && tag !== Portal) {
@@ -629,6 +631,16 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		) {
 			console.warn(`Expected <${tagName}> while hydrating but found: `, node);
 			return;
+		}
+
+		if (
+			typeof tag === "string" &&
+			tag.includes("-") &&
+			props.children == null
+		) {
+			// A custom element which is not passed children renders its own, so
+			// what is in it is not for this tree to remove.
+			return [];
 		}
 
 		return Array.from(node.childNodes);

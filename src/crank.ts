@@ -2116,7 +2116,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 					tag,
 					tagName: getTagName(tag),
 					node: nextChild!,
-					props,
+					props: ret.el.props,
 					scope,
 					root,
 				});

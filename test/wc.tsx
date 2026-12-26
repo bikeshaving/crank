@@ -896,7 +896,7 @@ describe("wc", () => {
 		expect(el.innerHTML).toBe("<span>early</span>");
 	});
 
-	test("light DOM render goes in front of authored children", () => {
+	test("light DOM render replaces what is in the element", () => {
 		class El extends CrankHTMLElement {
 			static shadow = null;
 
@@ -911,7 +911,7 @@ describe("wc", () => {
 		el.innerHTML = "<em>authored</em>";
 		document.body.appendChild(el);
 
-		expect(el.innerHTML).toBe("<span>owned</span><em>authored</em>");
+		expect(el.innerHTML).toBe("<span>owned</span>");
 	});
 
 	// --- integration points ---
