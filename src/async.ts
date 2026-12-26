@@ -138,6 +138,8 @@ export async function* Suspense(
 		| (() => SuspenseBoundary | undefined)
 		| undefined;
 	this.provide(SuspenseListController, undefined);
+	let boundary: SuspenseBoundary | undefined;
+	let ready!: (boundary: SuspenseBoundary | undefined) => void;
 	for await ({children, fallback, timeout} of this) {
 		if (timeout == null) {
 			if (controller) {
@@ -154,7 +156,8 @@ export async function* Suspense(
 			continue;
 		}
 
-		const boundary = createBoundary && createBoundary();
+		const isUpdate = !!boundary;
+		boundary = boundary || (createBoundary && createBoundary());
 		if (createBoundary && !boundary) {
 			// A render to a string has nothing which could replace a fallback
 			// later, so it waits for the children.
@@ -163,39 +166,44 @@ export async function* Suspense(
 		} else if (boundary) {
 			// The children are rendered into the boundary, which writes them in
 			// place, or writes the placeholder in place and the children after
-			// the document.
-			let canShow = true;
-			let ready = (boundary1: SuspenseBoundary | undefined): void => {
-				if (boundary1 && !boundary1.close(true)) {
-					boundary1.reveal();
-				}
-			};
+			// the document. The placeholder is only written once, so an update
+			// renders into the same boundary.
+			if (!isUpdate) {
+				let canShow = true;
+				ready = (boundary1) => {
+					if (boundary1 && !boundary1.close(true)) {
+						boundary1.reveal();
+					}
+				};
 
-			if (controller) {
-				const items = await controller.register(this);
-				const item = items.find((item) => item.ctx === this);
-				canShow =
-					controller.revealOrder !== "together" && controller.tail !== "hidden";
-				boundary.showing = canShow && controller.isHead(this, items);
-				if (item && canShow && !boundary.showing) {
-					item.fallback = () => boundary.fallback();
+				if (controller) {
+					const items = await controller.register(this);
+					const item = items.find((item) => item.ctx === this);
+					canShow =
+						controller.revealOrder !== "together" &&
+						controller.tail !== "hidden";
+					boundary.showing = canShow && controller.isHead(this, items);
+					if (item && canShow && !boundary.showing) {
+						item.fallback = () => boundary!.fallback();
+					}
+
+					ready = (boundary1) => controller.ready(this, items, boundary1);
 				}
 
-				ready = (boundary1) => controller.ready(this, items, boundary1);
+				yield createElement(SuspenseFallback, {
+					timeout: timeout!,
+					children: [
+						createElement(
+							Portal,
+							{root: boundary.placeholder},
+							canShow ? fallback : null,
+						),
+						createElement(Raw, {value: boundary.placeholder}),
+					],
+					schedule: () => {},
+				});
 			}
 
-			yield createElement(SuspenseFallback, {
-				timeout: timeout!,
-				children: [
-					createElement(
-						Portal,
-						{root: boundary.placeholder},
-						canShow ? fallback : null,
-					),
-					createElement(Raw, {value: boundary.placeholder}),
-				],
-				schedule: () => {},
-			});
 			yield [
 				createElement(
 					Portal,

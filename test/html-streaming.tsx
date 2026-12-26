@@ -1108,4 +1108,67 @@ describe("html streaming suspense", () => {
 				' nonce="abc123">function $crank',
 		);
 	});
+
+	test("an update from above after the fallback has been written", async () => {
+		function* Parent(this: Context): Generator<Children> {
+			let i = 0;
+			setTimeout(() => this.refresh(), 15);
+			for ({} of this) {
+				yield (
+					<p>
+						{i++}
+						<Suspense fallback="A?" timeout={5}>
+							<Delay ms={30}>
+								<b>A</b>
+							</Delay>
+						</Suspense>
+					</p>
+				);
+			}
+		}
+
+		const stream = record();
+		await renderer.render(
+			<body>
+				<Parent />
+				<Delay ms={25}>slow</Delay>
+			</body>,
+			stream.writable,
+		);
+		expect(stripScripts(stream.text())).toBe(
+			`<body><p>0${placeholder("0", "A?")}</p>slow</body>` +
+				template("0", "<b>A</b>"),
+		);
+		expect(stream.isClosed()).toBe(true);
+	});
+
+	test("schedule refreshes in the children of a Suspense component", async () => {
+		function* Twice(this: Context): Generator<Children> {
+			for ({} of this) {
+				this.schedule(() => this.refresh());
+				yield <u>one</u>;
+				yield (
+					<Delay ms={5}>
+						<b>two</b>
+					</Delay>
+				);
+			}
+		}
+
+		const stream = record();
+		await renderer.render(
+			<body>
+				<Suspense fallback="A?" timeout={5}>
+					<Delay ms={30}>slow</Delay>
+					<Twice />
+					<br />
+				</Suspense>
+			</body>,
+			stream.writable,
+		);
+		expect(stripScripts(stream.text())).toBe(
+			`<body>${placeholder("0", "A?")}</body>` +
+				template("0", "slow<b>two</b><br>"),
+		);
+	});
 });

@@ -164,6 +164,12 @@ class Sink {
 	write(chunk: string): void {
 		this.text += chunk;
 	}
+
+	/** Removes what has been written since start. Returns whether it could. */
+	truncate(start: number): boolean {
+		this.text = this.text.slice(0, start);
+		return true;
+	}
 }
 
 /**
@@ -240,26 +246,27 @@ class StreamRoot extends Sink {
 		}
 	}
 
-	/** Replaces what has been written since start, if it has not been flushed. */
-	replace(start: number, html: Promise<string> | string): void {
+	truncate(start: number): boolean {
 		const flushed = this.text.length - this.buffer.length;
-		if (start >= flushed) {
-			this.buffer = this.buffer.slice(0, start - flushed);
-			this.text = this.text.slice(0, start);
-			if (html instanceof Promise) {
-				const id = `r${this.replacements.size}`;
-				const replacement = html
-					.then((html) =>
-						Promise.all(expand(this.renderer, html, this.replacements)),
-					)
-					.then((parts) => parts.join(""));
-				replacement.catch(() => {});
-				this.replacements.set(id, replacement);
-				html = printPlaceholder(this.renderer, id);
-			}
-
-			this.write(html);
+		if (start < flushed) {
+			return false;
 		}
+
+		this.buffer = this.buffer.slice(0, start - flushed);
+		return super.truncate(start);
+	}
+
+	/** Returns a placeholder for HTML which is not ready. */
+	defer(html: Promise<string>): string {
+		const id = `r${this.replacements.size}`;
+		const replacement = html
+			.then((html) =>
+				Promise.all(expand(this.renderer, html, this.replacements)),
+			)
+			.then((parts) => parts.join(""));
+		replacement.catch(() => {});
+		this.replacements.set(id, replacement);
+		return printPlaceholder(this.renderer, id);
 	}
 
 	flush(): void {
@@ -382,9 +389,9 @@ const PAUSED: TextNode = {};
  * What a component has written to a stream.
  */
 class StreamOutput implements ComponentOutput<TextNode> {
-	declare root: StreamRoot;
+	declare root: Sink;
 	declare start: number;
-	constructor(root: StreamRoot) {
+	constructor(root: Sink) {
 		this.root = root;
 		this.start = root.text.length;
 	}
@@ -406,11 +413,10 @@ class StreamOutput implements ComponentOutput<TextNode> {
 	replace(
 		value: Promise<ElementValue<TextNode>> | ElementValue<TextNode>,
 	): void {
-		if (!this.root.held) {
-			this.root.replace(
-				this.start,
+		if (!this.root.held && this.root.truncate(this.start)) {
+			this.root.write(
 				value instanceof Promise
-					? value.then((value) => join(wrap(value)))
+					? this.root.stream.defer(value.then((value) => join(wrap(value))))
 					: join(wrap(value)),
 			);
 		}
@@ -553,7 +559,9 @@ class Boundary extends Sink {
 	 * @returns Whether the contents were written in place.
 	 */
 	close(inline: boolean): boolean {
-		if (inline && !this.deferred) {
+		if (!this.queue) {
+			return !this.deferred;
+		} else if (inline && !this.deferred) {
 			this.value = this.text;
 			this.finish();
 			return true;
@@ -922,7 +930,7 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 		},
 
 		output(root: unknown): StreamOutput | undefined {
-			return root instanceof StreamRoot ? new StreamOutput(root) : undefined;
+			return root instanceof Sink ? new StreamOutput(root) : undefined;
 		},
 	};
 
