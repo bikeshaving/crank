@@ -1034,6 +1034,41 @@ export interface RenderAdapter<
 	 * ```
 	 */
 	finalize(root: TRoot): void;
+
+	/**
+	 * Called when the first commit of a component starts, and before each
+	 * later commit.
+	 *
+	 * Only needed by renderers which write output as nodes are committed, and
+	 * cannot change what they have written.
+	 *
+	 * @param root - The root container
+	 * @returns An object which tracks the output of the component, or nothing
+	 * if nodes under the root can always be changed.
+	 */
+	output?(root: TRoot | undefined): ComponentOutput<TNode> | undefined;
+}
+
+/**
+ * The output of a component which is written as it is committed.
+ */
+export interface ComponentOutput<TNode> {
+	/** Whether any of the output has been written. */
+	readonly started: boolean;
+
+	/**
+	 * Stops writing nodes under the root as they are committed.
+	 *
+	 * @returns A value to pass to resume().
+	 */
+	pause(): unknown;
+	resume(paused: unknown): void;
+
+	/**
+	 * Replaces the output of the component, if it can still be replaced. The
+	 * output has to be the last thing which was written.
+	 */
+	replace(value: Promise<ElementValue<TNode>> | ElementValue<TNode>): void;
 }
 
 const defaultAdapter: RenderAdapter<any, any, any, any> = {
@@ -1635,6 +1670,14 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					}
 				} catch (err) {
 					newRetained.push(ret);
+					// Nothing is going to wait for the diffs which have started.
+					for (let i = 0; i < diffs.length; i++) {
+						const diff = diffs[i];
+						if (isPromiseLike(diff)) {
+							diff.catch(NOOP);
+						}
+					}
+
 					unmountOrphans(adapter, host, ctx, root, parent, newRetained);
 					throw err;
 				}
@@ -2873,6 +2916,9 @@ class ContextState<
 
 	declare schedule: ScheduleController | undefined;
 
+	/** Defined during the first commit, if the adapter tracks output. */
+	declare output: ComponentOutput<TNode> | undefined;
+
 	constructor(
 		adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
 		root: TRoot,
@@ -3344,6 +3390,13 @@ function diffComponentChildren<TNode, TResult>(
 	isYield: boolean,
 ): Promise<undefined> | undefined {
 	if (getFlag(ctx.ret, IsUnmounted) || getFlag(ctx.ret, IsErrored)) {
+		return;
+	} else if (
+		ctx.output &&
+		ctx.output.started &&
+		!getFlag(ctx.ret, IsScheduling)
+	) {
+		// Part of the component has been written, and the rest has to match it.
 		return;
 	} else if (children === undefined) {
 		console.error(
@@ -4021,8 +4074,42 @@ function commitComponent<TNode>(
 		return getValue(ctx.ret);
 	}
 
+	const adapter = ctx.adapter;
+	if (adapter.output) {
+		if (getFlag(ctx.ret, DidCommit)) {
+			const output = adapter.output(ctx.root);
+			if (output) {
+				// The component has been written, so an update cannot change it.
+				const paused = output.pause();
+				try {
+					const values = commitChildren(
+						adapter,
+						ctx.host,
+						ctx,
+						ctx.scope,
+						ctx.root,
+						ctx.ret,
+						ctx.index,
+						schedulePromises,
+						hydrationNodes,
+						false,
+					);
+					return commitComponentEnd(
+						ctx,
+						schedulePromises,
+						values as Array<TNode>,
+					);
+				} finally {
+					output.resume(paused);
+				}
+			}
+		} else if (!ctx.output) {
+			ctx.output = adapter.output(ctx.root);
+		}
+	}
+
 	const values = commitChildren(
-		ctx.adapter,
+		adapter,
 		ctx.host,
 		ctx,
 		ctx.scope,
@@ -4052,6 +4139,8 @@ function commitComponentEnd<TNode>(
 		return;
 	}
 
+	const output = ctx.output;
+
 	addEventTargetDelegates(ctx.ctx, values);
 
 	// Execute schedule callbacks early to check for async deferral
@@ -4062,10 +4151,17 @@ function commitComponentEnd<TNode>(
 		scheduleMap.delete(ctx);
 		setFlag(ctx.ret, IsScheduling);
 		const result = ctx.adapter.read(unwrap(values));
-		for (const callback of callbacks) {
-			const scheduleResult = callback(result);
-			if (isPromiseLike(scheduleResult)) {
-				(schedulePromises1 = schedulePromises1 || []).push(scheduleResult);
+		const paused = output && output.pause();
+		try {
+			for (const callback of callbacks) {
+				const scheduleResult = callback(result);
+				if (isPromiseLike(scheduleResult)) {
+					(schedulePromises1 = schedulePromises1 || []).push(scheduleResult);
+				}
+			}
+		} finally {
+			if (output) {
+				output.resume(paused);
 			}
 		}
 
@@ -4125,6 +4221,23 @@ function commitComponentEnd<TNode>(
 	}
 
 	setFlag(ctx.ret, DidCommit);
+	ctx.output = undefined;
+	if (output && callbacks) {
+		// The callbacks may have refreshed the component.
+		output.replace(
+			ctx.schedule
+				? ctx.schedule.promise.then(() => {
+						if (getFlag(ctx.ret, IsUnmounted)) {
+							return unwrap(values);
+						}
+
+						commitComponent(ctx, []);
+						return getValue(ctx.ret, true);
+					})
+				: getValue(ctx.ret, true),
+		);
+	}
+
 	// We always use getValue() instead of the unwrapping values because there
 	// are various ways in which the values could have been updated, especially
 	// if schedule callbacks call refresh() or async mounting is happening.
@@ -4310,7 +4423,11 @@ async function unmountComponent(
 		// we wait for inflight value so yields resume with the most up to date
 		// props
 		if (ctx.inflight) {
-			await ctx.inflight[1];
+			// The diff belongs to whoever rendered the component.
+			await ctx.inflight[1].catch(NOOP);
+			if (getFlag(ctx.ret, IsErrored)) {
+				return;
+			}
 		}
 
 		let iteration: ChildrenIteratorResult | undefined;

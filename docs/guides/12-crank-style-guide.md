@@ -946,3 +946,5 @@ function *Component() {
   }
 }
 ```
+
+When HTML is [streamed](/api/html/HTMLRenderer#streaming), the first output is replaced only if none of it has been sent yet.

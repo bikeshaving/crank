@@ -1,7 +1,14 @@
 import {Portal, Renderer} from "./crank.js";
-import type {Children, Context, ElementValue, RenderAdapter} from "./crank.js";
+import type {
+	Children,
+	ComponentOutput,
+	Context,
+	ElementValue,
+	RenderAdapter,
+} from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {REACT_SVG_PROPS} from "./_svg.js";
+import {wrap} from "./_utils.js";
 
 const voidTags = new Set([
 	"area",
@@ -160,6 +167,8 @@ class StreamRoot {
 	/** What has been written but not flushed to the stream. */
 	declare buffer: string;
 	declare timer: ReturnType<typeof setTimeout> | undefined;
+	/** HTML which is not ready, by the id of the placeholder written for it. */
+	declare replacements: Map<string, Promise<string>>;
 	constructor(
 		renderer: HTMLRenderer,
 		writer: WritableStreamDefaultWriter<string>,
@@ -173,6 +182,7 @@ class StreamRoot {
 		this.error = undefined;
 		this.buffer = "";
 		this.timer = undefined;
+		this.replacements = new Map();
 	}
 
 	write(chunk: string): void {
@@ -188,6 +198,28 @@ class StreamRoot {
 		}
 	}
 
+	/** Replaces what has been written since start, if it has not been flushed. */
+	replace(start: number, html: Promise<string> | string): void {
+		const flushed = this.text.length - this.buffer.length;
+		if (start >= flushed) {
+			this.buffer = this.buffer.slice(0, start - flushed);
+			this.text = this.text.slice(0, start);
+			if (html instanceof Promise) {
+				const id = `r${this.replacements.size}`;
+				const replacement = html
+					.then((html) =>
+						Promise.all(expand(this.renderer, html, this.replacements)),
+					)
+					.then((parts) => parts.join(""));
+				replacement.catch(() => {});
+				this.replacements.set(id, replacement);
+				html = printPlaceholder(this.renderer, id);
+			}
+
+			this.write(html);
+		}
+	}
+
 	flush(): void {
 		clearTimeout(this.timer);
 		this.timer = undefined;
@@ -196,7 +228,7 @@ class StreamRoot {
 			this.buffer = "";
 			try {
 				let html = "";
-				for (const part of expand(this.renderer, buffer)) {
+				for (const part of expand(this.renderer, buffer, this.replacements)) {
 					if (part instanceof Promise) {
 						this.send(html);
 						this.send(part);
@@ -238,18 +270,8 @@ class StreamRoot {
 		}
 	}
 
-	/**
-	 * Writes whatever part of the result has not been written, and closes the
-	 * stream.
-	 */
-	async end(result: string): Promise<string> {
-		if (!result.startsWith(this.text)) {
-			// Part of the tree which had already been written changed before the
-			// render finished.
-			throw new Error("Rendered HTML does not match what was streamed");
-		}
-
-		this.write(result.slice(this.text.length));
+	/** Sends whatever has not been sent, and closes the stream. */
+	async end(): Promise<string> {
 		this.flush();
 		await this.sending;
 		if (this.error === undefined) {
@@ -266,6 +288,48 @@ class StreamRoot {
 	abort(reason: unknown): void {
 		clearTimeout(this.timer);
 		this.writer.abort(reason).catch(() => {});
+	}
+}
+
+// Holds a stream while nothing which is committed should be written.
+const PAUSED: TextNode = {};
+
+/**
+ * What a component has written to a stream.
+ */
+class StreamOutput implements ComponentOutput<TextNode> {
+	declare root: StreamRoot;
+	declare start: number;
+	constructor(root: StreamRoot) {
+		this.root = root;
+		this.start = root.text.length;
+	}
+
+	get started(): boolean {
+		return this.root.text.length > this.start;
+	}
+
+	pause(): TextNode | undefined {
+		const held = this.root.held;
+		this.root.held = PAUSED;
+		return held;
+	}
+
+	resume(held: TextNode | undefined): void {
+		this.root.held = held;
+	}
+
+	replace(
+		value: Promise<ElementValue<TextNode>> | ElementValue<TextNode>,
+	): void {
+		if (!this.root.held) {
+			this.root.replace(
+				this.start,
+				value instanceof Promise
+					? value.then((value) => join(wrap(value)))
+					: join(wrap(value)),
+			);
+		}
 	}
 }
 
@@ -540,6 +604,10 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 
 			node.value = result;
 		},
+
+		output(root: unknown): StreamOutput | undefined {
+			return root instanceof StreamRoot ? new StreamOutput(root) : undefined;
+		},
 	};
 
 // Classes which can render on the server (CrankHTMLElement) expose a function
@@ -568,6 +636,7 @@ interface CustomElementState {
 	// By id. An entry lives as long as its node, because a node Crank keeps
 	// across renders (copy, a reused element) expands again.
 	placeholders: Map<string, ContentsPlaceholder>;
+	nonce: string;
 	pattern: RegExp;
 }
 
@@ -591,6 +660,10 @@ function isValidElementName(name: string): boolean {
 	);
 }
 
+function printPlaceholder(renderer: HTMLRenderer, id: string): string {
+	return `<!--crank-element:${states.get(renderer)!.nonce}:${id}-->`;
+}
+
 function then<T, U>(
 	value: Promise<T> | T,
 	fn: (value: T) => Promise<U> | U,
@@ -604,9 +677,10 @@ function then<T, U>(
 function expand(
 	renderer: HTMLRenderer,
 	html: string,
+	pending?: Map<string, Promise<string>>,
 ): Array<Promise<string> | string> {
 	const {registry, placeholders, pattern} = states.get(renderer)!;
-	if (!registry.size) {
+	if (!registry.size && !(pending && pending.size)) {
 		return [html];
 	}
 
@@ -616,8 +690,10 @@ function expand(
 		parts.push(html.slice(last, match.index));
 		last = match.index + match[0].length;
 		const placeholder = placeholders.get(match[1]);
-		if (placeholder) {
-			const part = renderContents(renderer, placeholder);
+		const part = placeholder
+			? renderContents(renderer, placeholder)
+			: pending && pending.get(match[1]);
+		if (part !== undefined) {
 			if (part instanceof Promise) {
 				// Whoever reads the parts may fail before it gets to this one.
 				part.catch(() => {});
@@ -795,7 +871,8 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		states.set(this, {
 			registry,
 			placeholders,
-			pattern: new RegExp(`<!--crank-element:${nonce}:(\\d+)-->`, "g"),
+			nonce,
+			pattern: new RegExp(`<!--crank-element:${nonce}:(\\w+)-->`, "g"),
 		});
 	}
 
@@ -867,11 +944,11 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		return new Promise<string>((resolve) =>
 			resolve(super.render(children, stream, bridge)),
 		)
-			.then((result) => {
+			.then(() => {
 				// Renders without a root unmount when they finish, and the stream
 				// is not a root anything can render into again.
 				super.render(null, stream, bridge);
-				return stream.end(result);
+				return stream.end();
 			})
 			.catch((err) => {
 				super.render(null, stream, bridge);

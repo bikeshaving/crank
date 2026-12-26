@@ -169,6 +169,7 @@ The response is ended when the render finishes, and destroyed if the render fail
 - The promise returned by `render()` still resolves to the complete HTML string.
 - The stream is closed when the render finishes, and the tree is unmounted, as it is for a render without a root: a stream cannot be rendered into a second time. If the render fails, the stream is aborted and the promise rejects. HTML which has already been sent cannot be taken back, so a response which fails partway is a truncated document.
 - Content is written in document order. A slow component holds back everything after it, even if later components have finished.
+- Updates to a component whose HTML has already been sent are ignored, such as a refresh from a timer or a later `yield` of an async generator component. A `schedule()` callback which refreshes its component replaces the first output only if none of it has been sent, so a component which [renders twice](/guides/crank-style-guide) should not have async children inside its first output.
 - The contents of `<style>` and `<script>` elements, and of elements with an `innerHTML` prop, are written together with the closing tag.
 - Writes are not held back for a slow consumer.
 - Browsers may wait for a minimum amount of the response before they start parsing it. WebKit on Linux did not begin to parse a page whose first chunk was under a hundred bytes until the response had finished, and did once the chunk was a couple of kilobytes. A real document head is usually large enough.

@@ -190,6 +190,16 @@ Performs final rendering to the root container.
 
 Called after the entire render cycle is complete. Use for triggering actual rendering in non-immediate environments (canvas, WebGL, etc.).
 
+### output()
+
+Only needed by renderers which write output as nodes are committed and cannot change it afterwards, like the HTML renderer when it renders into a stream. Called when the first commit of a component starts, and before each later commit.
+
+```ts
+output?(root: TRoot | undefined): ComponentOutput<TNode> | undefined
+```
+
+**Returns:** An object which tracks the output of the component, or `undefined` if nodes under the root can always be changed.
+
 ## Examples
 
 ### Basic adapter implementation

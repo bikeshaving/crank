@@ -72,6 +72,7 @@
   fails.
   Custom elements registered with `define()` stream too: what an element
   renders is sent in one piece, and the children after it as they are ready.
+  Updates to a component whose HTML has already been sent are ignored.
 
 ### Performance
 - **The `jsx` template tag caches static subtrees** (#383)
@@ -82,6 +83,11 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Bug Fixes
+- **Errors in abandoned siblings no longer go unhandled** (#402)
+  When a component threw while an async sibling was still pending, and the
+  sibling then rejected, its error was an unhandled rejection, which exits a
+  Node.js process.
+
 - **The HTML renderer emits `<style>` and `<script>` contents as raw text**
   Browsers never decode character references inside these elements, so escaped
   output like `font-family: &quot;Atkinson&quot;` silently failed. Text

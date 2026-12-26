@@ -498,6 +498,92 @@ describe("html streaming", () => {
 		expect(stream.isClosed()).toBe(true);
 	});
 
+	test("schedule refreshes replace what has not been sent", async () => {
+		function* Twice(
+			this: Context,
+			{second}: {second: (first: unknown) => Children},
+		): Generator<Children> {
+			for ({second} of this) {
+				this.schedule(() => this.refresh());
+				const first: unknown = yield <u>one</u>;
+				yield second(first);
+			}
+		}
+
+		const tree = () => (
+			<main>
+				<Twice second={(first) => [<b>two</b>, String(first).length]} />
+				<Twice
+					second={(first) => (
+						<Delay ms={5}>
+							<i>{String(first).length}</i>
+						</Delay>
+					)}
+				/>
+				<p>
+					<Twice second={() => <Twice second={() => "nested"} />} />
+				</p>
+				<Delay ms={30}>slow</Delay>
+				<br />
+			</main>
+		);
+
+		const expected = "<main><b>two</b>10<i>10</i><p>nested</p>slow<br></main>";
+		expect(await renderer.render(tree())).toBe(expected);
+		const stream = record();
+		expect(await renderer.render(tree(), stream.writable)).toBe(expected);
+		expect(stream.text()).toBe(expected);
+	});
+
+	test("updates to what has been sent are ignored", async () => {
+		function* Timer(this: Context): Generator<Children> {
+			let i = 0;
+			setTimeout(() => this.refresh(), 10);
+			for ({} of this) {
+				yield i++ ? [<b>new</b>, <p>{i}</p>] : <p>{i}</p>;
+			}
+		}
+
+		let n = 0;
+		function Partial(this: Context): Children {
+			if (!n) {
+				setTimeout(() => this.refresh(() => n++), 10);
+			}
+
+			return (
+				<section>
+					<h1>{n}</h1>
+					<Delay ms={40}>slow</Delay>
+					<h2>{n}</h2>
+				</section>
+			);
+		}
+
+		async function* Loader(this: Context): AsyncGenerator<Children> {
+			for await ({} of this) {
+				yield <p>loading</p>;
+				await delay(10);
+				yield [<b>data</b>, <p>loaded</p>];
+			}
+		}
+
+		const stream = record();
+		const result = await renderer.render(
+			<main>
+				<Timer />
+				<Loader />
+				<Partial />
+				<br />
+			</main>,
+			stream.writable,
+		);
+		expect(result).toBe(
+			"<main><p>1</p><p>loading</p><section><h1>0</h1>slow<h2>0</h2></section><br></main>",
+		);
+		expect(stream.text()).toBe(result);
+		expect(stream.isClosed()).toBe(true);
+	});
+
 	test("a component which throws rejects the render and aborts the stream", async () => {
 		async function Boom(): Promise<never> {
 			await delay(10);
