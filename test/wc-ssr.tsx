@@ -135,6 +135,13 @@ describe("wc SSR", () => {
 		expect(html.render(createElement(name, {items: ["a", "b"]}))).toBe(
 			`<${name}><template shadowrootmode="open"><li>a</li><li>b</li></template></${name}>`,
 		);
+		expect(
+			html.render(
+				createElement(name, {"prop:items": ["a", "b"], "attr:label": "c"}),
+			),
+		).toBe(
+			`<${name} label="c"><template shadowrootmode="open"><li>a</li><li>b</li></template></${name}>`,
+		);
 	});
 
 	test("async render", async () => {
@@ -403,133 +410,6 @@ describe("wc SSR", () => {
 	});
 });
 
-describe("props which are not in the HTML", () => {
-	afterEach(() => {
-		renderer.render(null, document.body);
-		document.body.innerHTML = "";
-	});
-
-	let uid = 0;
-	const tag = (name: string) => `${name}-props-${uid++}`;
-
-	class List extends CrankHTMLElement<typeof List> {
-		static props = {items: null};
-		static renders = 0;
-		render({items}: ElementProps<typeof List>) {
-			(this.constructor as typeof List).renders++;
-			return (
-				<ul>
-					{((items as Array<string>) || []).map((item) => (
-						<li>{item}</li>
-					))}
-				</ul>
-			);
-		}
-	}
-
-	const list = "<ul><li>a</li><li>b</li></ul>";
-
-	// A page whose app passes items to a list, as the server printed it.
-	function serveList(name: string) {
-		const app = <main>{createElement(name, {"prop:items": ["a", "b"]})}</main>;
-		(document.body as any).setHTMLUnsafe(
-			`<main><${name}><template shadowrootmode="open">${list}</template></${name}></main>`,
-		);
-		const el = document.body.querySelector(name) as List;
-		return {app, el, li: el.shadowRoot!.querySelector("li")};
-	}
-
-	test("the server prints nothing for them", () => {
-		const name = tag("x-list");
-		class El extends List {}
-		customElements.define(name, El);
-		const html = new HTMLRenderer();
-		html.define(name, El);
-		expect(html.render(createElement(name, {"prop:items": ["a", "b"]}))).toBe(
-			`<${name}><template shadowrootmode="open">${list}</template></${name}>`,
-		);
-	});
-
-	test("the prop: and attr: prefixes work on the server", () => {
-		const name = tag("x-prefix");
-		class El extends CrankHTMLElement<typeof El> {
-			static props = {items: null, label: String};
-			render({items, label}: ElementProps<typeof El>) {
-				return `${label}: ${(items as Array<string>).join()}`;
-			}
-		}
-
-		customElements.define(name, El);
-		const html = new HTMLRenderer();
-		html.define(name, El);
-		expect(
-			html.render(
-				createElement(name, {"prop:items": ["a", "b"], "attr:label": "list"}),
-			),
-		).toBe(
-			`<${name} label="list"><template shadowrootmode="open">list: a,b</template></${name}>`,
-		);
-	});
-
-	test("an element defined after the page hydrates keeps the server's nodes", async () => {
-		const name = tag("x-after");
-		class El extends List {}
-		const {app, el, li} = serveList(name);
-		renderer.hydrate(app, document.body);
-		customElements.define(name, El);
-		await el.updateComplete;
-		expect(El.renders).toBe(1);
-		expect(el.shadowRoot!.innerHTML).toBe(list);
-		expect(el.shadowRoot!.querySelector("li")).toBe(li);
-		expect(el.getAttributeNames()).toEqual([]);
-	});
-
-	test("an element defined before the page hydrates renders again", async () => {
-		const name = tag("x-before");
-		class El extends List {}
-		const {app, el} = serveList(name);
-		customElements.define(name, El);
-		expect(el.shadowRoot!.innerHTML).toBe("<ul></ul>");
-		renderer.hydrate(app, document.body);
-		await el.updateComplete;
-		expect(El.renders).toBe(2);
-		expect(el.shadowRoot!.innerHTML).toBe(list);
-	});
-
-	for (const order of ["outer", "inner"]) {
-		test(`nested elements, with the ${order} one defined first`, async () => {
-			const child = tag("x-child");
-			const parent = tag("x-parent");
-			class Child extends List {}
-			class Parent extends CrankHTMLElement {
-				render() {
-					return createElement(child, {"prop:items": ["a", "b"]});
-				}
-			}
-
-			(document.body as any).setHTMLUnsafe(
-				`<${parent}><template shadowrootmode="open"><${child}><template shadowrootmode="open">${list}</template></${child}></template></${parent}>`,
-			);
-			const el = document.body.firstElementChild!.shadowRoot!.querySelector(
-				child,
-			) as Child;
-			const li = el.shadowRoot!.querySelector("li");
-			if (order === "outer") {
-				customElements.define(parent, Parent);
-				customElements.define(child, Child);
-			} else {
-				customElements.define(child, Child);
-				customElements.define(parent, Parent);
-			}
-
-			await el.updateComplete;
-			expect(el.shadowRoot!.innerHTML).toBe(list);
-			expect(Child.renders).toBe(order === "outer" ? 1 : 2);
-			expect(el.shadowRoot!.querySelector("li") === li).toBe(order === "outer");
-		});
-	}
-});
-
 describe("wc state", () => {
 	afterEach(() => {
 		document.body.innerHTML = "";
@@ -561,12 +441,11 @@ describe("wc state", () => {
 				value: Number,
 				open: Boolean,
 				size: ["medium", "small"] as const,
-				items: null,
 			};
-			render({value, open, size, items}: ElementProps<typeof El>) {
+			render({value, open, size}: ElementProps<typeof El>) {
 				return (
 					<span>
-						{value}:{String(open)}:{size}:{(items as Array<string>).join("")}
+						{value}:{String(open)}:{size}
 					</span>
 				);
 			}
@@ -581,11 +460,10 @@ describe("wc state", () => {
 					value: 5,
 					open: true,
 					size: "Small",
-					items: ["a", "b"],
 				}),
 			),
 		).toBe(
-			`<${name} value="5" open size="Small"><template shadowrootmode="open"><span>5:true:small:ab</span></template></${name}>`,
+			`<${name} value="5" open size="Small"><template shadowrootmode="open"><span>5:true:small</span></template></${name}>`,
 		);
 	});
 

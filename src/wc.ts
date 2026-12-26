@@ -52,15 +52,13 @@ type HandlerName<K extends string> = `on${K}` extends keyof HTMLElement
 type Props = Record<string, unknown>;
 
 /**
- * A prop's declared type in `static props`: `String`, `Number` and `Boolean`
- * reflect to an attribute, an array of keywords reflects to one of those
- * keywords, and `null` is a property only.
+ * A prop's declared type in `static props`: `String`, `Number`, `Boolean`, or
+ * an array of keywords. Each reflects to an attribute.
  */
 export type PropType =
 	| StringConstructor
 	| NumberConstructor
 	| BooleanConstructor
-	| null
 	| ReadonlyArray<string>;
 
 /**
@@ -80,12 +78,12 @@ type PropValue<T> = T extends BooleanConstructor
 			? string
 			: T extends ReadonlyArray<infer K extends string>
 				? K
-				: unknown;
+				: never;
 
 /**
  * The properties `static props` declares, as `render` receives them and as
- * they read on the element: `string`, `number`, `boolean`, the
- * keyword union (declare the array `as const`), or `unknown` for `null`.
+ * they read on the element: `string`, `number`, `boolean`, or the keyword
+ * union (declare the array `as const`).
  */
 export type ElementProps<O = {}> = O extends {props: infer P}
 	? {[K in keyof P]: PropValue<P[K]>}
@@ -432,8 +430,6 @@ function getProps(el: CrankHTMLElementImpl): Props {
 
 // Classes whose declared props have accessors on their prototype.
 const defined = new WeakSet<Function>();
-// Values of props declared null, which never become attributes.
-const objectProps = new WeakMap<object, Map<string, unknown>>();
 
 function hasOwnAccessor(ctor: Function, name: string): boolean {
 	let proto = ctor.prototype;
@@ -456,12 +452,7 @@ function defineProps(ctor: typeof CrankHTMLElementImpl): void {
 		return;
 	}
 
-	defined.add(ctor);
 	const declared = ctor.props;
-	if (!declared) {
-		return;
-	}
-
 	for (const name in declared) {
 		if (!hasOwnAccessor(ctor, name)) {
 			Object.defineProperty(
@@ -471,6 +462,8 @@ function defineProps(ctor: typeof CrankHTMLElementImpl): void {
 			);
 		}
 	}
+
+	defined.add(ctor);
 }
 
 function createAccessor(name: string, type: PropType): PropertyDescriptor {
@@ -533,20 +526,9 @@ function createAccessor(name: string, type: PropType): PropertyDescriptor {
 			}
 		};
 	} else {
-		descriptor.get = function (this: object) {
-			const values = objectProps.get(this);
-			return values && values.get(name);
-		};
-		descriptor.set = function (this: CrankHTMLElementImpl, value: unknown) {
-			let values = objectProps.get(this);
-			if (!values) {
-				values = new Map();
-				objectProps.set(this, values);
-			}
-
-			values.set(name, value);
-			this.requestUpdate();
-		};
+		throw new TypeError(
+			`The ${name} prop must be String, Number, Boolean or an array of keywords`,
+		);
 	}
 
 	return descriptor;
@@ -797,25 +779,14 @@ function defineEventHandler(el: CrankHTMLElementImpl, type: string): void {
 class CrankHTMLElementImpl<O extends ElementOptions = {}> extends Base {
 	/**
 	 * The element's properties and their types. `String`, `Number`, `Boolean`
-	 * and keyword arrays reflect to the attribute of the same name, lowercased;
-	 * `null` props are properties only. Each becomes an accessor on the
-	 * element and a prop `render` receives.
+	 * and keyword arrays reflect to the attribute of the same name, lowercased.
+	 * Each becomes an accessor on the element and a prop `render` receives.
 	 */
 	static props?: Record<string, PropType>;
 
 	/** Read by the platform. Derived from `props`. */
 	static get observedAttributes(): ReadonlyArray<string> {
-		const declared = this.props;
-		const names: Array<string> = [];
-		if (declared) {
-			for (const name in declared) {
-				if (declared[name] !== null) {
-					names.push(name.toLowerCase());
-				}
-			}
-		}
-
-		return names;
+		return Object.keys(this.props || {}).map((name) => name.toLowerCase());
 	}
 	/**
 	 * Emitted events, by type: `{bounce: Event, pick: CustomEvent<number>}`.

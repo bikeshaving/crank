@@ -81,10 +81,9 @@ class XMarqueeElement extends CrankHTMLElement {
     speed: Number,
     paused: Boolean,
     size: ["medium", "small", "large"],
-    items: null,
   };
 
-  render({label, speed, paused, size, items}) {
+  render({label, speed, paused, size}) {
     // ...
   }
 }
@@ -93,9 +92,9 @@ class XMarqueeElement extends CrankHTMLElement {
 Each prop is passed to `render`, and is also a property of the element. Setting
 the property re-renders the element.
 
-Every type except `null` is stored in an attribute with the same name in
-lowercase. The property and the attribute are always in sync, so `el.speed = 5`
-and `el.setAttribute("speed", "5")` do the same thing.
+The value is stored in an attribute with the same name in lowercase. The
+property and the attribute are always in sync, so `el.speed = 5` and
+`el.setAttribute("speed", "5")` do the same thing.
 
 | Type | Reading the property | Setting the property |
 |---|---|---|
@@ -103,13 +102,20 @@ and `el.setAttribute("speed", "5")` do the same thing.
 | `Number` | The attribute as a number, or `0` if it is missing or not a number. | Sets the attribute. `NaN` and `Infinity` throw an error. |
 | `Boolean` | Whether the attribute is present. | Adds or removes the attribute. |
 | `["a", "b"]` | The keyword which matches the attribute, ignoring case, or the first keyword if none does. | Sets the attribute, using the spelling in the list if there is a match. |
-| `null` | The value which was last set. | Stores the value on the element. There is no attribute. |
 
 Setting a string, number or keyword prop to `null` or `undefined` removes its
 attribute.
 
-Use `null` for arrays, objects and anything else which doesn't fit in an
-attribute.
+Props can't be arrays or objects, because those don't fit in an attribute. Pass
+lists and other structured content as children instead, and show them with
+`<slot>`:
+
+```html
+<x-marquee speed="5">
+  <span>One</span>
+  <span>Two</span>
+</x-marquee>
+```
 
 ### Default values
 
@@ -127,29 +133,13 @@ render({speed}) {
 This treats `speed="0"` as missing too. To tell them apart, check
 `this.hasAttribute("speed")`.
 
-### Setting props
+### Other properties
 
-Crank sets declared props as properties, so a Crank parent can pass any value:
-
-```jsx
-<x-marquee speed={5} items={["one", "two"]} />
-```
-
-Define elements before you render them, so that Crank can tell which props are
-properties. If you can't, add the `prop:` prefix, as in `prop:items={items}`.
-Properties which are set before an element is defined are kept, and applied once
-it is.
-
-### Custom accessors
-
-If you define a getter and setter for a prop, `CrankHTMLElement` uses them
-instead of its own. Declare the prop as `null`, and call `requestUpdate()` in the
-setter:
+For a property which has no attribute, write a getter and setter. Call
+`requestUpdate()` in the setter, and read the property from `this` in `render`:
 
 ```jsx
 class XCalendarElement extends CrankHTMLElement {
-  static props = {date: null};
-
   #date = new Date();
   get date() {
     return this.#date;
@@ -159,11 +149,17 @@ class XCalendarElement extends CrankHTMLElement {
     this.requestUpdate();
   }
 
-  render({date}) {
-    return <span>{date.toDateString()}</span>;
+  render() {
+    return <span>{this.#date.toDateString()}</span>;
   }
 }
 ```
+
+You can also write a getter and setter for a declared prop, and
+`CrankHTMLElement` uses them instead of its own.
+
+Properties which are set before an element is defined are kept, and applied once
+it is.
 
 ## Updating
 
@@ -398,18 +394,16 @@ class XMarqueeElement extends CrankHTMLElement<typeof XMarqueeElement> {
   static props = {
     speed: Number,
     size: ["medium", "small", "large"] as const,
-    items: null,
   };
 
   *render(
-    {speed, size, items}: ElementProps<typeof XMarqueeElement>,
+    {speed, size}: ElementProps<typeof XMarqueeElement>,
     ctx: Context,
   ) {
-    for ({speed, size, items} of ctx) {
-      const list = (items || []) as Array<string>;
+    for ({speed, size} of ctx) {
       yield (
         <div class={`track ${size}`} data-speed={speed || 6}>
-          {list.map((item) => <span>{item}</span>)}
+          <slot />
         </div>
       );
     }
@@ -428,8 +422,6 @@ el.onnope = () => {}; // error
 - Write `as const` after a list of keywords. Otherwise the prop is typed as
   `string`.
 - Annotate `static shadow` as `ShadowRootInit`.
-- `null` props are typed as `unknown`. Cast them in `render`, or write a typed
-  [accessor](#custom-accessors).
 - `CustomEvent<number>` can be written as a value in TypeScript 4.7 and later. At
   runtime it is just `CustomEvent`.
 
@@ -520,28 +512,3 @@ globalThis.customElements?.define("x-time", XTimeElement);
 
 In the browser, load these modules with `<script type="module">`, so that they
 run after the page is parsed.
-
-### Props which are not in the HTML
-
-A prop declared as `null` has no attribute, so the browser can't read its value
-from the HTML. If the element is defined before the page sets the prop, it
-renders without the prop, and then again with it. The final result is correct,
-but the HTML from the server is replaced, along with any focus or typed text in
-it.
-
-To keep the HTML from the server, pass the prop with the `prop:` prefix, and
-define the element after you hydrate the page:
-
-```jsx
-function App() {
-  return <x-marquee prop:items={["one", "two"]} />;
-}
-
-renderer.hydrate(<App />, document.body);
-customElements.define("x-marquee", XMarqueeElement);
-```
-
-The prefix is needed because the element isn't defined yet. Without it, Crank
-can't tell that `items` is a property, and sets an attribute instead.
-
-If one element renders another, define the outer element first.

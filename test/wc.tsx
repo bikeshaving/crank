@@ -25,15 +25,13 @@ describe("wc", () => {
 				count: Number,
 				open: Boolean,
 				size: ["medium", "small", "large"] as const,
-				items: null,
 			};
-			render({label, count, open, size, items}: ElementProps<typeof Tuple>) {
+			render({label, count, open, size}: ElementProps<typeof Tuple>) {
 				const _label: string = label;
 				const _count: number = count;
 				const _open: boolean = open;
 				const _size: "medium" | "small" | "large" = size;
-				const _items: unknown = items;
-				void [_label, _count, _open, _size, _items];
+				void [_label, _count, _open, _size];
 				return null;
 			}
 		}
@@ -211,31 +209,20 @@ describe("wc", () => {
 		expect(el.hasAttribute("size")).toBe(false);
 	});
 
-	test("null props are properties only and re-render", async () => {
-		class El extends CrankHTMLElement<typeof El> {
-			static shadow = null;
-			static props = {items: null};
-			render({items}: ElementProps<typeof El>) {
-				return <span>{(items as Array<string> | undefined)?.join(",")}</span>;
-			}
+	test("a prop with any other type throws", () => {
+		class El extends CrankHTMLElement {
+			static props = {items: Array as any};
 		}
 
-		const name = tag("x-object");
-		customElements.define(name, El);
-		const el = document.createElement(name) as El;
-		document.body.appendChild(el);
-		expect(el.items).toBe(undefined);
-		expect(el.innerHTML).toBe("<span></span>");
-		el.items = ["a", "b"];
-		expect(el.getAttributeNames()).toEqual([]);
-		await flush();
-		expect(el.innerHTML).toBe("<span>a,b</span>");
+		customElements.define(tag("x-type"), El);
+		expect(() => new El()).toThrow(TypeError);
+		expect(() => new El()).toThrow(TypeError);
 	});
 
 	test("observedAttributes is derived from props, lowercased", () => {
 		class El extends CrankHTMLElement<typeof El> {
 			static shadow = null;
-			static props = {maxValue: Number, open: Boolean, items: null};
+			static props = {maxValue: Number, open: Boolean};
 			render({maxValue}: ElementProps<typeof El>) {
 				return <span>{maxValue}</span>;
 			}
@@ -254,11 +241,11 @@ describe("wc", () => {
 	test("a Crank parent sets declared props as properties", async () => {
 		class El extends CrankHTMLElement<typeof El> {
 			static shadow = null;
-			static props = {value: Number, items: null, open: Boolean};
-			render({value, items, open}: ElementProps<typeof El>) {
+			static props = {value: Number, open: Boolean};
+			render({value, open}: ElementProps<typeof El>) {
 				return (
 					<span>
-						{value}:{(items as Array<string>).join("")}:{String(open)}
+						{value}:{String(open)}
 					</span>
 				);
 			}
@@ -266,45 +253,36 @@ describe("wc", () => {
 
 		const name = tag("x-parent");
 		customElements.define(name, El);
-		renderer.render(
-			createElement(name, {value: 5, items: ["a", "b"], open: true}),
-			document.body,
-		);
+		renderer.render(createElement(name, {value: 5, open: true}), document.body);
 		const el = document.body.firstElementChild as El;
 		expect(el.getAttribute("value")).toBe("5");
-		expect(el.hasAttribute("items")).toBe(false);
-		expect(el.innerHTML).toBe("<span>5:ab:true</span>");
+		expect(el.innerHTML).toBe("<span>5:true</span>");
 		renderer.render(
-			createElement(name, {value: 6, items: ["c"], open: false}),
+			createElement(name, {value: 6, open: false}),
 			document.body,
 		);
 		await flush();
 		expect(el.hasAttribute("open")).toBe(false);
-		expect(el.innerHTML).toBe("<span>6:c:false</span>");
+		expect(el.innerHTML).toBe("<span>6:false</span>");
 	});
 
 	test("a declared prop set before upgrade is applied", () => {
 		const name = tag("x-early");
 		const el = document.createElement(name) as any;
 		el.value = 5;
-		el.items = ["x"];
 		document.body.appendChild(el);
 
 		class El extends CrankHTMLElement<typeof El> {
 			static shadow = null;
-			static props = {value: Number, items: null};
-			render({value, items}: ElementProps<typeof El>) {
-				return (
-					<span>
-						{value}:{(items as Array<string>).join("")}
-					</span>
-				);
+			static props = {value: Number};
+			render({value}: ElementProps<typeof El>) {
+				return <span>{value}</span>;
 			}
 		}
 
 		customElements.define(name, El);
 		expect(el.getAttribute("value")).toBe("5");
-		expect(el.innerHTML).toBe("<span>5:x</span>");
+		expect(el.innerHTML).toBe("<span>5</span>");
 	});
 
 	test("an accessor the author defines wins over the declaration", async () => {
