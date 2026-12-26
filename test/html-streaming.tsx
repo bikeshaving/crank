@@ -729,6 +729,28 @@ describe("html streaming suspense", () => {
 		expect(result.split("function $crank").length).toBe(2);
 	});
 
+	test("children which are ready before the rest of the document", async () => {
+		const stream = record();
+		const result = await renderer.render(
+			<div>
+				<Suspense fallback="loading" timeout={0}>
+					<Delay ms={30}>
+						<p>content</p>
+					</Delay>
+				</Suspense>
+				<Delay ms={80}>
+					<footer />
+				</Delay>
+			</div>,
+			stream.writable,
+		);
+		expect(stream.text()).toBe(result);
+		expect(stream.isClosed()).toBe(true);
+		expect(result).toContain(
+			'<div><?start name="crank-0">loading<?end><footer></footer></div><template for="crank-0"><p>content</p></template>',
+		);
+	});
+
 	test("nested boundaries", async () => {
 		const stream = record();
 		const result = await renderer.render(
