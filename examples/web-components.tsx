@@ -150,7 +150,7 @@ class XRating extends CrankHTMLElement<typeof XRating> {
       );
       yield (
         <StarRow
-          max={max ?? 5}
+          max={max || 5}
           value={this.#value}
           disabled={this.matches(":disabled")}
           onpick={(v: number) => (this.value = v)}

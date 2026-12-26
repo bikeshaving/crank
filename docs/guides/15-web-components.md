@@ -1,9 +1,12 @@
 ---
 title: Web Components
-description: Publish Crank components as framework-agnostic custom elements with the CrankHTMLElement base class — static configuration, a render method, and the full Crank lifecycle.
+description: Write custom elements with Crank. Subclass CrankHTMLElement, declare props and events as static fields, and write a render method which works like any Crank component.
 ---
 
-The `@b9g/crank/wc` module provides `CrankHTMLElement`, a base class for writing Web Components with Crank. Subclass it, declare configuration as static fields, and define a `render` method. `render` is a normal Crank component — same forms, same lifecycle — except `this` is the element and the context arrives as an argument.
+The `@b9g/crank/wc` module lets you write custom elements with Crank. Subclass
+`CrankHTMLElement` and give it a `render` method. `render` works like any other
+Crank component, except that `this` is the element, and the context is the
+second argument.
 
 ```jsx
 import {CrankHTMLElement} from "@b9g/crank/wc";
@@ -11,14 +14,12 @@ import {CrankHTMLElement} from "@b9g/crank/wc";
 class XBlinkElement extends CrankHTMLElement {
   *render(props, ctx) {
     let on = true;
-    const id = setInterval(() => {
-      ctx.refresh(() => on = !on);
-    }, 750);
+    const id = setInterval(() => ctx.refresh(() => on = !on), 750);
     ctx.cleanup(() => clearInterval(id));
 
     for ({} of ctx) {
       yield (
-        <span style={`visibility: ${on ? "visible" : "hidden"}`}>
+        <span style={{visibility: on ? "visible" : "hidden"}}>
           <slot />
         </span>
       );
@@ -33,67 +34,45 @@ customElements.define("x-blink", XBlinkElement);
 <x-blink>Under Construction</x-blink>
 ```
 
-The element works in any page or framework — the consumer never knows Crank is inside.
+The result is an ordinary custom element. It works in plain HTML and in any
+framework, and the people using it don't need to know about Crank.
 
 ## When to use web components
 
-Within a Crank application, prefer plain components. Define a custom element when:
+Inside a Crank application, plain components are simpler. Write a custom element
+when you want:
 
-1. **Framework-agnostic wrappers.** Publishing a component for consumers outside Crank — React, Vue, plain HTML, a CMS — as a tag that works anywhere.
-2. **Imperative methods.** A component whose consumers need to call methods — `play()`/`pause()`, `show()`, `focus()` — wants to be an element: methods live on the instance like a built-in's, reachable through a ref from any framework.
-3. **Shadow DOM.** Slots and encapsulated styles are element features, so a component built around them — projecting consumer content with `<slot>`, or shipping styles that cannot leak in or out — belongs in a custom element.
-
-## Configuration
-
-Configuration is static fields; behavior is methods and accessors. No constructor is needed.
-
-| Static field | Type | Meaning |
-|---|---|---|
-| `props` | `Record<string, PropType>` | The element's properties and their types. See below. |
-| `events` | `Record<string, EventType>` | Emitted events by type, each with its event class; generates `on<type>` handler properties. |
-| `shadow` | `ShadowRootInit` or `null` | The options passed to `attachShadow`; defaults to `{mode: "open"}`. `null`: no shadow root (light DOM). |
-| `formAssociated` | `boolean` | Opts into form association. Read by the platform. |
-
-Each element renders into an open shadow root by default, so `<slot>` projects the element's children and its styles stay scoped. Set `shadow` to change the root's options; it is passed to `attachShadow` as is, so it needs a `mode`:
-
-```jsx
-static shadow = {mode: "closed"};
-static shadow = {mode: "open", delegatesFocus: true};
-```
-
-In TypeScript, annotate the field: `static shadow: ShadowRootInit = {mode: "closed"};`.
-
-Set `shadow` to `null` to render into the element itself (light DOM). Page CSS then reaches the content and ID references like `<label for>` resolve, but there are no slots: a light-DOM element generates its content from state. It renders that content in front of its children and leaves them alone, whether they were passed from a Crank tree or written in the HTML. Fallback content for when JavaScript is off therefore stays, so hide it with CSS once the element is defined: `x-time:defined > .fallback { display: none }`. Use light DOM for leaf elements, like a formatted price or a relative time:
-
-```jsx
-class XMoneyElement extends CrankHTMLElement {
-  static shadow = null;
-  static props = {amount: Number};
-
-  render({amount}) {
-    return `$${((amount ?? 0) / 100).toFixed(2)}`;
-  }
-}
-```
+- **A component for people who don't use Crank.** A custom element works in
+  React, Vue, a CMS or a static page.
+- **Methods.** Callers can use `el.play()` or `el.show()`, as they would with a
+  built-in element.
+- **Shadow DOM.** Slots and scoped styles are features of elements, not of
+  components.
 
 ## The render method
 
-`render` receives `props`, the current value of each prop declared in `static props`, and the Crank context, and may take any of Crank's four component forms:
+`render` receives the element's props and the Crank context. It can be any of
+the four kinds of Crank component:
 
 ```jsx
-render(props, ctx) { return <span>{props.label}</span>; }   // sync function
-async render(props, ctx) { /* ... */ }                      // async function
-*render(props, ctx) { for (props of ctx) yield /* ... */; } // generator
-async *render(props, ctx) { /* ... */ }                     // async generator
+render(props, ctx) { /* ... */ }        // sync function
+async render(props, ctx) { /* ... */ }  // async function
+*render(props, ctx) { /* ... */ }       // sync generator
+async *render(props, ctx) { /* ... */ } // async generator
 ```
 
-Use a generator when you need state across renders. The full Crank lifecycle applies through the context: `refresh`, `schedule`, `after`, and `cleanup`.
+As with other components, use a generator to keep state between renders. The
+context has its usual methods, including `refresh`, `schedule`, `after` and
+`cleanup`.
 
-A sync render commits on connect. An async render commits when it settles, and until then the element shows what it already has: a declarative shadow root rendered on the server, or for a light DOM element, its children. A shadow DOM element with no server content shows nothing until its render settles, since its light children are not projected before the shadow root has a slot.
+The element first renders when it is added to the document. If `render` is
+async, a shadow DOM element is blank until the first render finishes, unless the
+server already rendered it. A light DOM element shows its children in the
+meantime.
 
 ## Props
 
-Declare the element's properties in `static props`, with a type for each:
+Declare the element's props in `static props`, with a type for each:
 
 ```jsx
 class XMarqueeElement extends CrankHTMLElement {
@@ -111,109 +90,177 @@ class XMarqueeElement extends CrankHTMLElement {
 }
 ```
 
-Each declared prop becomes an accessor on the element and a prop `render` receives. `String`, `Number`, `Boolean` and keyword props reflect to the attribute of the same name, lowercased, as built-in elements do. The attribute is the storage: the getter reads and converts it, the setter writes it, and the attribute change re-renders the element. `el.speed = 5` and `el.setAttribute("speed", "5")` are the same operation.
+Each prop is passed to `render`, and is also a property of the element. Setting
+the property re-renders the element.
 
-| Type | Reading | Writing |
+Every type except `null` is stored in an attribute with the same name in
+lowercase. The property and the attribute are always in sync, so `el.speed = 5`
+and `el.setAttribute("speed", "5")` do the same thing.
+
+| Type | Reading the property | Setting the property |
 |---|---|---|
-| `String` | The attribute, or `""` when missing. | Stringified. |
-| `Number` | The parsed number, or `0` when missing or not a number. | Stringified. `NaN` and `Infinity` throw. |
+| `String` | The attribute, or `""` if it is missing. | Sets the attribute. |
+| `Number` | The attribute as a number, or `0` if it is missing or not a number. | Sets the attribute. `NaN` and `Infinity` throw an error. |
 | `Boolean` | Whether the attribute is present. | Adds or removes the attribute. |
-| `["a", "b"]` | The matching keyword, case-insensitively, or the first when missing or unknown. | The matching keyword's declared spelling. |
-| `null` | The value set on the element. | Stored on the element and re-renders it. Never an attribute. |
+| `["a", "b"]` | The keyword which matches the attribute, ignoring case, or the first keyword if none does. | Sets the attribute, using the spelling in the list if there is a match. |
+| `null` | The value which was last set. | Stores the value on the element. There is no attribute. |
 
-A missing number reads as `0` and a missing string as `""`, as on built-in elements, so a default belongs in `render`: `speed || 6`. The element never writes a default to the attribute. Setting a reflected prop to `null` or `undefined` removes the attribute.
+Setting a string, number or keyword prop to `null` or `undefined` removes its
+attribute.
 
-Props declared `null` hold arrays, objects and anything else without an attribute form. Setting one calls `requestUpdate()`. On the server they reach `render` but not the markup, and there is no JSON parsing of attributes.
+Use `null` for arrays, objects and anything else which doesn't fit in an
+attribute.
 
-A Crank parent sets declared props as properties, so `<x-marquee speed={5} items={list} />` goes through the accessors. Properties assigned before the element upgrades are applied through them on first connect, so pre-upgrade code works. The base never overwrites an accessor you define yourself, so for custom conversion declare the prop as `null` and write a getter and setter that call `requestUpdate()`.
+### Default values
 
-For state beyond props, the base adds one instance method, `requestUpdate()`: a microtask-batched re-render request. From the element's own setters and methods, call `this.requestUpdate()`: setting several properties in a row renders once, and it works before the element is connected. Inside `render`, for timers and listeners the component sets up, use `ctx.refresh()` as in any Crank component.
+A missing number is `0` and a missing string is `""`, as with built-in elements,
+so a default value in the parameters of `render` has no effect. Use `||`
+instead:
 
-To wait for a render, await `updateComplete`. It resolves when no update is pending and the latest render has settled, async renders included, and it waits through updates requested in the meantime. Render errors go to the `error` event (below), not to this promise:
+```jsx
+render({speed}) {
+  const duration = 100 / (speed || 6);
+  // ...
+}
+```
+
+This treats `speed="0"` as missing too. To tell them apart, check
+`this.hasAttribute("speed")`.
+
+### Setting props
+
+Crank sets declared props as properties, so a Crank parent can pass any value:
+
+```jsx
+<x-marquee speed={5} items={["one", "two"]} />
+```
+
+Properties which are set before the element is defined are kept, and applied
+when it is added to the document.
+
+### Custom accessors
+
+If you define a getter and setter for a prop, `CrankHTMLElement` uses them
+instead of its own. Declare the prop as `null`, and call `requestUpdate()` in the
+setter:
+
+```jsx
+class XCalendarElement extends CrankHTMLElement {
+  static props = {date: null};
+
+  #date = new Date();
+  get date() {
+    return this.#date;
+  }
+  set date(value) {
+    this.#date = new Date(value);
+    this.requestUpdate();
+  }
+
+  render({date}) {
+    return <span>{date.toDateString()}</span>;
+  }
+}
+```
+
+## Updating
+
+An element re-renders when its props change. If it has other state, there are two
+ways to re-render it:
+
+- In the element's own methods and setters, call `this.requestUpdate()`. Updates
+  are batched, so several calls in a row cause one render.
+- Inside `render`, use `ctx.refresh()`, as in any Crank component.
+
+Updates are not immediate. To wait for them, including async renders, await
+`updateComplete`:
 
 ```jsx
 el.speed = 5;
 await el.updateComplete;
 ```
 
+This promise never rejects. See [Errors](#errors) for how to handle a failed
+render.
+
 ## Events
 
-The element is an `EventTarget`; components emit events with `this.dispatchEvent`. `static events` lists the events the element emits, each with its event class, and generates an `on<type>` accessor per entry — a faithful event-handler IDL attribute like `onclick`: assigning a function registers a listener, `null` removes it, and listener order interleaves with `addEventListener` by registration order. The class is only used for typing; the element dispatches whatever it constructs.
+Dispatch events with `this.dispatchEvent()`, as with any element. List the
+events in `static events`, and the element gets an `on` property for each:
 
 ```jsx
-class XMarqueeElement extends CrankHTMLElement {
-  static events = {bounce: Event, finish: Event};
+class XPlayerElement extends CrankHTMLElement {
+  static events = {start: Event, finish: Event};
+
+  start() {
+    this.dispatchEvent(new Event("start"));
+  }
+
   // ...
 }
 
-// consumers:
-el.onbounce = (ev) => console.log("bounced");
-el.onbounce = null;
+el.onstart = () => console.log("started");
+el.onstart = null; // removes the handler
 ```
 
-Use lowercase event names: React and Svelte map an `onfoo` prop on a custom element to a `foo` listener. A type which already has a built-in handler property, like `change` or `input`, needs no generated one, so the element keeps the platform's.
+These work like `onclick` and other built-in handler properties. The event
+classes are only used for [TypeScript](#typescript).
 
-## TypeScript
+Use lowercase names, because frameworks like React and Svelte turn an `onstart`
+prop into a listener for `start`. Events which already have a handler property,
+like `change` and `input`, keep the built-in one.
 
-Pass the class itself as `CrankHTMLElement`'s type argument, as with `Context<typeof Component>`. It types the generated handlers from `static events` and, through `ElementProps`, the element's properties and the props `render` receives from `static props`. A complete element:
+## Shadow DOM and light DOM
 
-```tsx
-import type {Context} from "@b9g/crank";
-import {CrankHTMLElement} from "@b9g/crank/wc";
-import type {ElementProps} from "@b9g/crank/wc";
+By default, an element renders into an open shadow root. Its styles are scoped,
+and `<slot>` shows its children.
 
-class XMarqueeElement extends CrankHTMLElement<typeof XMarqueeElement> {
-  static events = {bounce: CustomEvent<number>, finish: Event};
-  static props = {
-    speed: Number,
-    // `as const` keeps the keywords literal, so they are typed as a union.
-    size: ["medium", "small", "large"] as const,
-    items: null,
-  };
-  static shadow: ShadowRootInit = {mode: "open", delegatesFocus: true};
+To change the options of the shadow root, set `static shadow` to what you would
+pass to
+[`attachShadow()`](https://developer.mozilla.org/en-US/docs/Web/API/Element/attachShadow):
 
-  // TypeScript does not infer an override's parameters, so annotate them.
-  *render(
-    {speed, size, items}: ElementProps<typeof XMarqueeElement>,
-    ctx: Context,
-  ) {
-    for ({speed, size, items} of ctx) {
-      yield (
-        <div class={`track ${size}`} data-speed={speed || 6}>
-          {(items as Array<string>).map((item) => <span>{item}</span>)}
-        </div>
-      );
-    }
+```jsx
+static shadow = {mode: "open", delegatesFocus: true};
+```
+
+To render into the element itself, set `shadow` to `null`. This is called light
+DOM. The page's styles apply to the content, and `<label for>` and other
+references by ID can reach it, but there are no slots.
+
+Light DOM suits small elements which show a value, like this one, which shows a
+time in the reader's own time zone and language:
+
+```jsx
+class XTimeElement extends CrankHTMLElement {
+  static shadow = null;
+  static props = {datetime: String};
+
+  render({datetime}) {
+    return new Date(datetime).toLocaleString();
   }
 }
 
-const el = new XMarqueeElement();
-el.speed = 5; // number
-el.size = "small"; // the keyword union
-el.onbounce = (ev) => ev.detail.toFixed(); // CustomEvent<number>
-el.onfinish = (ev) => {}; // Event
-el.onnope = () => {}; // error
+customElements.define("x-time", XTimeElement);
 ```
 
-`ElementProps` gives `string`, `number`, `boolean`, the keyword union, or `unknown` for `null`. Narrow `null` props in `render` or write your own typed accessor.
+A light DOM element renders in front of its children and doesn't remove them.
+This means you can write a fallback for when JavaScript is unavailable, and hide
+it with CSS once the element is defined:
 
-Each handler's `ev` is typed by the class in `static events`. `CustomEvent<number>` written as a value is an instantiation expression: TypeScript 4.7 and later accept a type argument on a generic class in value position, and at runtime it is just `CustomEvent`. Any event class works, like `MouseEvent` or a class of your own.
+```html
+<style>
+  x-time:defined > .fallback { display: none }
+</style>
 
-A subclass which adds events spreads the base's table and merges `EventHandlers` for its own, since the base's type argument is already fixed:
-
-```tsx
-import type {EventHandlers} from "@b9g/crank/wc";
-
-interface XFancyMarqueeElement
-  extends EventHandlers<{events: typeof XFancyMarqueeElement.events}> {}
-class XFancyMarqueeElement extends XMarqueeElement {
-  static events = {...XMarqueeElement.events, sparkle: CustomEvent<string>};
-}
+<x-time datetime="2027-01-15T17:00Z">
+  <span class="fallback">January 15, 2027, 5:00 PM UTC</span>
+</x-time>
 ```
 
 ## Styling
 
-Styles are rendered. A component includes a `<style>` element in its output, and the shadow root scopes it to the element:
+To style a shadow DOM element, render a `<style>` element. The styles only apply
+inside the shadow root:
 
 ```jsx
 class XMarqueeElement extends CrankHTMLElement {
@@ -224,7 +271,12 @@ class XMarqueeElement extends CrankHTMLElement {
           .track {
             display: inline-block;
             white-space: nowrap;
-            animation: scroll linear infinite;
+            animation: scroll 15s linear infinite;
+          }
+
+          @keyframes scroll {
+            from { transform: translateX(100%); }
+            to { transform: translateX(-100%); }
           }
         `}</style>
         <div class="track">
@@ -236,104 +288,254 @@ class XMarqueeElement extends CrankHTMLElement {
 }
 ```
 
-Light-DOM elements have no style encapsulation; use ordinary page CSS, scoped by the tag name.
-
-## Lifecycle
-
-The base owns the custom-element reactions and maps them onto the component lifecycle. Don't override them, except the two form callbacks you need to act on (see below), and call `super` when you do.
-
-| Reaction | What happens |
-|---|---|
-| construction (upgrade) | The shadow root is attached, or an open declarative shadow root from server-rendered HTML is reused. No render. |
-| first `connectedCallback` | Pre-set properties are upgraded and the first render happens synchronously. A declarative shadow root from the server is hydrated; a light DOM element renders in front of its children. While the page is still parsing, the first render waits for `DOMContentLoaded`. |
-| `attributeChangedCallback` | Re-renders with new props, unless the value is unchanged. |
-| `disconnectedCallback` | A microtask distinguishes a move from a removal: a reconnected element stays mounted; a removed one unmounts and runs `cleanup`. |
-
-Each element is its own Crank root: provisions and errors do not cross the element boundary.
+Style light DOM elements with the page's own CSS.
 
 ## Errors
 
-An error thrown from `render` has no caller to catch it, so the base dispatches a cancelable `error` event on the element (an `ErrorEvent` carrying the thrown value), matching `<img>` and `window`. Call `preventDefault()` to mark it handled; otherwise the error is reported to the global scope, so none is silently swallowed. A failed render is unmounted, and the next update renders afresh. An error from a re-render the component starts itself with `ctx.refresh()` is thrown to that call, as in any Crank component. On the server, an error thrown from an element's `render` makes the whole `HTMLRenderer.render` call throw, or reject when the render is async.
+If `render` throws, the element dispatches an `error` event with the error as
+`ev.error`. The error is then reported like any uncaught error, unless a listener
+calls `preventDefault()`:
 
 ```jsx
 el.addEventListener("error", (ev) => {
-  report(ev.error);
+  showMessage(ev.error);
   ev.preventDefault();
 });
 ```
 
-The event follows the platform's model for uncaught exceptions, which `reportError` dispatches to `window` the same way, and the built-in `onerror` handler property and attribute receive it. An element which fires its own `error` events, like a media element reporting a failed load, can tell them apart: a render error is always an `ErrorEvent` carrying the thrown value as `ev.error`, while load errors are plain `Event`s.
+The failed render is removed, and the next update starts over.
+
+Two kinds of error don't cause this event:
+
+- Errors from `ctx.refresh()` are thrown to its caller, as in any Crank
+  component.
+- On the server, errors are thrown by `HTMLRenderer.render()`, or reject its
+  promise.
+
+If your element dispatches `error` events of its own, for example when a file
+fails to load, use a plain `Event` for them. Render errors are always an
+`ErrorEvent`, so listeners can check `ev instanceof ErrorEvent`.
+
+## Forms
+
+Set `static formAssociated = true` to let the element take part in forms. Call
+`attachInternals()` to get its
+[`ElementInternals`](https://developer.mozilla.org/en-US/docs/Web/API/ElementInternals),
+and set the form value in `render`, so that it always matches what is on screen:
 
 ```jsx
-el.addEventListener("error", (ev) => {
-  if (ev instanceof ErrorEvent) {
-    // a render error
+class XCounterElement extends CrankHTMLElement {
+  static formAssociated = true;
+
+  #internals = this.attachInternals();
+  #value = 0;
+  get value() {
+    return this.#value;
   }
-});
+  set value(value) {
+    this.#value = value;
+    this.requestUpdate();
+  }
+
+  formResetCallback() {
+    super.formResetCallback();
+    this.#value = 0;
+  }
+
+  formStateRestoreCallback(state, mode) {
+    super.formStateRestoreCallback(state, mode);
+    this.#value = Number(state);
+  }
+
+  render() {
+    this.#internals.setFormValue(String(this.#value));
+    return (
+      <button type="button" onclick={() => this.value++}>
+        {this.#value}
+      </button>
+    );
+  }
+}
 ```
 
-Inside the component, ordinary Crank error handling applies — catch at the `yield` and render a fallback.
+`formResetCallback` runs when the form is reset, and `formStateRestoreCallback`
+when the browser restores or autofills a value. The `super` calls request the
+re-render. The element also re-renders when it is disabled or enabled, or moves
+to another form.
 
-## Form association
+## Lifecycle
 
-Set `static formAssociated = true` and the platform enables form participation; the base's whole contribution is a re-render on each form callback. `ElementInternals` is yours — call `attachInternals()` and use it in `render`, so the form value and validity are outputs of the same state as the rendered DOM. The two callbacks you need to act on, `formResetCallback` (reset your value) and `formStateRestoreCallback` (apply the restored state), re-render by default; `super` them and do the rest. The re-render is batched to a microtask, so state you set after calling `super` is what it renders:
+`CrankHTMLElement` implements the custom element callbacks for you:
 
-```jsx
-formStateRestoreCallback(state, mode) {
-  super.formStateRestoreCallback(state, mode);
-  this.#value = state;
+| When | What happens |
+|---|---|
+| The element is created | Its shadow root is attached. Nothing is rendered. |
+| It is added to the document | It renders right away, or on `DOMContentLoaded` if the page is still loading. |
+| An attribute for one of its props changes | It re-renders. |
+| It is moved in the document | It keeps its state and re-renders. |
+| It is removed from the document | It unmounts, and `cleanup` callbacks run. |
+
+You rarely need to override these callbacks. If you do, call `super`.
+
+Each element is a separate Crank root. Provisions from a Crank parent don't reach
+the components inside the element, and errors inside it don't reach the parent.
+
+## TypeScript
+
+Pass the class to `CrankHTMLElement` as a type argument. This types the element's
+props and event handlers. Use `ElementProps` for the props of `render`:
+
+```tsx
+import type {Context} from "@b9g/crank";
+import {CrankHTMLElement} from "@b9g/crank/wc";
+import type {ElementProps} from "@b9g/crank/wc";
+
+class XMarqueeElement extends CrankHTMLElement<typeof XMarqueeElement> {
+  static shadow: ShadowRootInit = {mode: "open", delegatesFocus: true};
+  static events = {bounce: CustomEvent<number>, finish: Event};
+  static props = {
+    speed: Number,
+    size: ["medium", "small", "large"] as const,
+    items: null,
+  };
+
+  *render(
+    {speed, size, items}: ElementProps<typeof XMarqueeElement>,
+    ctx: Context,
+  ) {
+    for ({speed, size, items} of ctx) {
+      const list = (items || []) as Array<string>;
+      yield (
+        <div class={`track ${size}`} data-speed={speed || 6}>
+          {list.map((item) => <span>{item}</span>)}
+        </div>
+      );
+    }
+  }
+}
+
+const el = new XMarqueeElement();
+el.speed = 5; // number
+el.size = "small"; // "medium" | "small" | "large"
+el.onbounce = (ev) => ev.detail.toFixed(); // CustomEvent<number>
+el.onnope = () => {}; // error
+```
+
+- Annotate the parameters of `render`. TypeScript doesn't infer them from the
+  base class.
+- Write `as const` after a list of keywords. Otherwise the prop is typed as
+  `string`.
+- Annotate `static shadow` as `ShadowRootInit`.
+- `null` props are typed as `unknown`. Cast them in `render`, or write a typed
+  [accessor](#custom-accessors).
+- `CustomEvent<number>` can be written as a value in TypeScript 4.7 and later. At
+  runtime it is just `CustomEvent`.
+
+To add events in a subclass, include the events of the base class, and declare an
+interface with the same name as the subclass:
+
+```tsx
+import type {EventHandlers} from "@b9g/crank/wc";
+
+interface XFancyMarqueeElement
+  extends EventHandlers<{events: typeof XFancyMarqueeElement.events}> {}
+class XFancyMarqueeElement extends XMarqueeElement {
+  static events = {...XMarqueeElement.events, sparkle: CustomEvent<string>};
 }
 ```
 
 ## Server rendering
 
-The HTML renderer renders custom elements too. Register each class with it, the server's equivalent of `customElements.define`:
+To render custom elements on the server, define them on an `HTMLRenderer`:
 
 ```jsx
 import {HTMLRenderer} from "@b9g/crank/html";
-import {XMoneyElement, XCardElement} from "./elements.js";
+import {CrankHTMLElement} from "@b9g/crank/wc";
+import {XTimeElement} from "./x-time.js";
+
+class XCardElement extends CrankHTMLElement {
+  static props = {heading: String};
+
+  render({heading}) {
+    return (
+      <section>
+        <h2>{heading}</h2>
+        <slot />
+      </section>
+    );
+  }
+}
 
 const renderer = new HTMLRenderer();
-renderer.define("x-money", XMoneyElement);
 renderer.define("x-card", XCardElement);
+renderer.define("x-time", XTimeElement);
 
 const html = await renderer.render(
-  <x-card>
-    <x-money amount="4999" />
+  <x-card heading="Next meeting">
+    <x-time datetime="2027-01-15T17:00Z" />
   </x-card>
 );
 ```
 
-On the server the renderer constructs a real instance of the class, gives it its props (declared props go through their accessors, so reflected ones become attributes; of the rest, objects and arrays are assigned as properties and other values become attributes), and renders `render` in a root of its own, as in a browser: the async forms and nested elements work, and provisions and errors do not cross the element boundary. A shadow-DOM element renders a declarative shadow root, followed by its light children for its slots to project. A light-DOM element prints only its tag and the children passed to it, and renders its own content when it upgrades in the browser:
+This is the HTML, with whitespace added:
 
 ```html
-<x-card>
-  <template shadowrootmode="open"><b><slot></slot></b></template>
-  <x-money amount="4999"></x-money>
+<x-card heading="Next meeting">
+  <template shadowrootmode="open">
+    <section><h2>Next meeting</h2><slot></slot></section>
+  </template>
+  <x-time datetime="2027-01-15T17:00Z"></x-time>
 </x-card>
 ```
 
-Content that must be in the HTML, for search engines or for readers without JavaScript, belongs in a shadow DOM element.
+The two kinds of element are rendered differently:
 
-The server tag prints the element's props as attributes, as for any element, so attributes an element sets on itself while rendering are not included. Reflected props are therefore in the HTML, and the upgraded element reads them back before its first render, so it renders with what the server had.
+- **Shadow DOM elements** are rendered in full. In the browser, the element
+  hydrates the HTML from the server, so focus and text typed into inputs are
+  kept. Closed shadow roots are the exception: they are rendered again.
+- **Light DOM elements** only print their tag and children. Their own content
+  appears when the element is defined in the browser. Use shadow DOM for content
+  which search engines or readers without JavaScript need.
 
-A prop declared `null` is not in the HTML. An element given one on the server prints a `defer-hydration` attribute, and in the browser it does not render while that attribute is present. Assigning one of those props removes the attribute and renders the element, so a Crank parent, or any parent which sets properties, needs nothing more. A shadow DOM element keeps the server's nodes meanwhile and adopts them on that first render, so there is no empty flash and no second render. This is the `defer-hydration` community protocol, under which a parent may also remove the attribute itself once the properties are in place:
+Attributes come from the props passed to the element. Attributes which the
+element sets on itself during a server render are not printed.
+
+### Code which runs on the server
+
+Element classes can be imported and rendered without a DOM. Attributes, `id`,
+`className`, `dataset` and events work on the server, but anything which needs a
+document throws an error, including `querySelector()`, `style` and `focus()`. Use
+those in event listeners, or check `this.isConnected` first, which is always
+`false` on the server. Callbacks passed to `ctx.schedule()` and `ctx.after()` run
+on the server too, so they need the same check.
+
+`customElements` doesn't exist on the server either, so use `?.` in modules which
+both sides import:
 
 ```js
-el.items = items;
-el.removeAttribute("defer-hydration");
+globalThis.customElements?.define("x-time", XTimeElement);
 ```
 
-Define elements in a module script (`<script type="module">`), which runs after the page is parsed. An element defined by a classic script before the parser reaches it still hydrates, but while the page is parsing, its first render waits for `DOMContentLoaded`.
+In the browser, load these modules with `<script type="module">`, so that they
+run after the page is parsed.
 
-In the browser, a shadow DOM element hydrates its declarative shadow root (`<template shadowrootmode>`), which only server rendering produces. The server's nodes are kept, not replaced, so focus, input and other state from before the upgrade survive. A light DOM element has no server content to hydrate: it renders on upgrade, in front of its children.
+### Props which are not in the HTML
 
-A Crank app which hydrates the page treats a custom element as any element and hydrates the children it passes. That holds for any custom element with light children, defined by Crank or not. A Crank element's own content is not among those children, and it renders it again when the page's hydration has placed the element.
+A prop declared as `null` has no attribute, so the browser can't read its value
+from the HTML. When the server renders an element with one of these props, it
+adds a `defer-hydration` attribute, which tells the element to wait before it
+renders in the browser.
 
-`CrankHTMLElement` loads where there is no DOM. It extends a small stand-in for `HTMLElement` which backs attributes, `attachShadow`, `attachInternals` (whose form methods do nothing), and events, but not a node tree, so construction and `render` must not reach for the node tree or layout: `closest`, `querySelector`, `ownerDocument`, `style`, `focus` and the like throw on the server. `localName`, `id`, `className`, `hidden`, `dataset` and other attribute-backed properties work. Guard browser-only registration:
+Setting the prop removes the attribute, and the element renders. A Crank app which
+hydrates the page does this for you. Otherwise, set the prop yourself:
 
 ```js
-globalThis.customElements?.define("x-money", XMoneyElement);
+document.querySelector("x-marquee").items = ["one", "two"];
 ```
 
-A closed shadow root cannot be hydrated, because only `ElementInternals` exposes it and that belongs to the author: the browser empties it on upgrade and the element renders fresh.
+If the prop has a [custom accessor](#custom-accessors), the attribute is not
+removed for you, so remove it in the setter:
+
+```js
+this.removeAttribute("defer-hydration");
+```
