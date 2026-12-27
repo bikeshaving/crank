@@ -401,7 +401,7 @@ function patchProp(
 						element,
 					);
 				}
-				element.innerHTML = value as any;
+				element.innerHTML = value ?? "";
 			}
 
 			break;
@@ -432,7 +432,7 @@ function patchProp(
 				name[0] === "o" &&
 				name[1] === "n" &&
 				name[2] === name[2].toUpperCase() &&
-				typeof value === "function"
+				(typeof value === "function" || typeof oldValue === "function")
 			) {
 				// Support React-style event names (onClick, onChange, etc.)
 				name = name.toLowerCase();
@@ -453,6 +453,8 @@ function patchProp(
 					typeof value === "string" &&
 					typeof (element as any)[name] === "boolean"
 				) &&
+				// contentEditable throws for every value which could unset it
+				!(value == null && name === "contentEditable") &&
 				isWritableProperty(element, name)
 			) {
 				// For URL properties like src and href, the DOM property returns the
@@ -487,7 +489,20 @@ function patchProp(
 						);
 					}
 					// if the property is writable, assign it directly
-					(element as any)[name] = value;
+					//
+					// The string properties of built-in elements turn null and undefined
+					// into words. Custom elements get them as they are.
+					(element as any)[name] =
+						value == null &&
+						typeof domValue === "string" &&
+						!element.nodeName.includes("-")
+							? ""
+							: value;
+				}
+
+				if (value == null) {
+					// Setting a property can leave an attribute, like maxlength="0".
+					element.removeAttribute(name);
 				}
 
 				return;

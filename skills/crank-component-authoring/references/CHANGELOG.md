@@ -34,6 +34,17 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Bug Fixes
+- **Removed props no longer leave values behind** (#407)
+  Removing a prop, or setting it to `null` or `undefined`, could write the word
+  `undefined` or `null` to the element, so a link without an `href` still led to
+  `/undefined` and an input without a `value` read `undefined`. Removing a prop
+  like `maxLength` or `tabIndex` left the attribute at `0`, and removing
+  `contentEditable` threw. The element is now the same as if the prop had never
+  been set.
+
+- **Removed `onClick`-style props stop firing** (#407)
+  Removing an event prop written in camelCase left its listener on the element.
+
 - **The HTML renderer emits `<style>` and `<script>` contents as raw text**
   Browsers never decode character references inside these elements, so escaped
   output like `font-family: &quot;Atkinson&quot;` silently failed. Text
