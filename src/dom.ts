@@ -432,7 +432,7 @@ function patchProp(
 				name[0] === "o" &&
 				name[1] === "n" &&
 				name[2] === name[2].toUpperCase() &&
-				typeof value === "function"
+				(typeof value === "function" || typeof oldValue === "function")
 			) {
 				// Support React-style event names (onClick, onChange, etc.)
 				name = name.toLowerCase();
