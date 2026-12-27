@@ -1,4 +1,14 @@
 # Changelog
+## [Unreleased]
+### Bug Fixes
+- **Removed props no longer leave values behind**
+  Removing a prop, or setting it to `null` or `undefined`, could write the word
+  `undefined` or `null` to the element, so a link without an `href` still led to
+  `/undefined` and an input without a `value` read `undefined`. Removing a prop
+  like `maxLength` or `tabIndex` left the attribute at `0`, and removing
+  `contentEditable` threw. The element is now the same as if the prop had never
+  been set.
+
 ## [0.7.14] - 2026-11-16
 0.7.13 was never published.
 
