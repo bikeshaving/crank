@@ -139,6 +139,25 @@ function Hero() {
 			>
 				The Just JavaScript UI Framework
 			</h2>
+			<a
+				href="https://github.com/bikeshaving/crank"
+				class=${css`
+					margin-top: 2em;
+					padding: 0.5em 1.5em;
+					border: 2px solid var(--highlight-color);
+					border-radius: 4px;
+					background: var(--bg-color);
+					color: var(--highlight-color);
+					font-size: 1.1rem;
+					font-weight: bold;
+					text-decoration: none;
+
+					&:hover {
+						background: var(--highlight-color);
+						color: var(--bg-color);
+					}
+				`}
+			>${"★"} Star on GitHub</a>
 		</header>
 	`;
 }
