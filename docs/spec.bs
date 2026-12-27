@@ -392,19 +392,72 @@ Note: In the DOM [=renderer=], the [=element value=] is a DOM Node or array of D
 
 # DOM Attributes # {#dom-attributes}
 
-Note: This section is specific to the DOM [=renderer=].
+Note: This section is specific to the DOM and HTML [=renderers=]. Both follow the same rules, so that the HTML [=renderer=] prints what the DOM [=renderer=] would have rendered. The shared tables are in `src/_attrs.ts`, and `test/props.tsx` checks the rules against every property which the browser defines.
 
 ## Boolean and Nullish Props ## {#boolean-props}
 
-- `true` sets the attribute to an empty string (`el.setAttribute(name, "")`).
-- `false` or `null` removes the attribute (`el.removeAttribute(name)`).
+1. `null` and `undefined` mean that the prop is not there. The element is what it would be if the prop had never been set, which is also what happens when a prop is left out of a later render.
+2. If the prop is a boolean DOM property (`disabled`, `checked`, `hidden`), booleans are assigned to it.
+3. If the attribute has a word for false, booleans are written as words, because leaving the attribute out would mean something else:
+
+<table class="data">
+  <thead>
+    <tr><th>Attribute<th>`true`<th>`false`
+  </thead>
+  <tbody>
+    <tr><td>`aria-*`<td>`"true"`<td>`"false"`
+    <tr><td>`contenteditable`, `draggable`, `spellcheck`, `writingsuggestions`<td>`"true"`<td>`"false"`
+    <tr><td>`value`<td>`"true"`<td>`"false"`
+    <tr><td>`translate`<td>`"yes"`<td>`"no"`
+    <tr><td>`autocorrect`<td>`"on"`<td>`"off"`
+  </tbody>
+</table>
+
+4. Otherwise, `true` sets the attribute to an empty string, and `false` means that the prop is not there.
+
+Boolean attributes of MathML and SVG which take words, like `stretchy`, need the strings `"true"` and `"false"`.
+
+Properties which a [custom element](https://html.spec.whatwg.org/multipage/custom-elements.html) defines for itself are not covered by these rules. They are assigned every value as it is, and `undefined` when the prop is removed.
+
+Functions are only assigned to properties. A function passed to a prop which is not a property is logged as an error and is not written to the element.
+
+## Prop Names ## {#prop-names}
+
+Props can be named after the attribute or after the DOM property. Most of these only differ in case, which HTML ignores. The [=renderers=] know the attributes of the others:
+
+<table class="data">
+  <thead>
+    <tr><th>Prop<th>Attribute
+  </thead>
+  <tbody>
+    <tr><td>`className`<td>`class`
+    <tr><td>`htmlFor`<td>`for`
+    <tr><td>`acceptCharset`<td>`accept-charset`
+    <tr><td>`httpEquiv`<td>`http-equiv`
+    <tr><td>`defaultValue`<td>`value`
+    <tr><td>`defaultChecked`<td>`checked`
+    <tr><td>`ariaLabel`, `ariaHidden`…<td>`aria-label`, `aria-hidden`…
+  </tbody>
+</table>
 
 ## React Compatibility ## {#react-compat}
 
-The DOM [=renderer=] accepts React-style prop names and normalizes them:
+These names and forms come from React and are accepted so that JSX can be copied from React code:
 
-- `className` is treated as `class`.
-- Event props with a camelCase name where the third character is uppercase (`onClick`, `onChange`) are lowercased before registration (`onclick`, `onchange`).
+- Event props in camelCase (`onClick`, `onChange`) are lowercased (`onclick`, `onchange`). `onDoubleClick` is `ondblclick`.
+- `dangerouslySetInnerHTML={{__html: html}}` is `innerHTML={html}`.
+- SVG attributes in camelCase (`strokeWidth`, `xlinkHref`) are converted to the names in SVG (`stroke-width`, `xlink:href`). The list is in `src/_svg.ts`.
+- `style` objects can have names in camelCase and numbers without units ([[#style-prop]]).
+
+These are not supported: `onClickCapture` and the other capture props, `suppressHydrationWarning`, and `defaultValue` on a `<select>`.
+
+## Form Values ## {#form-values}
+
+The `value` of a `<select>` is applied after its children are arranged, because only an option which exists can be selected. If there is no such option yet, the value is applied when a child renders it. The HTML [=renderer=] prints `selected` on the matching option.
+
+The HTML [=renderer=] prints the `value` or `defaultValue` of a `<textarea>` as its text.
+
+When `value` is `null` or `undefined` the [=renderer=] leaves the choice of the user alone. Hydration does too, unless there is a `value`.
 
 ## Style ## {#style-prop}
 
@@ -438,7 +491,7 @@ This heuristic works for most cases, but some props are ambiguous — a name mig
     <tr><th>Prefix<th>Behavior<th>Example
   </thead>
   <tbody>
-    <tr><td>`prop:`<td>Always set as a DOM property<td>`<input prop:value="text" />` → `el.value = "text"`
+    <tr><td>`prop:`<td>Always set as a DOM property, with every value as it is. Removing the prop unsets it like any other<td>`<input prop:value="text" />` → `el.value = "text"`
     <tr><td>`attr:`<td>Always set as an HTML attribute<td>`<input attr:value="text" />` → `el.setAttribute("value", "text")`
   </tbody>
 </table>

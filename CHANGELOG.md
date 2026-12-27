@@ -1,16 +1,48 @@
 # Changelog
-## [0.7.15] - 2026-12-27
+## [0.7.16] - 2026-12-27
+0.7.15 was never published.
+
 ### Bug Fixes
-- **Removed props no longer leave values behind** (#407)
-  Removing a prop, or setting it to `null` or `undefined`, could write the word
-  `undefined` or `null` to the element, so a link without an `href` still led to
-  `/undefined` and an input without a `value` read `undefined`. Removing a prop
-  like `maxLength` or `tabIndex` left the attribute at `0`, and removing
-  `contentEditable` threw. The element is now the same as if the prop had never
-  been set.
+- **`true`, `false`, `null` and `undefined` follow the same rules for every prop** (#407)
+  What these did depended on whether the DOM has a property with the name of
+  the prop, so removing a prop could write the word `undefined` to the element,
+  and the DOM and HTML renderers did not agree. The rules are now:
+  - `null` and `undefined`, or leaving the prop out, means that it is not there.
+    `<a href="/a">` no longer becomes `<a href="undefined">`, an input without a
+    `value` no longer reads `undefined`, `maxLength` and `tabIndex` no longer
+    stay at `0`, and removing `contentEditable`, or the `value` of a
+    `<progress>`, no longer throws.
+  - `true` means present, and `false` means not there. `href={isActive && url}`
+    no longer writes `href="false"`, and `download={true}` no longer names the
+    file `true`.
+  - `aria-*`, `contenteditable`, `draggable`, `spellcheck`, `value` and
+    `writingsuggestions` have a word for false, so booleans are written as
+    `"true"` and `"false"`. `aria-hidden={true}` used to write an empty string,
+    which does not hide anything, and `aria-expanded={false}` used to write
+    nothing. `translate` and `autocorrect` have their own words.
+
+  The rules are in the “DOM Attributes” section of the spec.
+
+- **`<select value>` works on the first render**
+  The value was set before there were options to select, so the first option was
+  selected until the next render. The value of an option which arrives in the
+  same render, or later from a child, works too.
+
+- **Hydrating a `<select>` keeps its selection**
+  Hydration selected the last option of every `<select>`.
+
+- **The HTML renderer prints the values of `<select>` and `<textarea>`**
+  They were printed as attributes which browsers ignore, so the fields were
+  empty until they were hydrated.
+
+- **The HTML renderer prints the right attribute names**
+  `acceptCharset`, `httpEquiv`, `defaultValue`, `defaultChecked` and props like
+  `ariaLabel` were printed as they are written.
 
 - **Removed `onClick`-style props stop firing** (#407)
   Removing an event prop written in camelCase left its listener on the element.
+
+- **`onDoubleClick` works**, and a function is never written to an attribute.
 
 ## [0.7.14] - 2026-11-16
 0.7.13 was never published.

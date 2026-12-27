@@ -526,6 +526,12 @@ Crank accepts both React-style and standard HTML names. Standard names are prefe
 
 If both `class` and `className` are provided on the same element, `class` takes precedence.
 
+`onDoubleClick` works too, and is called `ondblclick` in the DOM. The capture props (`onClickCapture`) and `suppressHydrationWarning` are not supported. The [spec](https://github.com/bikeshaving/crank/blob/main/docs/spec.bs) has the full list under “DOM Attributes”.
+
+### Booleans, null and undefined
+
+`false`, `null` and `undefined` remove an attribute, so `href={isActive && url}` works as it does in React. `false` is written as `"false"` where that means something: `aria-*`, `contenteditable`, `draggable`, `spellcheck` and `value`.
+
 ### Style
 
 The `style` prop accepts a string or an object. In object form, camelCase property names are converted to kebab-case, and numeric values receive a `px` suffix (except for unitless properties like `opacity`, `z-index`, and `flex-grow`):

@@ -1,6 +1,7 @@
 import {Portal, Renderer} from "./crank.js";
 import type {ElementValue, RenderAdapter} from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
+import {formatBoolean, getAttributeName} from "./_attrs.js";
 import {REACT_SVG_PROPS} from "./_svg.js";
 
 const voidTags = new Set([
@@ -54,13 +55,24 @@ function printStyleObject(style: Record<string, any>): string {
 	return cssStrings.join("");
 }
 
-function printAttrs(props: Record<string, any>, isSVG?: boolean): string {
+// The scope of the children of a select with a value, followed by the value. The
+// options are printed before the select, so this is how they know of it.
+const SELECT_SCOPE = "select:";
+
+function printAttrs(
+	tag: string,
+	props: Record<string, any>,
+	isSVG?: boolean,
+): string {
 	const attrs: string[] = [];
 	for (let [name, value] of Object.entries(props)) {
 		if (
 			name === "innerHTML" ||
 			name === "dangerouslySetInnerHTML" ||
-			name.startsWith("prop:")
+			name.startsWith("prop:") ||
+			// These are printed as the selected option and as text.
+			((tag === "select" || tag === "textarea") &&
+				(name === "value" || name === "defaultValue"))
 		) {
 			continue;
 		} else if (name === "htmlFor") {
@@ -76,14 +88,14 @@ function printAttrs(props: Record<string, any>, isSVG?: boolean): string {
 				attrs.push(`style="${escape(printStyleObject(value))}"`);
 			}
 		} else if (name === "className") {
-			if ("class" in props || typeof value !== "string") {
+			if ("class" in props || (typeof value !== "string" && value !== true)) {
 				continue;
 			}
 
-			attrs.push(`class="${escape(value)}"`);
+			attrs.push(`class="${escape(value === true ? "" : value)}"`);
 		} else if (name === "class") {
-			if (typeof value === "string") {
-				attrs.push(`class="${escape(value)}"`);
+			if (typeof value === "string" || value === true) {
+				attrs.push(`class="${escape(value === true ? "" : value)}"`);
 			} else if (typeof value === "object" && value !== null) {
 				// class={{"foo bar": true, "baz": false}} syntax
 				const classes = Object.keys(value)
@@ -98,7 +110,15 @@ function printAttrs(props: Record<string, any>, isSVG?: boolean): string {
 				name = name.slice("attr:".length);
 			} else if (isSVG && name in REACT_SVG_PROPS) {
 				name = REACT_SVG_PROPS[name];
+			} else {
+				name = getAttributeName(name);
 			}
+
+			if (typeof value === "boolean") {
+				// true is kept for attributes which only have to be present
+				value = formatBoolean(name, value) || value;
+			}
+
 			if (typeof value === "string") {
 				attrs.push(`${escape(name)}="${escape(value)}"`);
 			} else if (typeof value === "number") {
@@ -138,6 +158,7 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 		scope({
 			scope,
 			tag,
+			props,
 		}: {
 			scope: string | undefined;
 			tag: string | symbol;
@@ -155,6 +176,8 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 					return "math";
 				case "foreignObject":
 					return undefined;
+				case "select":
+					return props.value == null ? undefined : SELECT_SCOPE + props.value;
 			}
 
 			return scope;
@@ -202,7 +225,19 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				throw new Error(`Unknown tag: ${tagName}`);
 			}
 
+			if (tag === "option" && scope && scope.startsWith(SELECT_SCOPE)) {
+				const value = scope.slice(SELECT_SCOPE.length);
+				props = {
+					...props,
+					selected:
+						props.value == null
+							? join(children).trim() === escape(value)
+							: String(props.value) === value,
+				};
+			}
+
 			const attrs = printAttrs(
+				tag,
 				props,
 				scope === "svg" || tag === "foreignObject",
 			);
@@ -212,12 +247,26 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				result = open;
 			} else {
 				const close = `</${tag}>`;
-				const contents =
+				let contents =
 					"innerHTML" in props
-						? props["innerHTML"]
+						? props["innerHTML"] === false
+							? ""
+							: String(props["innerHTML"] ?? "")
 						: "dangerouslySetInnerHTML" in props
-							? (props["dangerouslySetInnerHTML"]?.__html ?? "")
+							? String(props["dangerouslySetInnerHTML"]?.__html ?? "")
 							: join(children);
+				if (tag === "textarea") {
+					const value = props.value ?? props.defaultValue;
+					if (value != null) {
+						contents = escape(String(value));
+					}
+
+					if (contents.startsWith("\n")) {
+						// The HTML parser drops the first newline of a textarea.
+						contents = "\n" + contents;
+					}
+				}
+
 				result = `${open}${contents}${close}`;
 			}
 
