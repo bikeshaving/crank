@@ -1,7 +1,7 @@
 # Changelog
-## [Unreleased]
+## [0.7.15] - 2026-12-27
 ### Bug Fixes
-- **Removed props no longer leave values behind**
+- **Removed props no longer leave values behind** (#407)
   Removing a prop, or setting it to `null` or `undefined`, could write the word
   `undefined` or `null` to the element, so a link without an `href` still led to
   `/undefined` and an input without a `value` read `undefined`. Removing a prop
@@ -9,7 +9,7 @@
   `contentEditable` threw. The element is now the same as if the prop had never
   been set.
 
-- **Removed `onClick`-style props stop firing**
+- **Removed `onClick`-style props stop firing** (#407)
   Removing an event prop written in camelCase left its listener on the element.
 
 ## [0.7.14] - 2026-11-16
