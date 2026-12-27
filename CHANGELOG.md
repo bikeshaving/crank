@@ -9,6 +9,9 @@
   `contentEditable` threw. The element is now the same as if the prop had never
   been set.
 
+- **Removed `onClick`-style props stop firing**
+  Removing an event prop written in camelCase left its listener on the element.
+
 ## [0.7.14] - 2026-11-16
 0.7.13 was never published.
 
