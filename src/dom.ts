@@ -7,6 +7,7 @@ import {
 	RenderAdapter,
 } from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
+import {formatBoolean, getAttributeName} from "./_attrs.js";
 import {REACT_SVG_PROPS} from "./_svg.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -81,6 +82,54 @@ function isWritableProperty(element: Element, name: string): boolean {
 	return result;
 }
 
+/**
+ * Whether a prop is a property which a custom element defines for itself. These
+ * receive every value as it is.
+ */
+function isCustomProperty(element: Element, name: string): boolean {
+	if (!element.nodeName.includes("-") || !(name in element)) {
+		return false;
+	}
+
+	const view = element.ownerDocument.defaultView as any;
+	return !(view && view.HTMLElement && name in view.HTMLElement.prototype);
+}
+
+// Properties which have a state apart from their attribute.
+const STATEFUL_PROPS = new Set(["checked", "muted", "selected", "value"]);
+
+// A select can only select options which it has, so its value is set after its
+// children are arranged. The value is kept until there is an option for it.
+const selectValues = new WeakMap<Node, unknown>();
+
+// Hydration takes the options out of a select and puts them back, which would
+// leave the last one selected.
+const hydratedSelects = new WeakMap<
+	Node,
+	{value: string; selected: Array<HTMLOptionElement>}
+>();
+
+function arrangeSelect(select: HTMLSelectElement): void {
+	const hydrated = hydratedSelects.get(select);
+	if (hydrated) {
+		hydratedSelects.delete(select);
+		for (const option of hydrated.selected) {
+			option.selected = true;
+		}
+	}
+
+	if (selectValues.has(select)) {
+		const value = String(selectValues.get(select));
+		if (select.value !== value) {
+			select.value = value;
+		}
+
+		if (select.value === value) {
+			selectValues.delete(select);
+		}
+	}
+}
+
 function emitHydrationWarning(
 	propName: string,
 	quietProps: Set<string> | undefined,
@@ -92,7 +141,7 @@ function emitHydrationWarning(
 	const checkName = propName;
 	const showName = displayName || propName;
 	if (!quietProps || !quietProps.has(checkName)) {
-		if (expectedValue === null || expectedValue === false) {
+		if (expectedValue == null || expectedValue === false) {
 			console.warn(
 				`Expected "${showName}" to be missing but found ${JSON.stringify(actualValue)} while hydrating:`,
 				element,
@@ -107,13 +156,17 @@ function emitHydrationWarning(
 			const win = element.ownerDocument.defaultView;
 			if (win && win.location) {
 				const origin = win.location.origin;
-				if (
-					new URL(expectedValue, origin).href ===
-					new URL(actualValue, origin).href
-				) {
-					// attrs which are URLs will often be resolved to their full
-					// href in the DOM, so we squash these errors
-					return;
+				try {
+					if (
+						new URL(expectedValue, origin).href ===
+						new URL(actualValue, origin).href
+					) {
+						// attrs which are URLs will often be resolved to their full
+						// href in the DOM, so we squash these errors
+						return;
+					}
+				} catch {
+					// Not URLs, or a document like about:blank which has no origin
 				}
 			}
 			console.warn(
@@ -145,9 +198,30 @@ function patchProp(
 		const [ns, name1] = [name.slice(0, colonIndex), name.slice(colonIndex + 1)];
 		switch (ns) {
 			case "prop":
-				(element as any)[name1] = value;
+				if (name in props) {
+					(element as any)[name1] = value;
+				} else {
+					// The prop was removed, so there is no value to pass on.
+					patchProp(
+						element,
+						name1,
+						undefined,
+						oldValue,
+						props,
+						isSVG,
+						isMathML,
+						copyProps,
+						quietProps,
+						isHydrating,
+					);
+				}
 				return;
 			case "attr":
+				if (typeof value === "boolean") {
+					// true is kept for attributes which only have to be present
+					value = formatBoolean(name1, value) || value;
+				}
+
 				if (value == null || value === false) {
 					if (isHydrating && element.hasAttribute(name1)) {
 						emitHydrationWarning(
@@ -195,7 +269,11 @@ function patchProp(
 				if (isHydrating && style.cssText !== "") {
 					emitHydrationWarning(name, quietProps, value, style.cssText, element);
 				}
-				element.removeAttribute("style");
+				// Browsers leave an empty attribute if the styles were set from
+				// JavaScript and the attribute was not read since.
+				if (element.hasAttribute("style")) {
+					element.removeAttribute("style");
+				}
 			} else if (value === true) {
 				if (isHydrating && style.cssText !== "") {
 					emitHydrationWarning(name, quietProps, "", style.cssText, element);
@@ -284,6 +362,10 @@ function patchProp(
 		case "class":
 		case "className":
 			if (name === "className" && "class" in props) break;
+			if (value === false) {
+				value = null;
+			}
+
 			if (value === true) {
 				if (isHydrating && element.getAttribute("class") !== "") {
 					emitHydrationWarning(
@@ -392,7 +474,15 @@ function patchProp(
 			break;
 		case "innerHTML":
 			if (value !== oldValue) {
+				value = value == null || value === false ? "" : value;
 				if (isHydrating) {
+					// The browser might not print the HTML the way it was written.
+					const expected = element.cloneNode(false) as Element;
+					expected.innerHTML = value;
+					if (expected.innerHTML === element.innerHTML) {
+						break;
+					}
+
 					emitHydrationWarning(
 						name,
 						quietProps,
@@ -401,7 +491,7 @@ function patchProp(
 						element,
 					);
 				}
-				element.innerHTML = value as any;
+				element.innerHTML = value;
 			}
 
 			break;
@@ -432,10 +522,14 @@ function patchProp(
 				name[0] === "o" &&
 				name[1] === "n" &&
 				name[2] === name[2].toUpperCase() &&
-				typeof value === "function"
+				(typeof value === "function" || typeof oldValue === "function")
 			) {
 				// Support React-style event names (onClick, onChange, etc.)
 				name = name.toLowerCase();
+				if (name === "ondoubleclick") {
+					// The one React event whose name is not that of the DOM event
+					name = "ondblclick";
+				}
 			}
 
 			// Support React-style SVG attribute names (strokeWidth, etc.)
@@ -443,8 +537,42 @@ function patchProp(
 				name = REACT_SVG_PROPS[name];
 			}
 
+			const attrName = getAttributeName(name);
+			const isCustom = isCustomProperty(element, name);
+			let isPresence = false;
+			if (
+				typeof value === "boolean" &&
+				!isCustom &&
+				typeof (element as any)[name] !== "boolean"
+			) {
+				isPresence = value && formatBoolean(attrName, value) === "";
+				value = formatBoolean(attrName, value);
+			}
+
+			if (name === "value" && element.nodeName.toLowerCase() === "select") {
+				patchSelectValue(
+					element as HTMLSelectElement,
+					value,
+					quietProps,
+					isHydrating,
+				);
+				return;
+			} else if (value == null && !isCustom) {
+				unsetProp(
+					element,
+					name,
+					attrName,
+					value,
+					oldValue,
+					quietProps,
+					isHydrating,
+				);
+				return;
+			}
+
 			// try to set the property directly
 			if (
+				!isPresence &&
 				name in element &&
 				// boolean properties will coerce strings, but sometimes they map to
 				// enumerated attributes, where truthy strings ("false", "no") map to
@@ -493,39 +621,106 @@ function patchProp(
 				return;
 			}
 
-			if (value === true) {
-				value = "";
-			} else if (value == null || value === false) {
-				if (isHydrating && element.hasAttribute(name)) {
-					emitHydrationWarning(
-						name,
-						quietProps,
-						value,
-						element.getAttribute(name),
-						element,
-					);
-				}
-
-				element.removeAttribute(name);
+			if (typeof value === "function") {
+				console.error(
+					`Function passed to "${name}", which is not a property of the element:`,
+					element,
+				);
 				return;
 			} else if (typeof value !== "string") {
 				value = String(value);
 			}
 
-			if (element.getAttribute(name) !== value) {
+			if (element.getAttribute(attrName) !== value) {
 				if (isHydrating) {
 					emitHydrationWarning(
 						name,
 						quietProps,
 						value,
-						element.getAttribute(name),
+						element.getAttribute(attrName),
 						element,
 					);
 				}
 
-				element.setAttribute(name, value as any);
+				element.setAttribute(attrName, value as any);
 			}
 		}
+	}
+}
+
+/**
+ * Makes an element what it would be if the prop had never been set.
+ */
+function unsetProp(
+	element: Element,
+	name: string,
+	attrName: string,
+	value: null | undefined,
+	oldValue: unknown,
+	quietProps: Set<string> | undefined,
+	isHydrating: boolean,
+): void {
+	const hasAttribute = element.hasAttribute(attrName);
+	if (hasAttribute) {
+		if (isHydrating) {
+			emitHydrationWarning(
+				name,
+				quietProps,
+				value,
+				element.getAttribute(attrName),
+				element,
+			);
+		}
+
+		element.removeAttribute(attrName);
+	}
+
+	// Most properties follow their attribute. The others are reset, if there was
+	// a value to reset. There is no telling what to reset a number to.
+	if (
+		oldValue != null &&
+		(!hasAttribute || STATEFUL_PROPS.has(name)) &&
+		name in element &&
+		isWritableProperty(element, name)
+	) {
+		const domValue = (element as any)[name];
+		if (typeof domValue === "string") {
+			if (domValue !== "") {
+				(element as any)[name] = "";
+				// Properties like type have a default which is not empty.
+				element.removeAttribute(attrName);
+			}
+		} else if (typeof domValue === "boolean") {
+			if (domValue) {
+				(element as any)[name] = false;
+				element.removeAttribute(attrName);
+			}
+		} else if (typeof domValue !== "number") {
+			(element as any)[name] = null;
+		}
+	}
+}
+
+function patchSelectValue(
+	select: HTMLSelectElement,
+	value: unknown,
+	quietProps: Set<string> | undefined,
+	isHydrating: boolean,
+): void {
+	if (value == null) {
+		selectValues.delete(select);
+		return;
+	}
+
+	const hydrated = hydratedSelects.get(select);
+	if (isHydrating && hydrated && hydrated.value !== String(value)) {
+		emitHydrationWarning("value", quietProps, value, hydrated.value, select);
+	}
+
+	selectValues.set(select, value);
+	if (!isHydrating && select.value !== String(value)) {
+		// The children might not be arranged, for instance if they are copied.
+		select.value = String(value);
 	}
 }
 
@@ -598,11 +793,13 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		tag,
 		tagName,
 		node,
+		props,
 		root,
 	}: {
 		tag: string | symbol;
 		tagName: string;
 		node: Node | undefined;
+		props: Record<string, any>;
 		root: Node | undefined;
 	}): Array<Node> | undefined {
 		if (typeof tag !== "string" && tag !== Portal) {
@@ -629,6 +826,23 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		) {
 			console.warn(`Expected <${tagName}> while hydrating but found: `, node);
 			return;
+		}
+
+		if (tag === "select") {
+			const select = node as HTMLSelectElement;
+			hydratedSelects.set(select, {
+				value: select.value,
+				selected: Array.from(select.options).filter(
+					(option) => option.selected,
+				),
+			});
+		} else if (
+			"innerHTML" in props ||
+			(tag === "textarea" &&
+				(props.value != null || props.defaultValue != null))
+		) {
+			// What is in the element comes from a prop and not from children.
+			return [];
 		}
 
 		return Array.from(node.childNodes);
@@ -739,6 +953,10 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 					}
 				}
 			}
+		}
+
+		if (tag === "select") {
+			arrangeSelect(node as HTMLSelectElement);
 		}
 	},
 

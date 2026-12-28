@@ -34,6 +34,50 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Bug Fixes
+- **`true`, `false`, `null` and `undefined` follow the same rules for every prop** (#407)
+  What these did depended on whether the DOM has a property with the name of
+  the prop, so removing a prop could write the word `undefined` to the element,
+  and the DOM and HTML renderers did not agree. The rules are now:
+  - `null` and `undefined`, or leaving the prop out, means that it is not there.
+    `<a href="/a">` no longer becomes `<a href="undefined">`, an input without a
+    `value` no longer reads `undefined`, `maxLength` and `tabIndex` no longer
+    stay at `0`, and removing `contentEditable`, or the `value` of a
+    `<progress>`, no longer throws.
+  - `true` means present, and `false` means not there. `href={isActive && url}`
+    no longer writes `href="false"`, and `download={true}` no longer names the
+    file `true`.
+  - `aria-*`, `contenteditable`, `draggable`, `spellcheck`, `value` and
+    `writingsuggestions` have a word for false, so booleans are written as
+    `"true"` and `"false"`. `aria-hidden={true}` used to write an empty string,
+    which does not hide anything, and `aria-expanded={false}` used to write
+    nothing. `translate` and `autocorrect` have their own words.
+
+  The rules are in the “DOM Attributes” section of the spec.
+
+- **`<select value>` works on the first render**
+  The value was set before there were options to select, so the first option was
+  selected until the next render. The value of an option which arrives in the
+  same render, or later from a child, works too.
+
+- **Hydrating a `<select>` keeps its selection**
+  Hydration selected the last option of every `<select>`.
+
+- **Hydrating `innerHTML` only warns when it differs**
+  It used to warn every time, and to replace the nodes.
+
+- **The HTML renderer prints the values of `<select>` and `<textarea>`**
+  They were printed as attributes which browsers ignore, so the fields were
+  empty until they were hydrated.
+
+- **The HTML renderer prints the right attribute names**
+  `acceptCharset`, `httpEquiv`, `defaultValue`, `defaultChecked` and props like
+  `ariaLabel` were printed as they are written.
+
+- **Removed `onClick`-style props stop firing** (#407)
+  Removing an event prop written in camelCase left its listener on the element.
+
+- **`onDoubleClick` works**, and a function is never written to an attribute.
+
 - **The HTML renderer emits `<style>` and `<script>` contents as raw text**
   Browsers never decode character references inside these elements, so escaped
   output like `font-family: &quot;Atkinson&quot;` silently failed. Text
