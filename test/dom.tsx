@@ -2123,4 +2123,68 @@ describe("dom", () => {
 		);
 		expect(document.body.innerHTML).toBe("<div><span>z:5</span></div>");
 	});
+
+	// Minimal reproduction: the link stayed clickable and led to /undefined.
+	test("removing href removes the attribute", () => {
+		renderer.render(<a href="/a">link</a>, document.body);
+		renderer.render(<a>link</a>, document.body);
+		expect(document.body.innerHTML).toBe("<a>link</a>");
+	});
+
+	test("removed props leave the same element as a fresh render", () => {
+		const cases: Array<[string, Record<string, unknown>]> = [
+			["a", {id: "x", title: "t", target: "_blank", lang: "en", dir: "rtl"}],
+			["img", {src: "data:,", alt: "q", width: 5}],
+			["input", {type: "text", placeholder: "p", maxLength: 5}],
+			["div", {tabIndex: -1, draggable: true, spellcheck: false}],
+			["div", {contentEditable: "true"}],
+			["div", {innerHTML: "<b>1</b>"}],
+			["td", {colSpan: 3}],
+			["option", {value: "v"}],
+			["x-element", {id: "x"}],
+		];
+		for (const [Tag, props] of cases) {
+			const empty = `<${Tag}>${Tag === "img" || Tag === "input" ? "" : `</${Tag}>`}`;
+			for (const value of [null, undefined]) {
+				const unset = Object.fromEntries(
+					Object.keys(props).map((name) => [name, value]),
+				);
+				renderer.render(null, document.body);
+				renderer.render(<Tag {...unset} />, document.body);
+				expect(document.body.innerHTML).toBe(empty);
+				renderer.render(<Tag {...props} />, document.body);
+				expect(document.body.innerHTML).not.toBe(empty);
+				renderer.render(<Tag {...unset} />, document.body);
+				expect(document.body.innerHTML).toBe(empty);
+			}
+
+			renderer.render(<Tag {...props} />, document.body);
+			renderer.render(<Tag />, document.body);
+			expect(document.body.innerHTML).toBe(empty);
+		}
+	});
+
+	test("removing value and checked clears the input", () => {
+		renderer.render(<input value="v" />, document.body);
+		renderer.render(<input />, document.body);
+		expect((document.body.firstChild as HTMLInputElement).value).toBe("");
+		renderer.render(<input type="checkbox" checked={true} />, document.body);
+		renderer.render(<input type="checkbox" />, document.body);
+		expect((document.body.firstChild as HTMLInputElement).checked).toBe(false);
+	});
+
+	test("custom elements receive null and undefined as they are", () => {
+		class NullableElement extends HTMLElement {
+			label: any = "default";
+		}
+		customElements.define("nullable-element", NullableElement);
+		const Tag = "nullable-element";
+		renderer.render(<Tag label="a" />, document.body);
+		const el = document.body.firstChild as NullableElement;
+		renderer.render(<Tag label={null} />, document.body);
+		expect(el.label).toBe(null);
+		renderer.render(<Tag label="a" />, document.body);
+		renderer.render(<Tag />, document.body);
+		expect(el.label).toBe(undefined);
+	});
 });
