@@ -451,4 +451,103 @@ describe("races", () => {
 		await p2;
 		expect(document.body.innerHTML).toBe("<div><span>Slow</span></div>");
 	});
+
+	describe("children removed by an async render", () => {
+		const unmounted = Sinon.fake();
+		function* Old(this: Context) {
+			this.cleanup(unmounted);
+			for ({} of this) {
+				yield <b>old</b>;
+			}
+		}
+
+		async function Slow({ms}: {ms: number}): Promise<Element> {
+			await new Promise((resolve) => setTimeout(resolve, ms));
+			return <i>slow</i>;
+		}
+
+		async function Slower({ms}: {ms: number}): Promise<Element> {
+			await new Promise((resolve) => setTimeout(resolve, ms));
+			return <i>slower</i>;
+		}
+
+		beforeEach(() => {
+			unmounted.resetHistory();
+		});
+
+		test("are unmounted by a sync render which replaces it", async () => {
+			renderer.render(
+				<main>
+					<Old />
+				</main>,
+				document.body,
+			);
+			const p = renderer.render(
+				<main>
+					x<Slow ms={50} />
+				</main>,
+				document.body,
+			);
+			renderer.render(
+				<main>
+					<p />
+				</main>,
+				document.body,
+			);
+			expect(document.body.innerHTML).toBe("<main><p></p></main>");
+			expect(unmounted.callCount).toBe(1);
+			await p;
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			expect(document.body.innerHTML).toBe("<main><p></p></main>");
+			expect(unmounted.callCount).toBe(1);
+		});
+
+		test("are unmounted when the parent is", async () => {
+			renderer.render(
+				<main>
+					<Old />
+				</main>,
+				document.body,
+			);
+			renderer.render(
+				<main>
+					x<Slow ms={50} />
+				</main>,
+				document.body,
+			);
+			renderer.render(null, document.body);
+			expect(unmounted.callCount).toBe(1);
+		});
+
+		test("stay while an earlier render is shown", async () => {
+			renderer.render(
+				<main>
+					<p />
+					<Old />
+				</main>,
+				document.body,
+			);
+			const p1 = renderer.render(
+				<main>
+					<Slow ms={50} />
+					<Old />
+				</main>,
+				document.body,
+			);
+			const p2 = renderer.render(
+				<main>
+					<Slower ms={150} />
+				</main>,
+				document.body,
+			);
+			await p1;
+			expect(document.body.innerHTML).toBe(
+				"<main><i>slow</i><b>old</b></main>",
+			);
+			expect(unmounted.callCount).toBe(0);
+			await p2;
+			expect(document.body.innerHTML).toBe("<main><i>slower</i></main>");
+			expect(unmounted.callCount).toBe(1);
+		});
+	});
 });
