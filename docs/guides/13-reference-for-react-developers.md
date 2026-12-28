@@ -9,13 +9,13 @@ Crank shares JSX syntax and component concepts with React but differs in how it 
 
 | React | Crank | Notes |
 |-------|-------|-------|
-| `className` | `class` | Both accepted; standard name preferred |
-| `htmlFor` | `for` | Both accepted; standard name preferred |
-| `onClick` | `onclick` | Both accepted; lowercase preferred |
-| `onChange` | `onchange` | Both accepted; lowercase preferred |
-| `onDoubleClick` | `ondblclick` | Both accepted; DOM name preferred |
-| `dangerouslySetInnerHTML` | `innerHTML` | Both accepted; direct prop preferred |
-| `strokeWidth` etc. | `stroke-width` etc. | Both accepted; kebab-case preferred |
+| `className` | `class` | Do not use the React name |
+| `htmlFor` | `for` | Do not use the React name |
+| `onClick` | `onclick` | Do not use the React name |
+| `onChange` | `oninput` | `onchange` is the DOM event, which fires when a text field loses focus |
+| `onDoubleClick` | `ondblclick` | Do not use the React name |
+| `dangerouslySetInnerHTML` | `innerHTML` | Do not use the React name |
+| `strokeWidth` etc. | `stroke-width` etc. | Do not use the React names |
 | `style={{fontSize: 16}}` | Same | camelCase → kebab-case, numeric values get `px` |
 | `clsx()`/`classnames()` | `class={{active: bool}}` | Built-in object syntax for conditional classes |
 | `defaultValue` | `defaultValue` or `copy="value"` | See [Forms](#forms) |
@@ -515,15 +515,17 @@ The function name is a convention — `createVirtualizer`, `setupVirtualizer`, o
 
 ### Prop Naming
 
-Crank accepts both React-style and standard HTML names. Standard names are preferred because they match the DOM and avoid ambiguity:
+**Do not use React’s names in Crank code.** Write the names in HTML, SVG and the DOM. The React names only work so that a codebase can be moved one step at a time, and they do not bring React’s behavior with them: `onChange` is the DOM’s `change` event, which does not fire on every keystroke.
 
-| React | Standard (preferred) |
-|-------|---------------------|
+| React | Write this |
+|-------|------------|
 | `className` | `class` |
 | `htmlFor` | `for` |
 | `onClick` | `onclick` |
 | `onMouseOver` | `onmouseover` |
-| `onChange` | `onchange` |
+| `onChange` | `oninput` for every keystroke, `onchange` for a finished edit |
+
+The rules `no-react-props`, `no-react-event-props` and `no-react-svg-props` of [`eslint-plugin-crank`](https://github.com/bikeshaving/crank/tree/main/packages/eslint-plugin-crank) report these names, and `eslint --fix` rewrites them. The fix turns `onChange` into `onchange`, so check whether you need `oninput`.
 
 If both `class` and `className` are provided on the same element, `class` takes precedence.
 
@@ -563,27 +565,25 @@ The `class` prop accepts a string or an object. The object form provides built-i
 
 ### SVG Props
 
-React uses camelCase for SVG attributes (`strokeWidth`, `fillOpacity`, `textAnchor`). Crank accepts these and converts them to the correct kebab-case attributes, but the standard SVG names are preferred:
+React uses camelCase for SVG attributes (`strokeWidth`, `fillOpacity`, `textAnchor`). Do not use these in Crank. Write the names in SVG:
 
 ```jsx
 // React
 <circle strokeWidth="2" fillOpacity={0.5} />
 
-// Crank — standard SVG names preferred
+// Crank
 <circle stroke-width="2" fill-opacity={0.5} />
 ```
 
-The `eslint-plugin-crank` package provides `no-react-svg-props` to flag camelCase SVG props.
-
 ### innerHTML
 
-Crank uses `innerHTML` directly. React’s `dangerouslySetInnerHTML={{__html: "..."}}` syntax is also accepted and mapped to `innerHTML`:
+Use `innerHTML`, not `dangerouslySetInnerHTML`:
 
 ```jsx
 // React
 <div dangerouslySetInnerHTML={{__html: htmlString}} />
 
-// Crank — direct prop preferred
+// Crank
 <div innerHTML={htmlString} />
 ```
 

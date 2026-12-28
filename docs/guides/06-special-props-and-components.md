@@ -336,13 +336,11 @@ Crank sets a DOM property if the element has one with the name of the prop, and 
 When `value` is `null`, `undefined` or left out, what the user typed or chose is kept. `defaultValue` sets the first value of an `<input>` or `<textarea>`, and also keeps what the user typed.
 
 ### Prop Naming Conventions
-Crank strives to make copying and pasting HTML into your components as easy as possible, and to this extent it allows you to use `class` and `for` as props in your elements instead of `className` and `htmlFor`.
+Crank strives to make copying and pasting HTML into your components as easy as possible, and to this extent it allows you to use `class` and `for` as props in your elements.
 
 ```jsx
 <label class="my-label" for="my-id">Label</label>
 ```
-
-You can still use the `className` and `htmlFor` props as well, but the standard HTML names are preferred. When both are present on the same element (e.g. `class` and `className`), the native prop takes precedence.
 
 Other props can also be named after the attribute or the DOM property: `tabindex` or `tabIndex`, `aria-label` or `ariaLabel`.
 
@@ -354,9 +352,7 @@ This philosophy extends to SVG elements. SVG attributes use kebab-case:
 </svg>
 ```
 
-React-style camelCase SVG props (`strokeWidth`, `fillOpacity`, `textAnchor`, etc.) are accepted and automatically converted to kebab-case, but the kebab-case forms are preferred. The `eslint-plugin-crank` package provides a `no-react-svg-props` rule to guide toward idiomatic names.
-
-Similarly, `dangerouslySetInnerHTML={{__html: "..."}}` is accepted and mapped to `innerHTML`, but using `innerHTML` directly is preferred.
+**Do not use React’s names for props** (`className`, `htmlFor`, `onClick`, `strokeWidth`, `dangerouslySetInnerHTML`). They only work so that code can be moved from React one step at a time. See [Prop Naming](/guides/reference-for-react-developers#prop-naming) for what to write instead.
 
 ## Special Components
 

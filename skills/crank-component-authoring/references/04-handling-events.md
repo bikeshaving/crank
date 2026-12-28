@@ -29,8 +29,6 @@ function *Counter() {
 renderer.render(<Counter />, document.body);
 ```
 
-Camel-cased event props (`onClick`) are supported for React compatibility but lowercase is preferred. React’s `onDoubleClick` is `ondblclick` in the DOM, and both work.
-
 ## The EventTarget Interface
 As an alternative to event props, Crank contexts implement the same
 `EventTarget` interface used by the DOM. The `addEventListener()` method

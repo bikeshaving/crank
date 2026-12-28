@@ -592,7 +592,7 @@ function MyInput({ref, ...props}) {
 **Prop Naming** - HTML-friendly names supported
 ```javascript
 <label class="my-label" for="my-id">Label</label>
-// Instead of className and htmlFor
+// Do not use className and htmlFor
 ```
 
 **Booleans, `null` and `undefined`** - The same for every prop

@@ -404,7 +404,7 @@ function Dashboard() {
         <Header />
       </Suspense>
 
-      <div className="dashboard-grid">
+      <div class="dashboard-grid">
         <Suspense fallback={<SkeletonChart />}>
           <AnalyticsChart />
         </Suspense>
