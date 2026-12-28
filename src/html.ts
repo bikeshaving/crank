@@ -72,7 +72,9 @@ function printAttrs(
 			name.startsWith("prop:") ||
 			// These are printed as the selected option and as text.
 			((tag === "select" || tag === "textarea") &&
-				(name === "value" || name === "defaultValue"))
+				(name === "value" || name === "defaultValue")) ||
+			// The attribute has the current state if there is one.
+			(/^default[A-Z]/.test(name) && props[getAttributeName(name)] != null)
 		) {
 			continue;
 		} else if (name === "htmlFor") {
@@ -231,7 +233,10 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 					...props,
 					selected:
 						props.value == null
-							? join(children).trim() === escape(value)
+							? // Browsers collapse the whitespace of the text of an option.
+								join(children)
+									.replace(/[\t\n\f\r ]+/g, " ")
+									.replace(/^ | $/g, "") === escape(value)
 							: String(props.value) === value,
 				};
 			}

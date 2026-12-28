@@ -39,8 +39,9 @@
   empty until they were hydrated.
 
 - **The HTML renderer prints the right attribute names**
-  `acceptCharset`, `httpEquiv`, `defaultValue`, `defaultChecked` and props like
-  `ariaLabel` were printed as they are written.
+  `acceptCharset`, `httpEquiv`, `defaultValue`, `defaultChecked`,
+  `defaultSelected`, `defaultMuted` and props like `ariaLabel` were printed as
+  they are written.
 
 - **Removed `onClick`-style props stop firing** (#407)
   Removing an event prop written in camelCase left its listener on the element.

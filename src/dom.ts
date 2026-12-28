@@ -87,7 +87,7 @@ function isWritableProperty(element: Element, name: string): boolean {
  * receive every value as it is.
  */
 function isCustomProperty(element: Element, name: string): boolean {
-	if (!element.nodeName.includes("-") || !(name in element)) {
+	if (!element.nodeName.includes("-")) {
 		return false;
 	}
 
@@ -100,7 +100,7 @@ const STATEFUL_PROPS = new Set(["checked", "muted", "selected", "value"]);
 
 // A select can only select options which it has, so its value is set after its
 // children are arranged. The value is kept until there is an option for it.
-const selectValues = new WeakMap<Node, unknown>();
+const selectValues = new WeakMap<Node, {value: string; isTried: boolean}>();
 
 // Hydration takes the options out of a select and puts them back, which would
 // leave the last one selected.
@@ -118,12 +118,20 @@ function arrangeSelect(select: HTMLSelectElement): void {
 		}
 	}
 
-	if (selectValues.has(select)) {
-		const value = String(selectValues.get(select));
-		if (select.value !== value) {
+	const pending = selectValues.get(select);
+	if (pending) {
+		const {value, isTried} = pending;
+		if (
+			select.value !== value &&
+			// Assigning a value which has no option would clear the choice which
+			// the user made since the first try.
+			(!isTried ||
+				Array.from(select.options).some((option) => option.value === value))
+		) {
 			select.value = value;
 		}
 
+		pending.isTried = true;
 		if (select.value === value) {
 			selectValues.delete(select);
 		}
@@ -192,6 +200,8 @@ function patchProp(
 	if (copyProps != null && copyProps.has(name)) {
 		return;
 	}
+
+	const propName = name;
 	// handle prop:name or attr:name properties
 	const colonIndex = name.indexOf(":");
 	if (colonIndex !== -1) {
@@ -538,12 +548,13 @@ function patchProp(
 			}
 
 			const attrName = getAttributeName(name);
-			const isCustom = isCustomProperty(element, name);
+			const isWritable = name in element && isWritableProperty(element, name);
+			const isCustom = isWritable && isCustomProperty(element, name);
 			let isPresence = false;
 			if (
 				typeof value === "boolean" &&
 				!isCustom &&
-				typeof (element as any)[name] !== "boolean"
+				!(isWritable && typeof (element as any)[name] === "boolean")
 			) {
 				isPresence = value && formatBoolean(attrName, value) === "";
 				value = formatBoolean(attrName, value);
@@ -558,6 +569,18 @@ function patchProp(
 				);
 				return;
 			} else if (value == null && !isCustom) {
+				const alias = findAlias(props, propName, attrName, isSVG);
+				// A default has an attribute of its own next to the current state.
+				const isDefault = /^default[A-Z]/.test(name) && isWritable;
+				if (alias !== undefined && (oldValue == null || !isDefault)) {
+					// The attribute belongs to the other prop.
+					if (oldValue != null && STATEFUL_PROPS.has(name) && isWritable) {
+						(element as any)[name] = props[alias];
+					}
+
+					return;
+				}
+
 				unsetProp(
 					element,
 					name,
@@ -573,15 +596,14 @@ function patchProp(
 			// try to set the property directly
 			if (
 				!isPresence &&
-				name in element &&
+				isWritable &&
 				// boolean properties will coerce strings, but sometimes they map to
 				// enumerated attributes, where truthy strings ("false", "no") map to
 				// falsy properties, so we force using setAttribute.
 				!(
 					typeof value === "string" &&
 					typeof (element as any)[name] === "boolean"
-				) &&
-				isWritableProperty(element, name)
+				)
 			) {
 				// For URL properties like src and href, the DOM property returns the
 				// resolved absolute URL. We need to resolve the prop value the same way
@@ -604,7 +626,9 @@ function patchProp(
 					if (
 						isHydrating &&
 						typeof (element as any)[name] === "string" &&
-						(element as any)[name] !== value
+						(element as any)[name] !== value &&
+						// The server prints the value and not the default.
+						!(name === "defaultValue" && props.value != null)
 					) {
 						emitHydrationWarning(
 							name,
@@ -615,7 +639,13 @@ function patchProp(
 						);
 					}
 					// if the property is writable, assign it directly
+					const current = (element as any).value;
 					(element as any)[name] = value;
+					if (isHydrating && name === "defaultValue" && props.value != null) {
+						// An input which was not edited reads as its default, and the
+						// value from the server has yet to be compared.
+						(element as any).value = current;
+					}
 				}
 
 				return;
@@ -644,6 +674,30 @@ function patchProp(
 
 				element.setAttribute(attrName, value as any);
 			}
+		}
+	}
+}
+
+/**
+ * @returns The name of another prop which has a value and sets the same
+ * attribute.
+ */
+function findAlias(
+	props: Record<string, any>,
+	propName: string,
+	attrName: string,
+	isSVG: boolean,
+): string | undefined {
+	attrName = attrName.toLowerCase();
+	for (const name in props) {
+		if (
+			name !== propName &&
+			props[name] != null &&
+			getAttributeName(
+				isSVG && name in REACT_SVG_PROPS ? REACT_SVG_PROPS[name] : name,
+			).toLowerCase() === attrName
+		) {
+			return name;
 		}
 	}
 }
@@ -685,7 +739,8 @@ function unsetProp(
 	) {
 		const domValue = (element as any)[name];
 		if (typeof domValue === "string") {
-			if (domValue !== "") {
+			// contentEditable always follows its attribute, and "" is an error.
+			if (domValue !== "" && name !== "contentEditable") {
 				(element as any)[name] = "";
 				// Properties like type have a default which is not empty.
 				element.removeAttribute(attrName);
@@ -717,7 +772,7 @@ function patchSelectValue(
 		emitHydrationWarning("value", quietProps, value, hydrated.value, select);
 	}
 
-	selectValues.set(select, value);
+	selectValues.set(select, {value: String(value), isTried: false});
 	if (!isHydrating && select.value !== String(value)) {
 		// The children might not be arranged, for instance if they are copied.
 		select.value = String(value);

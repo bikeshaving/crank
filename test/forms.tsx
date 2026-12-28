@@ -196,4 +196,43 @@ test("hydrating innerHTML only warns when it differs", () => {
 	Assert.is(warn.callCount, 1);
 });
 
+test("select keeps the choice of the user when no option has its value", () => {
+	let ctx!: Context;
+	let values = ["a", "b"];
+	function* Options(this: Context): Generator<Children> {
+		ctx = this;
+		for ({} of this) {
+			yield options(...values);
+		}
+	}
+
+	renderer.render(
+		<select value="c">
+			<Options />
+		</select>,
+		root,
+	);
+	Assert.is(field().value, "");
+	field().value = "a";
+	ctx.refresh();
+	Assert.is(field().value, "a");
+	values = ["a", "b", "c"];
+	ctx.refresh();
+	Assert.is(field().value, "c");
+});
+
+test("select value of an option with whitespace in its text", () => {
+	const select = (
+		<select value="New York">
+			<option>LA</option>
+			<option>{"\n New\n  York "}</option>
+		</select>
+	);
+	renderer.render(select, root);
+	Assert.is(field().value, "New York");
+	renderer.render(null, root);
+	serverRender(select);
+	Assert.is(field().value, "New York");
+});
+
 test.run();

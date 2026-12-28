@@ -263,4 +263,98 @@ test("a function is never written to an attribute", () => {
 	}
 });
 
+test("a property of a custom element which is read-only", () => {
+	class ReadonlyElement extends HTMLElement {
+		get flag(): boolean {
+			return this.hasAttribute("flag");
+		}
+	}
+	customElements.define("readonly-element", ReadonlyElement);
+	const off = "<readonly-element></readonly-element>";
+	const on = '<readonly-element flag=""></readonly-element>';
+	for (const value of [false, null, undefined]) {
+		Assert.is(render("readonly-element", {flag: true}), on);
+		Assert.is(render("readonly-element", {flag: value}), off);
+	}
+
+	Assert.is(
+		htmlRenderer.render(createElement("readonly-element", {flag: false})),
+		off,
+	);
+});
+
+test("props with the same attribute", () => {
+	const read = () => {
+		const el = root.firstChild as HTMLInputElement;
+		return [el.value, el.checked, el.getAttribute("aria-label")].join();
+	};
+	const checkbox = {type: "checkbox", value: "x"};
+	const warn = Sinon.stub(console, "warn");
+	try {
+		for (const [props, expected] of [
+			[{defaultValue: "d", value: "v"}, "v,false,"],
+			[{defaultValue: "d", value: undefined}, "d,false,"],
+			[{defaultValue: null, value: "v"}, "v,false,"],
+			[{...checkbox, defaultChecked: true, checked: false}, "x,false,"],
+			[{...checkbox, defaultChecked: true, checked: undefined}, "x,true,"],
+			[{...checkbox, defaultChecked: false, checked: true}, "x,true,"],
+			[{"aria-label": "a", ariaLabel: undefined}, ",false,a"],
+			[{"aria-label": null, ariaLabel: "a"}, ",false,a"],
+		] as Array<[Record<string, unknown>, string]>) {
+			const reversed = Object.fromEntries(Object.entries(props).reverse());
+			for (const props1 of [props, reversed]) {
+				renderer.render(null, root);
+				render("input", props1);
+				Assert.is(read(), expected);
+				renderer.render(null, root);
+				root.innerHTML = htmlRenderer.render(
+					createElement("input", props1),
+				) as string;
+				Assert.is(read(), expected);
+				renderer.hydrate(createElement("input", props1), root);
+				Assert.is(read(), expected);
+				root.innerHTML = "";
+			}
+		}
+
+		Assert.is(warn.callCount, 0);
+	} finally {
+		warn.restore();
+	}
+});
+
+test("unsetting one of two props with the same attribute", () => {
+	const input = () => root.firstChild as HTMLInputElement;
+	render("input", {defaultValue: "d", value: "v"});
+	render("input", {defaultValue: "d"});
+	Assert.is(input().value, "d");
+	render("input", {defaultValue: "d", value: "v"});
+	Assert.is(render("input", {value: "v"}), "<input>");
+	Assert.is(input().value, "v");
+	for (const [name, other] of [
+		["aria-label", "ariaLabel"],
+		["ariaLabel", "aria-label"],
+	]) {
+		renderer.render(null, root);
+		render("input", {[name]: "a", [other]: "b"});
+		Assert.is(render("input", {[name]: "a"}), '<input aria-label="a">');
+	}
+});
+
+test("contentEditable can be unset from inherit", () => {
+	render("div", {contentEditable: "inherit"});
+	Assert.is(render("div", {}), "<div></div>");
+});
+
+test("defaultSelected and defaultMuted from the server", () => {
+	Assert.is(
+		htmlRenderer.render(createElement("option", {defaultSelected: true})),
+		"<option selected></option>",
+	);
+	Assert.is(
+		htmlRenderer.render(createElement("video", {defaultMuted: true})),
+		"<video muted></video>",
+	);
+});
+
 test.run();
