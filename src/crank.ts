@@ -1358,6 +1358,18 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			// aligning new children with old retainers
 			let oldKey = typeof ret === "object" ? ret.el.props.key : undefined;
 			let newKey = typeof child === "object" ? child.props.key : undefined;
+			if (newKey !== undefined && newKey !== oldKey && !seenKeys) {
+				// Old keys are unique, so there can be no duplicates before the first
+				// key which does not match in place.
+				seenKeys = new Set();
+				for (let i = 0; i < ni; i++) {
+					const key = newRetained[i]?.el.props.key;
+					if (key !== undefined) {
+						seenKeys.add(key);
+					}
+				}
+			}
+
 			if (newKey !== undefined && seenKeys && seenKeys.has(newKey)) {
 				logError(
 					`Duplicate key found in <${getTagName(parent.el.tag)}>`,
@@ -1368,8 +1380,14 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			}
 
 			if (oldKey === newKey) {
-				if (childrenByKey !== undefined && newKey !== undefined) {
-					childrenByKey.delete(newKey);
+				if (newKey !== undefined) {
+					if (childrenByKey !== undefined) {
+						childrenByKey.delete(newKey);
+					}
+
+					if (seenKeys !== undefined) {
+						seenKeys.add(newKey);
+					}
 				}
 
 				oi++;
@@ -1389,7 +1407,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 						childrenByKey.delete(newKey);
 					}
 
-					(seenKeys = seenKeys || new Set()).add(newKey);
+					seenKeys!.add(newKey);
 				}
 			}
 		}
