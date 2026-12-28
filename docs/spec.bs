@@ -436,9 +436,13 @@ Props can be named after the attribute or after the DOM property. Most of these 
     <tr><td>`httpEquiv`<td>`http-equiv`
     <tr><td>`defaultValue`<td>`value`
     <tr><td>`defaultChecked`<td>`checked`
+    <tr><td>`defaultSelected`<td>`selected`
+    <tr><td>`defaultMuted`<td>`muted`
     <tr><td>`ariaLabel`, `ariaHidden`…<td>`aria-label`, `aria-hidden`…
   </tbody>
 </table>
+
+A prop which is `null` or `undefined` does not affect another prop with the same attribute. If both `value` and `defaultValue` are there, the HTML [=renderer=] prints `value`. The same goes for the other defaults.
 
 ## React Compatibility ## {#react-compat}
 

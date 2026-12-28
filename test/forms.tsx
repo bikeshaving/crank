@@ -190,4 +190,43 @@ describe("forms", () => {
 		expect(root.innerHTML).toBe("<div><i>2</i></div>");
 		expect(warn.callCount).toBe(1);
 	});
+
+	test("select keeps the choice of the user when no option has its value", () => {
+		let ctx!: Context;
+		let values = ["a", "b"];
+		function* Options(this: Context): Generator<Children> {
+			ctx = this;
+			for ({} of this) {
+				yield options(...values);
+			}
+		}
+
+		renderer.render(
+			<select value="c">
+				<Options />
+			</select>,
+			root,
+		);
+		expect(field().value).toBe("");
+		field().value = "a";
+		ctx.refresh();
+		expect(field().value).toBe("a");
+		values = ["a", "b", "c"];
+		ctx.refresh();
+		expect(field().value).toBe("c");
+	});
+
+	test("select value of an option with whitespace in its text", () => {
+		const select = (
+			<select value="New York">
+				<option>LA</option>
+				<option>{"\n New\n  York "}</option>
+			</select>
+		);
+		renderer.render(select, root);
+		expect(field().value).toBe("New York");
+		renderer.render(null, root);
+		serverRender(select);
+		expect(field().value).toBe("New York");
+	});
 });

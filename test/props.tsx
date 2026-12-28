@@ -287,4 +287,130 @@ describe("props", () => {
 		).toBe("<p>2</p>");
 		expect(render("p", {})).toBe("<p></p>");
 	});
+
+	test("a property of a custom element which is read-only", () => {
+		class ReadonlyElement extends HTMLElement {
+			get flag(): boolean {
+				return this.hasAttribute("flag");
+			}
+		}
+		customElements.define("readonly-element", ReadonlyElement);
+		const off = "<readonly-element></readonly-element>";
+		const on = '<readonly-element flag=""></readonly-element>';
+		for (const value of [false, null, undefined]) {
+			expect(render("readonly-element", {flag: true})).toBe(on);
+			expect(render("readonly-element", {flag: value})).toBe(off);
+		}
+
+		expect(
+			htmlRenderer.render(createElement("readonly-element", {flag: false})),
+		).toBe(off);
+	});
+
+	test("props with the same attribute", () => {
+		const read = () => {
+			const el = root.firstChild as HTMLInputElement;
+			return [el.value, el.checked, el.getAttribute("aria-label")].join();
+		};
+		const checkbox = {type: "checkbox", value: "x"};
+		const warn = Sinon.stub(console, "warn");
+		try {
+			for (const [props, expected] of [
+				[{defaultValue: "d", value: "v"}, "v,false,"],
+				[{defaultValue: "d", value: undefined}, "d,false,"],
+				[{defaultValue: null, value: "v"}, "v,false,"],
+				[{...checkbox, defaultChecked: true, checked: false}, "x,false,"],
+				[{...checkbox, defaultChecked: true, checked: undefined}, "x,true,"],
+				[{...checkbox, defaultChecked: false, checked: true}, "x,true,"],
+				[{"aria-label": "a", ariaLabel: undefined}, ",false,a"],
+				[{"aria-label": null, ariaLabel: "a"}, ",false,a"],
+			] as Array<[Record<string, unknown>, string]>) {
+				const reversed = Object.fromEntries(Object.entries(props).reverse());
+				for (const props1 of [props, reversed]) {
+					renderer.render(null, root);
+					render("input", props1);
+					expect(read()).toBe(expected);
+					renderer.render(null, root);
+					root.innerHTML = htmlRenderer.render(
+						createElement("input", props1),
+					) as string;
+					expect(read()).toBe(expected);
+					renderer.hydrate(createElement("input", props1), root);
+					expect(read()).toBe(expected);
+					root.innerHTML = "";
+				}
+			}
+
+			expect(warn.callCount).toBe(0);
+		} finally {
+			warn.restore();
+		}
+	});
+
+	test("unsetting one of two props with the same attribute", () => {
+		const input = () => root.firstChild as HTMLInputElement;
+		render("input", {defaultValue: "d", value: "v"});
+		render("input", {defaultValue: "d"});
+		expect(input().value).toBe("d");
+		render("input", {defaultValue: "d", value: "v"});
+		expect(render("input", {value: "v"})).toBe("<input>");
+		expect(input().value).toBe("v");
+		for (const [name, other] of [
+			["aria-label", "ariaLabel"],
+			["ariaLabel", "aria-label"],
+		]) {
+			renderer.render(null, root);
+			render("input", {[name]: "a", [other]: "b"});
+			expect(render("input", {[name]: "a"})).toBe('<input aria-label="a">');
+		}
+	});
+
+	test("contentEditable can be unset from inherit", () => {
+		render("div", {contentEditable: "inherit"});
+		expect(render("div", {})).toBe("<div></div>");
+	});
+
+	test("defaultSelected and defaultMuted from the server", () => {
+		expect(
+			htmlRenderer.render(createElement("option", {defaultSelected: true})),
+		).toBe("<option selected></option>");
+		expect(
+			htmlRenderer.render(createElement("video", {defaultMuted: true})),
+		).toBe("<video muted></video>");
+	});
+
+	test("an undefined prop does not hide its React name", () => {
+		const fn = Sinon.fake();
+		for (const props of [
+			{onclick: undefined, onClick: fn},
+			{onClick: fn, onclick: undefined},
+		]) {
+			renderer.render(null, root);
+			render("button", {onclick: () => {}});
+			render("button", props);
+			(root.firstChild as HTMLElement).click();
+		}
+
+		expect(fn.callCount).toBe(2);
+		const html = {
+			innerHTML: undefined,
+			dangerouslySetInnerHTML: {__html: "<b>1</b>"},
+		};
+		renderer.render(null, root);
+		expect(render("p", html)).toBe("<p><b>1</b></p>");
+		expect(htmlRenderer.render(createElement("p", html))).toBe(
+			"<p><b>1</b></p>",
+		);
+		for (const props of [
+			{"stroke-width": undefined, strokeWidth: 2},
+			{strokeWidth: 2, "stroke-width": undefined},
+		]) {
+			const svg = createElement("svg", null, createElement("path", props));
+			const expected = '<svg><path stroke-width="2"></path></svg>';
+			renderer.render(null, root);
+			renderer.render(svg, root);
+			expect(root.innerHTML).toBe(expected);
+			expect(htmlRenderer.render(svg)).toBe(expected);
+		}
+	});
 });
