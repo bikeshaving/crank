@@ -81,7 +81,7 @@
     },
     "packages/eslint-plugin-crank": {
       "name": "eslint-plugin-crank",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "devDependencies": {
         "@b9g/libuild": "^0.2.20",
         "@eslint/js": "^9.37.0",

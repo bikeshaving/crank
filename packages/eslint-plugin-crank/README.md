@@ -152,7 +152,9 @@ Reports duplicate props in JSX elements.
 
 #### `crank/no-react-event-props`
 
-`onClick` → `onclick`. Crank uses standard DOM event names.
+`onClick` → `onclick`, `onDoubleClick` → `ondblclick`. Crank uses standard DOM event names.
+
+`onChange` is reported but not fixed, because React calls it on every keystroke, which is `oninput` in the DOM. `onchange` is called when the edit is finished. Editors offer both as suggestions.
 
 #### `crank/no-react-svg-props`
 
@@ -162,7 +164,7 @@ Reports duplicate props in JSX elements.
 
 #### `crank/no-deprecated-flush`
 
-Detects usage of the deprecated `context.flush()` method and suggests `context.refresh()`.
+Detects usage of the deprecated `context.flush()` method and autofixes it to `context.after()`.
 
 #### `crank/no-deprecated-special-props`
 

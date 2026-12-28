@@ -525,7 +525,7 @@ The function name is a convention — `createVirtualizer`, `setupVirtualizer`, o
 | `onMouseOver` | `onmouseover` |
 | `onChange` | `oninput` for every keystroke, `onchange` for a finished edit |
 
-The rules `no-react-props`, `no-react-event-props` and `no-react-svg-props` of [`eslint-plugin-crank`](https://github.com/bikeshaving/crank/tree/main/packages/eslint-plugin-crank) report these names, and `eslint --fix` rewrites them. The fix turns `onChange` into `onchange`, so check whether you need `oninput`.
+The rules `no-react-props`, `no-react-event-props` and `no-react-svg-props` of [`eslint-plugin-crank`](https://github.com/bikeshaving/crank/tree/main/packages/eslint-plugin-crank) report these names, and `eslint --fix` rewrites them, except for `onChange`, where you have to choose.
 
 If both `class` and `className` are provided on the same element, `class` takes precedence.
 

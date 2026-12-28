@@ -274,7 +274,7 @@ function *Greeting({name = "World", formal = false}) {
 
 // ✅ standard DOM names
 <label class="label" for="name">Name</label>
-<input onchange={handler} onkeydown={handler} />
+<input oninput={handler} onkeydown={handler} />
 <circle stroke-width="2" fill-opacity={0.5} />
 ```
 

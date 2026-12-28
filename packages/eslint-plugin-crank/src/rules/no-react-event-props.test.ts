@@ -40,10 +40,10 @@ describe("no-react-event-props", () => {
 				output: `<button onclick={handleClick}>Click</button>`,
 			},
 			{
-				event: "onChange",
-				correct: "onchange",
-				code: `<input onChange={handleChange} />`,
-				output: `<input onchange={handleChange} />`,
+				event: "onDoubleClick",
+				correct: "ondblclick",
+				code: `<div onDoubleClick={handleClick} />`,
+				output: `<div ondblclick={handleClick} />`,
 			},
 			{
 				event: "onInput",
@@ -258,6 +258,35 @@ describe("no-react-event-props", () => {
 		});
 	});
 
+	it("should suggest names for onChange without fixing it", () => {
+		ruleTester.run("no-react-event-props", noReactEventProps, {
+			valid: [{code: `<SearchBox onChange={search} />`}],
+			invalid: [
+				{
+					code: `<input onChange={search} />`,
+					output: null,
+					errors: [
+						{
+							messageId: "noReactOnChange",
+							suggestions: [
+								{
+									messageId: "useEvent",
+									data: {standard: "oninput"},
+									output: `<input oninput={search} />`,
+								},
+								{
+									messageId: "useEvent",
+									data: {standard: "onchange"},
+									output: `<input onchange={search} />`,
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+	});
+
 	it("should handle complex components with mixed props", () => {
 		ruleTester.run("no-react-event-props", noReactEventProps, {
 			valid: [],
@@ -267,7 +296,7 @@ describe("no-react-event-props", () => {
             <input
               type="text"
               value={value}
-              onChange={handleChange}
+              onInput={handleChange}
               onFocus={handleFocus}
               onBlur={handleBlur}
               className="input"
@@ -277,7 +306,7 @@ describe("no-react-event-props", () => {
             <input
               type="text"
               value={value}
-              onchange={handleChange}
+              oninput={handleChange}
               onfocus={handleFocus}
               onblur={handleBlur}
               className="input"
@@ -286,7 +315,7 @@ describe("no-react-event-props", () => {
 					errors: [
 						{
 							messageId: "noReactEventProp",
-							data: {react: "onChange", standard: "onchange"},
+							data: {react: "onInput", standard: "oninput"},
 						},
 						{
 							messageId: "noReactEventProp",

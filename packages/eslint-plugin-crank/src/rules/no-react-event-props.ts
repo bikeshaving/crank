@@ -8,7 +8,6 @@ import {
 // Common event handlers that should be lowercase in Crank (vs React's camelCase)
 const EVENT_HANDLERS = [
 	"onClick",
-	"onChange",
 	"onInput",
 	"onSubmit",
 	"onKeyDown",
@@ -78,9 +77,13 @@ const EVENT_HANDLERS = [
 ];
 
 // Create a map for quick lookups
-const EVENT_HANDLER_MAP = new Map(
-	EVENT_HANDLERS.map((handler) => [handler, handler.toLowerCase()]),
-);
+const EVENT_HANDLER_MAP = new Map([
+	...EVENT_HANDLERS.map((handler): [string, string] => [
+		handler,
+		handler.toLowerCase(),
+	]),
+	["onDoubleClick", "ondblclick"],
+]);
 
 export const noReactEventProps: Rule.RuleModule = {
 	meta: {
@@ -92,10 +95,14 @@ export const noReactEventProps: Rule.RuleModule = {
 			recommended: true,
 		},
 		fixable: "code",
+		hasSuggestions: true,
 		schema: [],
 		messages: {
 			noReactEventProp:
 				"Use '{{standard}}' instead of '{{react}}' - Crank uses standard DOM event names, not React's camelCase",
+			noReactOnChange:
+				"Use 'oninput' (every keystroke) or 'onchange' (when the edit is finished) instead of 'onChange'",
+			useEvent: "Use '{{standard}}'",
 		},
 	},
 
@@ -113,6 +120,20 @@ export const noReactEventProps: Rule.RuleModule = {
 
 		return {
 			JSXAttribute(node: ESLintNode) {
+				// React's onChange is oninput for text, so neither name is a safe fix
+				if (node.name.name === "onChange" && isNativeElement(node)) {
+					context.report({
+						node: node.name,
+						messageId: "noReactOnChange",
+						suggest: ["oninput", "onchange"].map((standard) => ({
+							messageId: "useEvent",
+							data: {standard},
+							fix: (fixer) => fixer.replaceText(node.name, standard),
+						})),
+					});
+					return;
+				}
+
 				handleEventMapping(node, context);
 			},
 		};
