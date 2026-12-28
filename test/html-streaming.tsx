@@ -1048,6 +1048,60 @@ describe("html streaming suspense", () => {
 		);
 	});
 
+	test("children which fail with a Suspense component in them", async () => {
+		async function Boom(): Promise<never> {
+			await delay(40);
+			throw new Error("boom");
+		}
+
+		const stream = record();
+		const result = renderer.render(
+			<main>
+				<Suspense fallback="outer" timeout={5}>
+					<Suspense fallback="inner" timeout={5}>
+						<Delay ms={80}>x</Delay>
+					</Suspense>
+					<Boom />
+				</Suspense>
+			</main>,
+			stream.writable,
+		);
+
+		const settled = await Promise.race([
+			Promise.resolve(result).catch((err) => err.message),
+			delay(500),
+		]);
+		expect(settled).toBe("boom");
+		expect(stream.text()).toBe(`<main>${placeholder("0", "outer")}</main>`);
+		expect(stream.isClosed()).toBe(true);
+	});
+
+	test("children which fail after the timeout, before the fallback is written", async () => {
+		async function Boom(): Promise<never> {
+			await delay(40);
+			throw new Error("boom");
+		}
+
+		const stream = record();
+		let err: unknown;
+		try {
+			await renderer.render(
+				<main>
+					<Delay ms={80}>before</Delay>
+					<Suspense fallback="fallback" timeout={5}>
+						<Boom />
+					</Suspense>
+				</main>,
+				stream.writable,
+			);
+		} catch (err1) {
+			err = err1;
+		}
+
+		expect((err as Error).message).toBe("boom");
+		expect(stream.isClosed()).toBe(true);
+	});
+
 	test("a SuspenseList skips a component whose children fail", async () => {
 		async function Boom(): Promise<never> {
 			await delay(40);

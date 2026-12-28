@@ -496,6 +496,8 @@ class Boundary extends Sink {
 	declare showing: boolean;
 	/** Whether the placeholder has been written. */
 	declare deferred: boolean;
+	/** Whether the contents took longer than the timeout of the fallback. */
+	declare late: boolean;
 	/**
 	 * What is written in place. The boundary is passed to a Raw element as a
 	 * node, which reads its value when it is committed.
@@ -517,6 +519,7 @@ class Boundary extends Sink {
 		this.placeholder = new Placeholder(this);
 		this.showing = true;
 		this.deferred = false;
+		this.late = false;
 		this.value = "";
 		this.written = false;
 		this.queue = [];
@@ -600,25 +603,34 @@ class Boundary extends Sink {
 	}
 
 	/**
-	 * Called when the contents have failed to render. If the placeholder has
-	 * been written, it stays in the document, and the render rejects with the
+	 * Called when the contents have failed to render. If they were late, the
+	 * rest of the document is still written, and the render rejects with the
 	 * error when the stream has closed.
 	 *
 	 * @returns Whether the boundary took the error.
 	 */
 	abort(err: unknown): boolean {
-		if (this.deferred && this.queue) {
-			// Nothing can replace the placeholders in contents which are never
-			// going to be in the document.
-			this.queue = [];
+		if (this.late && this.queue) {
 			if (this.stream.error === undefined) {
 				this.stream.error = err;
 			}
 
-			this.finish();
+			this.abandon();
 		}
 
-		return this.deferred;
+		return this.late;
+	}
+
+	/**
+	 * Called when the contents are never going to be in the document, so that
+	 * the stream does not wait for them.
+	 */
+	abandon(): void {
+		if (this.queue) {
+			// Nothing can replace the placeholders in the contents.
+			this.queue = [];
+			this.finish();
+		}
 	}
 
 	/**

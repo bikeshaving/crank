@@ -51,14 +51,20 @@ async function SuspenseFallback(
 		children,
 		timeout,
 		schedule,
+		boundary,
 	}: {
 		children: Children;
 		timeout: number;
 		schedule: () => Promise<unknown>;
+		boundary?: SuspenseBoundary;
 	},
 ): Promise<Children> {
 	this.schedule(schedule);
 	await new Promise((resolve) => setTimeout(resolve, timeout));
+	if (boundary) {
+		boundary.late = true;
+	}
+
 	return children;
 }
 
@@ -95,8 +101,8 @@ function* SuspenseBoundaryChildren(
 			this.schedule(() => ready(boundary));
 			yield children;
 		} catch (err) {
-			// Once the placeholder has been rendered, the rest of the document
-			// does not depend on the children, so the error is the boundary's.
+			// Once the fallback has replaced the children, the rest of the document
+			// does not depend on them, so the error is the boundary's.
 			if (!boundary.abort(err)) {
 				throw err;
 			}
@@ -169,6 +175,7 @@ export async function* Suspense(
 			// the document. The placeholder is only written once, so an update
 			// renders into the same boundary.
 			if (!isUpdate) {
+				this.cleanup(() => boundary!.abandon());
 				let canShow = true;
 				ready = (boundary1) => {
 					if (boundary1 && !boundary1.close(true)) {
@@ -201,6 +208,7 @@ export async function* Suspense(
 						createElement(Raw, {value: boundary.placeholder}),
 					],
 					schedule: () => {},
+					boundary,
 				});
 			}
 
@@ -265,6 +273,8 @@ interface SuspenseBoundary {
 	placeholder: object;
 	/** Whether the placeholder has the fallback in it. */
 	showing: boolean;
+	/** Whether the children took longer than the timeout of the fallback. */
+	late: boolean;
 	/** Creates a boundary for a Suspense component in the children. */
 	boundary(): SuspenseBoundary;
 	/**
@@ -278,10 +288,11 @@ interface SuspenseBoundary {
 	fallback(): void;
 	/**
 	 * Called when the children have failed to render. Returns whether the
-	 * boundary takes the error, which it does if the placeholder has been
-	 * rendered.
+	 * boundary takes the error, which it does if the children were late.
 	 */
 	abort(err: unknown): boolean;
+	/** Called when the component unmounts. */
+	abandon(): void;
 }
 
 interface SuspenseListItem {
