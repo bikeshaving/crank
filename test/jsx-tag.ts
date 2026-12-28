@@ -526,7 +526,6 @@ World</p>`).toEqual(createElement("p", null, "  Hello\n", "World"));
 			createElement("input", {"prop:value": "x"}),
 		);
 		expect(jsx`<use xlink:href="#icon" />`).toEqual(
-			// @ts-expect-error - xlink:href namespaced attr (verifying jsx-template parser output)
 			createElement("use", {"xlink:href": "#icon"}),
 		);
 		expect(jsx`<svg xmlns:xlink="http://www.w3.org/1999/xlink" />`).toEqual(

@@ -41,148 +41,148 @@
 		export interface ARIAAttributes {
 			
   /**  Indicates that the element is not editable, but is otherwise operable. See related aria-disabled. */
-	"aria-readonly"?: "false" | "true";
+	"aria-readonly"?: boolean | "false" | "true" | null;
 
   /** Defines a human-readable, author-localized description for the role of an element. */
-	"aria-roledescription"?: string;
+	"aria-roledescription"?: string | null;
 
   /** Defines a short hint (a word or short phrase) intended to aid the user with data entry when the control has no value. A hint could be a sample value or a brief description of the expected format. */
-	"aria-placeholder"?: string;
+	"aria-placeholder"?: string | null;
 
   /** Defines a string value that labels the current element. See related aria-labelledby. */
-	"aria-label"?: string;
+	"aria-label"?: string | null;
 
   /** Defines an element's column index or position with respect to the total number of columns within a table, grid, or treegrid. See related aria-colcount and aria-colspan. */
-	"aria-colindex"?: number | string;
+	"aria-colindex"?: number | string | null;
 
   /** Defines an element's number or position in the current set of listitems or treeitems. Not required if all elements in the set are present in the DOM. See related aria-setsize. */
-	"aria-posinset"?: number | string;
+	"aria-posinset"?: number | string | null;
 
   /** Defines an element's row index or position with respect to the total number of rows within a table, grid, or treegrid. See related aria-rowcount and aria-rowspan. */
-	"aria-rowindex"?: number | string;
+	"aria-rowindex"?: number | string | null;
 
   /** Defines the current value for a range widget. See related aria-valuetext. */
-	"aria-valuenow"?: number | string;
+	"aria-valuenow"?: number | string | null;
 
   /** Defines the hierarchical level of an element within a structure. */
-	"aria-level"?: number | string;
+	"aria-level"?: number | string | null;
 
   /** Defines the human readable text alternative of aria-valuenow for a range widget. */
-	"aria-valuetext"?: string;
+	"aria-valuetext"?: string | null;
 
   /** Defines the maximum allowed value for a range widget. */
-	"aria-valuemax"?: number | string;
+	"aria-valuemax"?: number | string | null;
 
   /** Defines the minimum allowed value for a range widget. */
-	"aria-valuemin"?: number | string;
+	"aria-valuemin"?: number | string | null;
 
   /** Defines the number of columns spanned by a cell or gridcell within a table, grid, or treegrid. See related aria-colindex and aria-rowspan. */
-	"aria-colspan"?: number | string;
+	"aria-colspan"?: number | string | null;
 
   /** Defines the number of items in the current set of listitems or treeitems. Not required if all elements in the set are present in the DOM. See related aria-posinset. */
-	"aria-setsize"?: number | string;
+	"aria-setsize"?: number | string | null;
 
   /** Defines the number of rows spanned by a cell or gridcell within a table, grid, or treegrid. See related aria-rowindex and aria-colspan. */
-	"aria-rowspan"?: number | string;
+	"aria-rowspan"?: number | string | null;
 
   /** Defines the total number of columns in a table, grid, or treegrid. See related aria-colindex. */
-	"aria-colcount"?: number | string;
+	"aria-colcount"?: number | string | null;
 
   /** Defines the total number of rows in a table, grid, or treegrid. See related aria-rowindex. */
-	"aria-rowcount"?: number | string;
+	"aria-rowcount"?: number | string | null;
 
   /** Identifies an element (or elements) in order to define a visual, functional, or contextual parent/child relationship between DOM elements where the DOM hierarchy cannot be used to represent the relationship. See related aria-controls. */
-	"aria-owns"?: string;
+	"aria-owns"?: string | null;
 
   /** Identifies the currently active element when DOM focus is on a composite widget, textbox, group, or application. */
-	"aria-activedescendant"?: string;
+	"aria-activedescendant"?: string | null;
 
   /** Identifies the element (or elements) that describes the object. See related aria-labelledby. */
-	"aria-describedby"?: string;
+	"aria-describedby"?: string | null;
 
   /** Identifies the element (or elements) that labels the current element. See related aria-describedby. */
-	"aria-labelledby"?: string;
+	"aria-labelledby"?: string | null;
 
   /** Identifies the element (or elements) whose contents or presence are controlled by the current element. See related aria-owns. */
-	"aria-controls"?: string;
+	"aria-controls"?: string | null;
 
   /** Identifies the element that provides a detailed, extended description for the object. See related aria-describedby. */
-	"aria-details"?: string;
+	"aria-details"?: string | null;
 
   /** Identifies the element that provides an error message for the object.  See related aria-invalid and aria-describedby.  */
-	"aria-errormessage"?: string;
+	"aria-errormessage"?: string | null;
 
   /** Identifies the next element (or elements) in an alternate reading order of content which, at the user's discretion, allows assistive technology to override the general default of reading in document source order. */
-	"aria-flowto"?: string;
+	"aria-flowto"?: string | null;
 
   /** Indicates an element is being modified and that assistive technologies MAY want to wait until the modifications are complete before exposing them to the user. */
-	"aria-busy"?: "false (default):" | "true";
+	"aria-busy"?: boolean | "false" | "true" | null;
 
   /** Indicates if items in a table or grid are sorted in ascending or descending order. */
-	"aria-sort"?: "ascending" | "descending" | "none" | "other";
+	"aria-sort"?: "ascending" | "descending" | "none" | "other" | null;
 
   /** Indicates keyboard shortcuts that an author has implemented to activate or give focus to an element. */
-	"aria-keyshortcuts"?: string;
+	"aria-keyshortcuts"?: string | null;
 
   /** Indicates that an element will be updated, and describes the types of updates the user agents, assistive technologies, and user can expect from the live region. */
-	"aria-live"?: "assertive" | "off" | "polite";
+	"aria-live"?: "assertive" | "off" | "polite" | null;
 
   /** Indicates that the element is perceivable but disabled, so it is not editable or otherwise operable. See related aria-hidden and aria-readonly. */
-	"aria-disabled"?: "false" | "true";
+	"aria-disabled"?: boolean | "false" | "true" | null;
 
   /** Indicates that the user may select more than one item from the current selectable descendants. */
-	"aria-multiselectable"?: "false" | "true";
+	"aria-multiselectable"?: boolean | "false" | "true" | null;
 
   /** Indicates that user input is required on the element before a form may be submitted. */
-	"aria-required"?: "false" | "true";
+	"aria-required"?: boolean | "false" | "true" | null;
 
   /** Indicates the availability and type of interactive popup element, such as menu or dialog, that can be triggered by an element. */
-	"aria-haspopup"?: "false" | "true" | "menu" | "listbox" | "tree" | "grid" | "dialog";
+	"aria-haspopup"?: boolean | "false" | "true" | "menu" | "listbox" | "tree" | "grid" | "dialog" | null;
 
   /** Indicates the current "checked" state of checkboxes, radio buttons, and other widgets. See related aria-pressed and aria-selected. */
-	"aria-checked"?: "false" | "mixed" | "true" | "undefined";
+	"aria-checked"?: boolean | "false" | "mixed" | "true" | null;
 
   /** Indicates the current "pressed" state of toggle buttons. See related aria-checked and aria-selected. */
-	"aria-pressed"?: "false" | "mixed" | "true" | "undefined";
+	"aria-pressed"?: boolean | "false" | "mixed" | "true" | null;
 
   /** Indicates the current "selected" state of various widgets. See related aria-checked and aria-pressed. */
-	"aria-selected"?: "false" | "true" | "undefined";
+	"aria-selected"?: boolean | "false" | "true" | null;
 
   /** Indicates the element that represents the current item within a container or set of related elements. */
-	"aria-current"?: "page" | "step" | "location" | "date" | "time" | "true" | "false";
+	"aria-current"?: boolean | "page" | "step" | "location" | "date" | "time" | "true" | "false" | null;
 
   /** Indicates the entered value does not conform to the format expected by the application. See related aria-errormessage. */
-	"aria-invalid"?: "grammar" | "false" | "spelling" | "true";
+	"aria-invalid"?: boolean | "grammar" | "false" | "spelling" | "true" | null;
 
   /** Indicates what notifications the user agent will trigger when the accessibility tree within a live region is modified. See related aria-atomic. */
-	"aria-relevant"?: "additions" | "additions text" | "all" | "removals" | "text";
+	"aria-relevant"?: "additions" | "additions text" | "all" | "removals" | "text" | null;
 
   /** Indicates whether a text box accepts multiple lines of input or only a single line. */
-	"aria-multiline"?: "false" | "true";
+	"aria-multiline"?: boolean | "false" | "true" | null;
 
   /** Indicates whether an element is modal when displayed. */
-	"aria-modal"?: "false" | "true";
+	"aria-modal"?: boolean | "false" | "true" | null;
 
   /** Indicates whether assistive technologies will present all, or only parts of, the changed region based on the change notifications defined by the aria-relevant attribute. */
-	"aria-atomic"?: "false" | "true";
+	"aria-atomic"?: boolean | "false" | "true" | null;
 
   /** Indicates whether inputting text could trigger display of one or more predictions of the user's intended value for an input and specifies how predictions would be presented if they are made. */
-	"aria-autocomplete"?: "inline" | "list" | "both" | "none";
+	"aria-autocomplete"?: "inline" | "list" | "both" | "none" | null;
 
   /** Indicates whether the element is exposed to an accessibility API. See related aria-disabled. */
-	"aria-hidden"?: "false" | "true" | "undefined";
+	"aria-hidden"?: boolean | "false" | "true" | null;
 
   /** Indicates whether the element's orientation is horizontal, vertical, or unknown/ambiguous. */
-	"aria-orientation"?: "horizontal" | "undefined" | "vertical";
+	"aria-orientation"?: "horizontal" | "vertical" | null;
 
   /** Indicates whether the element, or another grouping element it controls, is currently expanded or collapsed. */
-	"aria-expanded"?: "false" | "true" | "undefined";
+	"aria-expanded"?: boolean | "false" | "true" | null;
 
   /** [Deprecated in ARIA 1.1] Indicates an element's "grabbed" state in a drag-and-drop operation. */
-	"aria-grabbed"?: "false" | "true" | "undefined";
+	"aria-grabbed"?: boolean | "false" | "true" | null;
 
   /** [Deprecated in ARIA 1.1] Indicates what functions can be performed when a dragged object is released on the drop target. */
-	"aria-dropeffect"?: "copy" | "execute" | "link" | "move" | "none" | "popup";
+	"aria-dropeffect"?: "copy" | "execute" | "link" | "move" | "none" | "popup" | null;
 		}
 	
 		
@@ -191,16 +191,16 @@
 		 * @see https://html.spec.whatwg.org/multipage/microdata.html
 		 */
 		export interface MicrodataAttributes {
-			/** Properties that are not descendants of an element with the itemscope attribute can be associated with the item using an itemref. itemref provides a list of element ids (not itemids) with additional properties elsewhere in the document. */
-itemref?: JSXAttributeValue;
-/** Specifies the URL of the vocabulary that will be used to define itemprop's (item properties) in the data structure. The itemscope attribute is used to set the scope of where in the data structure the vocabulary set by itemtype will be active. */
-itemtype?: JSXAttributeValue;
-/** The itemscope attribute (usually) works along with itemtype to specify that the HTML contained in a block is about a particular item. The itemscope attribute creates the Item and defines the scope of the itemtype associated with it. The itemtype attribute is a valid URL of a vocabulary (such as schema.org) that describes the item and its properties context. */
-itemscope?: JSXAttributeValue;
-/** The unique, global identifier of an item. */
+			/** Global identifier for a microdata item */
 itemid?: JSXAttributeValue;
-/** Used to add properties to an item. Every HTML element may have an itemprop attribute specified, where an itemprop consists of a name and value pair. */
+/** Introduces a microdata item */
+itemscope?: JSXAttributeValue;
+/** Item types of a microdata item */
+itemtype?: JSXAttributeValue;
+/** Property names of a microdata item */
 itemprop?: JSXAttributeValue;
+/** Referenced elements */
+itemref?: JSXAttributeValue;
 		}
 	
 		
@@ -242,14 +242,10 @@ vocab?: JSXAttributeValue;
 			xmlns?: JSXAttributeValue;
 			/** XML namespace declaration for specific prefixes */
 			[key: `xmlns:${string}`]: JSXAttributeValue;
-			/** XML language identifier */
 			"xml:lang"?: JSXAttributeValue;
-			/** XML space handling */
-			"xml:space"?: "default" | "preserve";
-			/** XML base URI */
-			"xml:base"?: JSXAttributeValue;
-			/** XML identifier */
-			"xml:id"?: JSXAttributeValue;
+"xml:space"?: "default" | "preserve" | null;
+"xml:base"?: JSXAttributeValue;
+"xml:id"?: JSXAttributeValue;
 		}
 		/**
 		 * Global attributes available on every HTML, SVG, and MathML element.
@@ -261,6 +257,9 @@ vocab?: JSXAttributeValue;
 autofocus?: JSXAttributeValue;
 /** The class global attribute is a list of the classes of the element, separated by ASCII whitespace. */
 class?: JSXAttributeValue;
+drawable?: JSXAttributeValue;
+focusgroup?: JSXAttributeValue;
+focusgroupstart?: JSXAttributeValue;
 /** The id global attribute defines an identifier (ID) that must be unique within the entire document. */
 id?: JSXAttributeValue;
 /** The lang global attribute helps define the language of an element: the language that non-editable elements are written in, or the language that the editable elements should be written in by the user. */
@@ -344,6 +343,32 @@ autofocus: JSXAttributeValue;
  */
 class: JSXAttributeValue;
 				/**
+ * The containertiming global attribute marks an element as a container root, for which PerformanceContainerTiming entries can be observed by PerformanceObserver objects using the "container" type.
+ * @example
+ * <section containertiming="hero">
+ *   <h1>Welcome</h1>
+ *   <img src="hero.jpg" alt="" />
+ * </section>
+ * 
+ * <div containertiming="product-list">
+ *   <!-- product cards -->
+ * </div>
+ * @experimental
+ */
+containertiming: JSXAttributeValue;
+				/**
+ * The containertimingignore global attribute is a boolean attribute that excludes an element and its descendants from contributing to the timing of any ancestor element marked with containertiming.
+ * @example
+ * <section containertiming="hero">
+ *   <img src="hero.jpg" alt="" />
+ *   <div containertimingignore>
+ *     <!-- content painted here does not count toward the "hero" container's timing -->
+ *   </div>
+ * </section>
+ * @experimental
+ */
+containertimingignore: JSXAttributeValue;
+				/**
  * The contenteditable global attribute is an enumerated attribute indicating if the element should be editable by the user.
  * @example
  * <blockquote contenteditable="true">
@@ -356,7 +381,7 @@ class: JSXAttributeValue;
  */
 contenteditable: JSXAttributeValue;
 				/**
- * The dir global attribute is an enumerated attribute that indicates the directionality of the element's text.
+ * The dir global attribute is an enumerated attribute that sets the element's base text direction and directionally isolates its contents from surrounding text.
  * @example
  * <p dir="rtl">
  *   This paragraph is in English but incorrectly goes right to
@@ -369,11 +394,11 @@ contenteditable: JSXAttributeValue;
  * 
  * <hr />
  * 
- * <p>
+ * <p lang="ar">
  *   هذه الفقرة باللغة العربية ولكن بشكل خاطئ من اليسار إلى
  *   اليمين.
  * </p>
- * <p dir="auto">
+ * <p lang="ar" dir="auto">
  *   هذه الفقرة باللغة العربية ، لذا يجب الانتقال من اليمين إلى
  *   اليسار.
  * </p>
@@ -385,6 +410,14 @@ dir: JSXAttributeValue;
  * <img draggable="true" />
  */
 draggable: JSXAttributeValue;
+				/**
+ * @experimental
+ */
+drawable: JSXAttributeValue;
+				/**
+ * @experimental
+ */
+elementtiming: JSXAttributeValue;
 				/**
  * The enterkeyhint global attribute is an enumerated attribute defining what action label (or icon) to present for the enter key on virtual keyboards.
  * @example
@@ -403,6 +436,46 @@ enterkeyhint: JSXAttributeValue;
  * </template>
  */
 exportparts: JSXAttributeValue;
+				/**
+ * @experimental
+ */
+focusgroup: JSXAttributeValue;
+				/**
+ * @experimental
+ */
+focusgroupstart: JSXAttributeValue;
+				/**
+ * The headingoffset global attribute increases the computed heading level of the heading elements inside the element it is set on, without changing the elements used to write them.
+ * @example
+ * <h1>Insect guide</h1>
+ * 
+ * <article>
+ *   <h1>Beetles</h1>
+ *   <p>A beetle has a hardened forewing.</p>
+ * </article>
+ * 
+ * <section headingoffset="1">
+ *   <h1>Appendix</h1>
+ *   <article>
+ *     <h1>Beetles, revisited</h1>
+ *     <p>The same component, one level deeper.</p>
+ *   </article>
+ * </section>
+ */
+headingoffset: JSXAttributeValue;
+				/**
+ * The headingreset global attribute stops the headingoffset values of ancestor elements from applying to the heading elements inside the element it is set on.
+ * @example
+ * <section headingoffset="2">
+ *   <h1>Level 3</h1>
+ * 
+ *   <dialog headingreset>
+ *     <h1>Level 1</h1>
+ *     <p>The offset of the section does not apply here.</p>
+ *   </dialog>
+ * </section>
+ */
+headingreset: JSXAttributeValue;
 				/**
  * The hidden global attribute is an enumerated attribute indicating that the browser should not render the contents of the element.
  * @example
@@ -601,7 +674,7 @@ writingsuggestions: JSXAttributeValue;
  */
 attributionsourceid: JSXAttributeValue;
 					/**
- * @experimental
+ * @deprecated
  */
 attributionsrc: JSXAttributeValue;
 					/**
@@ -619,6 +692,10 @@ coords: JSXAttributeValue;
  * @experimental
  */
 hreftranslate: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+interestfor: JSXAttributeValue;
 					/**
  * @deprecated
  */
@@ -654,12 +731,20 @@ shape: JSXAttributeValue;
 					export interface HTMLAreaAttributes extends HTMLAttributes {
 						alt: JSXAttributeValue;
 					/**
- * @experimental
+ * @deprecated
  */
 attributionsrc: JSXAttributeValue;
 					coords: JSXAttributeValue;
 					download: JSXAttributeValue;
 					href: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+hreflang: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+interestfor: JSXAttributeValue;
 					/**
  * @deprecated
  */
@@ -681,6 +766,10 @@ nohref: JSXAttributeValue;
 rel: JSXAttributeValue;
 					shape: JSXAttributeValue;
 					target: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+type: JSXAttributeValue;
 					}
 				
 					/* audio attributes */
@@ -698,6 +787,10 @@ rel: JSXAttributeValue;
  */
 crossorigin: JSXAttributeValue;
 					disableremoteplayback: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+loading: JSXAttributeValue;
 					loop: JSXAttributeValue;
 					muted: JSXAttributeValue;
 					preload: JSXAttributeValue;
@@ -769,14 +862,8 @@ clear: JSXAttributeValue;
 				
 					/* button attributes */
 					export interface HTMLButtonAttributes extends HTMLAttributes {
-						/**
- * @experimental
- */
-command: JSXAttributeValue;
-					/**
- * @experimental
- */
-commandfor: JSXAttributeValue;
+						command: JSXAttributeValue;
+					commandfor: JSXAttributeValue;
 					/**
  * The Boolean disabled attribute, when present, makes the element not mutable, focusable, or even submitted with the form.
  * @example
@@ -798,12 +885,30 @@ commandfor: JSXAttributeValue;
  * </form>
  */
 disabled: JSXAttributeValue;
-					form: JSXAttributeValue;
+					/**
+ * The form HTML attribute associates a form-associated element with a <form> element within the same document.
+ * @example
+ * <form id="externalForm"></form>
+ * <form id="internalForm">
+ *   <label for="username">Username:</label>
+ *   <input
+ *     form="externalForm"
+ *     type="text"
+ *     name="username"
+ *     id="username"
+ *   />
+ * </form>
+ */
+form: JSXAttributeValue;
 					formaction: JSXAttributeValue;
 					formenctype: JSXAttributeValue;
 					formmethod: JSXAttributeValue;
 					formnovalidate: JSXAttributeValue;
 					formtarget: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+interestfor: JSXAttributeValue;
 					name: JSXAttributeValue;
 					popovertarget: JSXAttributeValue;
 					popovertargetaction: JSXAttributeValue;
@@ -813,7 +918,11 @@ disabled: JSXAttributeValue;
 				
 					/* canvas attributes */
 					export interface HTMLCanvasAttributes extends HTMLAttributes {
-						height: JSXAttributeValue;
+						/**
+ * @experimental
+ */
+content: JSXAttributeValue;
+					height: JSXAttributeValue;
 					/**
  * @deprecated
  */
@@ -898,10 +1007,7 @@ width: JSXAttributeValue;
 				
 					/* dialog attributes */
 					export interface HTMLDialogAttributes extends HTMLAttributes {
-						/**
- * @experimental
- */
-closedby: JSXAttributeValue;
+						closedby: JSXAttributeValue;
 					open: JSXAttributeValue;
 					}
 				
@@ -952,7 +1058,21 @@ name: JSXAttributeValue;
  * </form>
  */
 disabled: JSXAttributeValue;
-					form: JSXAttributeValue;
+					/**
+ * The form HTML attribute associates a form-associated element with a <form> element within the same document.
+ * @example
+ * <form id="externalForm"></form>
+ * <form id="internalForm">
+ *   <label for="username">Username:</label>
+ *   <input
+ *     form="externalForm"
+ *     type="text"
+ *     name="username"
+ *     id="username"
+ *   />
+ * </form>
+ */
+form: JSXAttributeValue;
 					name: JSXAttributeValue;
 					}
 				
@@ -1008,14 +1128,6 @@ rel: JSXAttributeValue;
 					target: JSXAttributeValue;
 					}
 				
-					/* head attributes */
-					export interface HTMLHeadAttributes extends HTMLAttributes {
-						/**
- * @deprecated
- */
-profile: JSXAttributeValue;
-					}
-				
 					/* hr attributes */
 					export interface HTMLHRAttributes extends HTMLAttributes {
 						/**
@@ -1062,9 +1174,13 @@ align: JSXAttributeValue;
  */
 allowpaymentrequest: JSXAttributeValue;
 					/**
- * @experimental
+ * @deprecated
  */
 browsingtopics: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+connectionAllowlist: JSXAttributeValue;
 					/**
  * @example
  * <iframe
@@ -1077,6 +1193,7 @@ browsingtopics: JSXAttributeValue;
  * @experimental
  */
 credentialless: JSXAttributeValue;
+					"cross-origin-top-navigation-by-user-activation": JSXAttributeValue;
 					/**
  * @experimental
  */
@@ -1100,6 +1217,10 @@ marginheight: JSXAttributeValue;
  */
 marginwidth: JSXAttributeValue;
 					name: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+privateToken: JSXAttributeValue;
 					referrerpolicy: JSXAttributeValue;
 					sandbox: JSXAttributeValue;
 					/**
@@ -1119,13 +1240,17 @@ scrolling: JSXAttributeValue;
 align: JSXAttributeValue;
 					alt: JSXAttributeValue;
 					/**
- * @experimental
+ * @deprecated
  */
 attributionsrc: JSXAttributeValue;
 					/**
  * @deprecated
  */
 border: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+controls: JSXAttributeValue;
 					/**
  * The crossorigin attribute, valid on the <audio>, <img>, <link>, <script>, and <video> elements, provides support for CORS, defining how the element handles cross-origin requests, thereby enabling the configuration of the CORS requests for the element's fetched data.
  * @example
@@ -1136,7 +1261,12 @@ border: JSXAttributeValue;
  */
 crossorigin: JSXAttributeValue;
 					decoding: JSXAttributeValue;
-					fetchpriority: JSXAttributeValue;
+					/**
+ * The fetchpriority attribute allows a developer to signal that fetching a particular image early in the loading process has more or less impact on user experience than a browser can reasonably infer when assigning an internal priority.
+ * @example
+ * <link rel="preload" />
+ */
+fetchpriority: JSXAttributeValue;
 					height: JSXAttributeValue;
 					/**
  * @deprecated
@@ -1253,6 +1383,30 @@ autocomplete: JSXAttributeValue;
 capture: JSXAttributeValue;
 					checked: JSXAttributeValue;
 					/**
+ * @example
+ * <p>Choose your colors:</p>
+ * 
+ * <div>
+ *   <input
+ *     type="color"
+ *     id="foreground"
+ *     name="foreground"
+ *     value="#e66465"
+ *   />
+ *   <label for="foreground">Foreground color</label>
+ * </div>
+ * 
+ * <div>
+ *   <input
+ *     type="color"
+ *     id="background"
+ *     name="background"
+ *     value="oklab(50% 0.1 0.1 / 0.5)"
+ *     colorspace="display-p3"
+ *     alpha
+ *   />
+ *   <label for="background">Background color</label>
+ * </div>
  * @experimental
  */
 colorspace: JSXAttributeValue;
@@ -1303,10 +1457,6 @@ form: JSXAttributeValue;
 					formmethod: JSXAttributeValue;
 					formnovalidate: JSXAttributeValue;
 					formtarget: JSXAttributeValue;
-					/**
- * The value given to the list attribute should be the id of a <datalist> element located in the same document.
- */
-list: JSXAttributeValue;
 					/**
  * The max attribute defines the maximum value that is acceptable and valid for the input containing the attribute.
  * @example
@@ -1374,10 +1524,6 @@ min: JSXAttributeValue;
  */
 minlength: JSXAttributeValue;
 					/**
- * @deprecated
- */
-mozactionhint: JSXAttributeValue;
-					/**
  * The Boolean multiple attribute, if set, means the form control accepts one or more values.
  * @example
  * <input type="email" multiple name="emails" id="emails" />
@@ -1422,7 +1568,7 @@ popovertarget: JSXAttributeValue;
  */
 popovertargetaction: JSXAttributeValue;
 					/**
- * The Boolean readonly attribute, when present, makes the element not mutable, meaning the user can not edit the control.
+ * The Boolean readonly attribute, when present, makes the element not mutable, meaning the user cannot edit the control.
  * @example
  * <label for="firstName">First Name:</label>
  * <input
@@ -1483,10 +1629,34 @@ size: JSXAttributeValue;
  */
 step: JSXAttributeValue;
 					/**
+ * @experimental
+ */
+switch: JSXAttributeValue;
+					/**
  * @deprecated
  */
 usemap: JSXAttributeValue;
 					webkitdirectory: JSXAttributeValue;
+					/**
+ * Vertical dimension
+ */
+height: JSXAttributeValue;
+					/**
+ * List of autocomplete options
+ */
+list: JSXAttributeValue;
+					/**
+ * Hint for the type of the referenced resource
+ */
+type: JSXAttributeValue;
+					/**
+ * Value to be used for form submission
+ */
+value: JSXAttributeValue;
+					/**
+ * Horizontal dimension
+ */
+width: JSXAttributeValue;
 					}
 				
 					/* ins attributes */
@@ -1555,15 +1725,27 @@ charset: JSXAttributeValue;
  */
 crossorigin: JSXAttributeValue;
 					disabled: JSXAttributeValue;
-					fetchpriority: JSXAttributeValue;
+					/**
+ * The fetchpriority attribute allows a developer to signal that fetching a particular image early in the loading process has more or less impact on user experience than a browser can reasonably infer when assigning an internal priority.
+ * @example
+ * <link rel="preload" />
+ */
+fetchpriority: JSXAttributeValue;
 					href: JSXAttributeValue;
 					hreflang: JSXAttributeValue;
 					imagesizes: JSXAttributeValue;
 					imagesrcset: JSXAttributeValue;
 					/**
- * The different hash functions have different strengths: from weaker to stronger, the order is SHA-256, SHA-384, SHA-512.
+ * The integrity attribute provides a mechanism for a developer to assert that a linked script or stylesheet must have a particular content.
  * @example
- * <script src="https://not-example.com/script.js"></script>
+ * <script
+ *   src="https://cdn.example.com/script.js"
+ *   integrity="
+ *   sha256-NmUxNTFiMDUzZGIwZjcwZDIyYTc5NTA4ZmQyNT
+ *   sha384-Tk2Yjg3YmYzMWNkZTdhMTFkM2FlNDg4ZjE3MzEzNTk3ZDlh
+ *   sha512-OGUwYThkZDc2YzFlZGI5MDEzZmZhMGFkMGQ0OTQ3MzZkNGYZTEzODk2"
+ *   crossorigin="anonymous"
+ * ></script>
  */
 integrity: JSXAttributeValue;
 					media: JSXAttributeValue;
@@ -1591,6 +1773,10 @@ rev: JSXAttributeValue;
  */
 target: JSXAttributeValue;
 					type: JSXAttributeValue;
+					/**
+ * Color to use when customizing a site's icon (for rel="mask-icon")
+ */
+color: JSXAttributeValue;
 					}
 				
 					/* map attributes */
@@ -1601,8 +1787,21 @@ target: JSXAttributeValue;
 					/* meta attributes */
 					export interface HTMLMetaAttributes extends HTMLAttributes {
 						charset: JSXAttributeValue;
-					content: JSXAttributeValue;
-					"http-equiv": JSXAttributeValue;
+					/**
+ * The content attribute specifies the value of a metadata name defined by the <meta> name attribute.
+ * @example
+ * <meta
+ *   name="description"
+ *   content="The HTML reference describes all elements and attributes of HTML, including global attributes that apply to all elements."
+ * />
+ */
+content: JSXAttributeValue;
+					/**
+ * The http-equiv attribute of the <meta> element allows you to provide processing instructions for the browser as if the response that returned the document included certain HTTP headers.
+ * @example
+ * <meta http-equiv="Refresh" content="300" />
+ */
+"http-equiv": JSXAttributeValue;
 					/**
  * The name attribute of the <meta> element provides metadata in name-value pairs.
  * @example
@@ -1616,6 +1815,10 @@ name: JSXAttributeValue;
  * @deprecated
  */
 scheme: JSXAttributeValue;
+					/**
+ * Applicable media
+ */
+media: JSXAttributeValue;
 					}
 				
 					/* meter attributes */
@@ -1671,7 +1874,21 @@ codetype: JSXAttributeValue;
  * @deprecated
  */
 declare: JSXAttributeValue;
-					form: JSXAttributeValue;
+					/**
+ * The form HTML attribute associates a form-associated element with a <form> element within the same document.
+ * @example
+ * <form id="externalForm"></form>
+ * <form id="internalForm">
+ *   <label for="username">Username:</label>
+ *   <input
+ *     form="externalForm"
+ *     type="text"
+ *     name="username"
+ *     id="username"
+ *   />
+ * </form>
+ */
+form: JSXAttributeValue;
 					height: JSXAttributeValue;
 					name: JSXAttributeValue;
 					/**
@@ -1774,7 +1991,21 @@ disabled: JSXAttributeValue;
  * </p>
  */
 for: JSXAttributeValue;
-					form: JSXAttributeValue;
+					/**
+ * The form HTML attribute associates a form-associated element with a <form> element within the same document.
+ * @example
+ * <form id="externalForm"></form>
+ * <form id="internalForm">
+ *   <label for="username">Username:</label>
+ *   <input
+ *     form="externalForm"
+ *     type="text"
+ *     name="username"
+ *     id="username"
+ *   />
+ * </form>
+ */
+form: JSXAttributeValue;
 					name: JSXAttributeValue;
 					}
 				
@@ -1784,10 +2015,6 @@ for: JSXAttributeValue;
  * @deprecated
  */
 width: JSXAttributeValue;
-					/**
- * @deprecated
- */
-wrap: JSXAttributeValue;
 					}
 				
 					/* progress attributes */
@@ -1810,7 +2037,7 @@ max: JSXAttributeValue;
 					export interface HTMLScriptAttributes extends HTMLAttributes {
 						async: JSXAttributeValue;
 					/**
- * @experimental
+ * @deprecated
  */
 attributionsrc: JSXAttributeValue;
 					blocking: JSXAttributeValue;
@@ -1824,8 +2051,25 @@ attributionsrc: JSXAttributeValue;
  */
 crossorigin: JSXAttributeValue;
 					defer: JSXAttributeValue;
-					fetchpriority: JSXAttributeValue;
-					integrity: JSXAttributeValue;
+					/**
+ * The fetchpriority attribute allows a developer to signal that fetching a particular image early in the loading process has more or less impact on user experience than a browser can reasonably infer when assigning an internal priority.
+ * @example
+ * <link rel="preload" />
+ */
+fetchpriority: JSXAttributeValue;
+					/**
+ * The integrity attribute provides a mechanism for a developer to assert that a linked script or stylesheet must have a particular content.
+ * @example
+ * <script
+ *   src="https://cdn.example.com/script.js"
+ *   integrity="
+ *   sha256-NmUxNTFiMDUzZGIwZjcwZDIyYTc5NTA4ZmQyNT
+ *   sha384-Tk2Yjg3YmYzMWNkZTdhMTFkM2FlNDg4ZjE3MzEzNTk3ZDlh
+ *   sha512-OGUwYThkZDc2YzFlZGI5MDEzZmZhMGFkMGQ0OTQ3MzZkNGYZTEzODk2"
+ *   crossorigin="anonymous"
+ * ></script>
+ */
+integrity: JSXAttributeValue;
 					nomodule: JSXAttributeValue;
 					referrerpolicy: JSXAttributeValue;
 					src: JSXAttributeValue;
@@ -1861,7 +2105,21 @@ type: JSXAttributeValue;
  * </form>
  */
 disabled: JSXAttributeValue;
-					form: JSXAttributeValue;
+					/**
+ * The form HTML attribute associates a form-associated element with a <form> element within the same document.
+ * @example
+ * <form id="externalForm"></form>
+ * <form id="internalForm">
+ *   <label for="username">Username:</label>
+ *   <input
+ *     form="externalForm"
+ *     type="text"
+ *     name="username"
+ *     id="username"
+ *   />
+ * </form>
+ */
+form: JSXAttributeValue;
 					/**
  * The Boolean multiple attribute, if set, means the form control accepts one or more values.
  * @example
@@ -2049,13 +2307,26 @@ width: JSXAttributeValue;
 				
 					/* template attributes */
 					export interface HTMLTemplateAttributes extends HTMLAttributes {
-						shadowrootclonable: JSXAttributeValue;
+						/**
+ * The for attribute is used for out-of-order patching with <template for=".
+ * @example
+ * <template for="..."></template>
+ * @experimental
+ */
+for: JSXAttributeValue;
+					shadowrootclonable: JSXAttributeValue;
+					shadowrootcustomelementregistry: JSXAttributeValue;
 					shadowrootdelegatesfocus: JSXAttributeValue;
 					shadowrootmode: JSXAttributeValue;
 					/**
  * @experimental
  */
-shadowrootserializable: JSXAttributeValue;
+shadowrootreferencetarget: JSXAttributeValue;
+					shadowrootserializable: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+shadowrootslotassignment: JSXAttributeValue;
 					}
 				
 					/* textarea attributes */
@@ -2125,7 +2396,21 @@ dirname: JSXAttributeValue;
  * </form>
  */
 disabled: JSXAttributeValue;
-					form: JSXAttributeValue;
+					/**
+ * The form HTML attribute associates a form-associated element with a <form> element within the same document.
+ * @example
+ * <form id="externalForm"></form>
+ * <form id="internalForm">
+ *   <label for="username">Username:</label>
+ *   <input
+ *     form="externalForm"
+ *     type="text"
+ *     name="username"
+ *     id="username"
+ *   />
+ * </form>
+ */
+form: JSXAttributeValue;
 					/**
  * The maxlength attribute defines the maximum string length that the user can enter into an <input> or <textarea>.
  * @example
@@ -2178,22 +2463,17 @@ minlength: JSXAttributeValue;
 					/**
  * The placeholder attribute defines the text displayed in a form control when the control has no value.
  * @example
- * <form
- *   action="/en-US/docs/Web/HTML/Reference/Attributes/placeholder"
- * >
- *   <label for="name">Enter your name:</label>
- *   <input
- *     type="text"
- *     id="name"
- *     name="name"
- *     placeholder="e.g. Mike Shinoda"
- *   />
- *   <button type="submit">Submit</button>
- * </form>
+ * <label for="name">Enter your name:</label>
+ * <input
+ *   type="text"
+ *   id="name"
+ *   name="name"
+ *   placeholder="e.g. Mike Shinoda"
+ * />
  */
 placeholder: JSXAttributeValue;
 					/**
- * The Boolean readonly attribute, when present, makes the element not mutable, meaning the user can not edit the control.
+ * The Boolean readonly attribute, when present, makes the element not mutable, meaning the user cannot edit the control.
  * @example
  * <label for="firstName">First Name:</label>
  * <input
@@ -2235,7 +2515,6 @@ readonly: JSXAttributeValue;
  */
 required: JSXAttributeValue;
 					rows: JSXAttributeValue;
-					spellcheck: JSXAttributeValue;
 					wrap: JSXAttributeValue;
 					}
 				
@@ -2391,6 +2670,10 @@ crossorigin: JSXAttributeValue;
 					disablepictureinpicture: JSXAttributeValue;
 					disableremoteplayback: JSXAttributeValue;
 					height: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+loading: JSXAttributeValue;
 					loop: JSXAttributeValue;
 					muted: JSXAttributeValue;
 					playsinline: JSXAttributeValue;
@@ -2446,7 +2729,7 @@ h3: HTMLAttributes;
 h4: HTMLAttributes;
 h5: HTMLAttributes;
 h6: HTMLAttributes;
-head: HTMLHeadAttributes;
+head: HTMLAttributes;
 header: HTMLAttributes;
 hgroup: HTMLAttributes;
 hr: HTMLHRAttributes;
@@ -2521,7 +2804,10 @@ wbr: HTMLAttributes;
  * The alignment-baseline attribute specifies how an object is aligned with respect to its parent.
  */
 "alignment-baseline": JSXAttributeValue;
-				autofocus: JSXAttributeValue;
+				/**
+ * The autofocus global SVG attribute defines a focusable element to be focused after it's connected to a document.
+ */
+autofocus: JSXAttributeValue;
 				/**
  * The baseline-shift attribute allows repositioning of the dominant-baseline relative to the dominant-baseline of the parent text content element.
  */
@@ -2704,6 +2990,10 @@ display: JSXAttributeValue;
  */
 "dominant-baseline": JSXAttributeValue;
 				/**
+ * @experimental
+ */
+drawable: JSXAttributeValue;
+				/**
  * The fill-opacity attribute is a presentation attribute defining the opacity of the paint server (color, gradient, pattern, etc.
  * @example
  * <svg
@@ -2826,6 +3116,14 @@ filter: JSXAttributeValue;
  */
 "flood-opacity": JSXAttributeValue;
 				/**
+ * @experimental
+ */
+focusgroup: JSXAttributeValue;
+				/**
+ * @experimental
+ */
+focusgroupstart: JSXAttributeValue;
+				/**
  * The font-family attribute indicates which font family will be used to render the text, specified as a prioritized list of font family names and/or generic family names.
  * @example
  * <svg
@@ -2859,7 +3157,6 @@ filter: JSXAttributeValue;
 "font-size-adjust": JSXAttributeValue;
 				/**
  * The font-stretch attribute indicates the desired amount of condensing or expansion in the glyphs used to render the text.
- * @deprecated
  */
 "font-stretch": JSXAttributeValue;
 				/**
@@ -2902,6 +3199,11 @@ filter: JSXAttributeValue;
  * </svg>
  */
 "font-weight": JSXAttributeValue;
+				/**
+ * The font-width attribute selects a normal, condensed, or expanded face from a font family for the glyphs used to render the text.
+ * @experimental
+ */
+"font-width": JSXAttributeValue;
 				/**
  * The glyph-orientation-horizontal attribute affects the amount that the current text position advances as each glyph is rendered.
  * @deprecated
@@ -3132,7 +3434,10 @@ overflow: JSXAttributeValue;
  * The pointer-events attribute is a presentation attribute that allows defining whether or when an element may be the target of a mouse event.
  */
 "pointer-events": JSXAttributeValue;
-				requiredExtensions: JSXAttributeValue;
+				/**
+ * The requiredExtensions SVG conditional processing attribute is a list of space-separated URL values each referencing a language extension.
+ */
+requiredExtensions: JSXAttributeValue;
 				/**
  * The shape-rendering attribute provides hints to the renderer about what tradeoffs to make when rendering shapes like paths, circles, or rectangles.
  * @example
@@ -3272,7 +3577,7 @@ stroke: JSXAttributeValue;
  */
 "stroke-width": JSXAttributeValue;
 				/**
- * The style attribute allows to style an element using CSS declarations.
+ * The style attribute allows you to style an element using CSS declarations.
  * @example
  * <svg
  *   viewBox="0 0 100 60"
@@ -3295,7 +3600,6 @@ style: JSXAttributeValue;
 				/**
  * The tabindex attribute allows you to control whether an element is focusable and to define the relative order of the element for the purposes of sequential focus navigation.
  * @example
- * <?xml version="1.0"?>
  * <svg
  *   viewBox="0 0 260 260"
  *   xmlns="http://www.w3.org/2000/svg"
@@ -3345,7 +3649,10 @@ tabindex: JSXAttributeValue;
  * </svg>
  */
 "text-decoration": JSXAttributeValue;
-				"text-overflow": JSXAttributeValue;
+				/**
+ * The SVG text-overflow attribute specifies how text content block elements render when text overflows line boxes.
+ */
+"text-overflow": JSXAttributeValue;
 				/**
  * The text-rendering attribute provides hints to the renderer about what tradeoffs to make when rendering text.
  * @example
@@ -3392,7 +3699,7 @@ transform: JSXAttributeValue;
  */
 "transform-origin": JSXAttributeValue;
 				/**
- * The unicode-bidi attribute specifies how the accumulation of the background image is managed.
+ * The unicode-bidi attribute, together with the direction attribute, determines how bidirectional text in a document is handled.
  */
 "unicode-bidi": JSXAttributeValue;
 				"vector-effect": JSXAttributeValue;
@@ -3410,7 +3717,7 @@ transform: JSXAttributeValue;
  *     height="100"
  *     stroke="black"
  *     stroke-width="5"
- *     fill="transparent"
+ *     fill="none"
  *   />
  *   <g stroke="seagreen" stroke-width="5" fill="skyblue">
  *     <rect
@@ -3431,7 +3738,10 @@ transform: JSXAttributeValue;
  * </svg>
  */
 visibility: JSXAttributeValue;
-				"white-space": JSXAttributeValue;
+				/**
+ * The white-space SVG attribute specifies how white space within text should be handled.
+ */
+"white-space": JSXAttributeValue;
 				/**
  * The word-spacing attribute specifies spacing behavior between words.
  * @example
@@ -3456,41 +3766,94 @@ visibility: JSXAttributeValue;
  * The fill attribute has two different meanings.
  */
 fill: JSXAttributeValue;
-				/**
- * The systemLanguage attribute represents a list of supported language tags.
- * @example
- * <text systemLanguage="mi, en">
- *   <!-- content goes here -->
- * </text>
- */
-systemLanguage: JSXAttributeValue;
+				"mask-type": JSXAttributeValue;
 			}
 		
 
 
 					/* a attributes */
 					export interface SVGAAttributes extends SVGAttributes {
-						download: JSXAttributeValue;
+						/**
+ * The download attribute instructs browsers to download a URL instead of navigating to it, so the user will be prompted to save it as a local file.
+ */
+download: JSXAttributeValue;
 					/**
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
-					hreflang: JSXAttributeValue;
+					/**
+ * The hreflang attribute indicates the human language of the resource linked by an SVG <a> element.
+ * @example
+ * <svg
+ *   viewBox="0 0 150 20"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <a href="https://example.com" hreflang="en">
+ *     <text x="5" y="15">Website</text>
+ *   </a>
+ * </svg>
+ */
+hreflang: JSXAttributeValue;
 					/**
  * @experimental
  */
+interestfor: JSXAttributeValue;
+					/**
+ * The ping attribute specifies a space-separated list of URLs to which POST requests with the body PING will be sent by the browser when the link is followed.
+ * @example
+ * <svg
+ *   viewBox="0 0 150 20"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <a
+ *     href="https://example.com"
+ *     ping="https://example.com/ping https://example.net/log"
+ *   >
+ *     <text x="5" y="15">Example</text>
+ *   </a>
+ * </svg>
+ * @experimental
+ */
 ping: JSXAttributeValue;
-					referrerpolicy: JSXAttributeValue;
-					rel: JSXAttributeValue;
+					/**
+ * The referrerpolicy attribute indicates which referrer information to send when fetching resources or navigating using an SVG <a> element's link.
+ * @example
+ * <svg
+ *   viewBox="0 0 150 20"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <a href="https://example.com" referrerpolicy="origin">
+ *     <text x="5" y="15">Website</text>
+ *   </a>
+ * </svg>
+ */
+referrerpolicy: JSXAttributeValue;
+					/**
+ * The rel attribute defines a unique space-separated list of values that define a relationship between a linked resource and the current document.
+ * @example
+ * <svg
+ *   viewBox="0 0 150 20"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <a href="https://example.com" rel="external noopener">
+ *     <text x="5" y="15">Website</text>
+ *   </a>
+ * </svg>
+ */
+rel: JSXAttributeValue;
 					/**
  * The systemLanguage attribute represents a list of supported language tags.
  * @example
@@ -3521,12 +3884,59 @@ systemLanguage: JSXAttributeValue;
  */
 target: JSXAttributeValue;
 					type: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:actuate": JSXAttributeValue;
+					/**
+ * The xlink:href attribute defines a reference to a resource as a reference IRI.
+ * @example
+ * <svg
+ *   viewBox="0 0 160 40"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <a xlink:href="https://developer.mozilla.org/">
+ *     <text x="10" y="25">MDN Web Docs</text>
+ *   </a>
+ * </svg>
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
+					/**
+ * The xlink:show attribute indicates how a linked resource should be opened and is meant for XLink-aware processors.
+ * @deprecated
+ */
+"xlink:show": JSXAttributeValue;
+					/**
+ * The xlink:title attribute is used to describe the meaning of a link or resource in a human-readable fashion.
+ * @deprecated
+ */
+"xlink:title": JSXAttributeValue;
 					}
 				
 					/* animate attributes */
 					export interface SVGAnimateAttributes extends SVGAttributes {
 						attributeName: JSXAttributeValue;
-					attributeType: JSXAttributeValue;
+					/**
+ * The attributeType attribute specifies the namespace in which the target attribute and its associated values are defined.
+ * @example
+ * <svg
+ *   viewBox="0 0 250 250"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <rect x="50" y="50" width="100" height="100">
+ *     <animate
+ *       attributeType="XML"
+ *       attributeName="y"
+ *       from="0"
+ *       to="50"
+ *       dur="5s"
+ *       repeatCount="indefinite"
+ *     />
+ *   </rect>
+ * </svg>
+ */
+attributeType: JSXAttributeValue;
 					/**
  * The dur attribute indicates the simple duration of an animation.
  * @example
@@ -3584,12 +3994,16 @@ from: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
@@ -3645,12 +4059,16 @@ fill: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
@@ -3660,7 +4078,25 @@ href: JSXAttributeValue;
 keyPoints: JSXAttributeValue;
 					origin: JSXAttributeValue;
 					path: JSXAttributeValue;
-					rotate: JSXAttributeValue;
+					/**
+ * The rotate attribute has two different uses depending on the element it is applied to:
+ * @example
+ * <svg
+ *   width="200"
+ *   height="80"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <text
+ *     x="20"
+ *     y="50"
+ *     font-size="28"
+ *     rotate="0 15 30 45 60 75"
+ *   >
+ *     Hello!
+ *   </text>
+ * </svg>
+ */
+rotate: JSXAttributeValue;
 					/**
  * The systemLanguage attribute represents a list of supported language tags.
  * @example
@@ -3700,12 +4136,16 @@ fill: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
@@ -3775,6 +4215,10 @@ cy: JSXAttributeValue;
  * The fill attribute has two different meanings.
  */
 fill: JSXAttributeValue;
+					/**
+ * The pathLength attribute lets authors specify a total length for the path, in user units.
+ */
+pathLength: JSXAttributeValue;
 					/**
  * The r attribute defines the radius of a circle.
  */
@@ -3868,6 +4312,10 @@ cy: JSXAttributeValue;
  * The fill attribute has two different meanings.
  */
 fill: JSXAttributeValue;
+					/**
+ * The pathLength attribute lets authors specify a total length for the path, in user units.
+ */
+pathLength: JSXAttributeValue;
 					rx: JSXAttributeValue;
 					ry: JSXAttributeValue;
 					/**
@@ -3949,6 +4397,7 @@ in: JSXAttributeValue;
 kernelMatrix: JSXAttributeValue;
 					/**
  * The kernelUnitLength attribute has two meanings based on the context it's used in.
+ * @deprecated
  */
 kernelUnitLength: JSXAttributeValue;
 					/**
@@ -3981,6 +4430,7 @@ diffuseConstant: JSXAttributeValue;
 in: JSXAttributeValue;
 					/**
  * The kernelUnitLength attribute has two meanings based on the context it's used in.
+ * @deprecated
  */
 kernelUnitLength: JSXAttributeValue;
 					/**
@@ -4082,7 +4532,10 @@ elevation: JSXAttributeValue;
 						dx: JSXAttributeValue;
 					dy: JSXAttributeValue;
 					in: JSXAttributeValue;
-					stdDeviation: JSXAttributeValue;
+					/**
+ * The stdDeviation attribute defines the standard deviation for the blur operation.
+ */
+stdDeviation: JSXAttributeValue;
 					}
 				
 					/* feGaussianBlur attributes */
@@ -4115,19 +4568,46 @@ stdDeviation: JSXAttributeValue;
  */
 crossorigin: JSXAttributeValue;
 					/**
+ * The fetchpriority attribute provides a hint to the browser about the relative priority to use when fetching an external resource.
+ * @example
+ * <svg
+ *   viewBox="0 0 10 10"
+ *   height="120px"
+ *   width="120px"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <circle id="normal" cx="5" cy="5" r="4" />
+ *   <script
+ *     href="./color-change.js"
+ *     fetchpriority="high"
+ *   ></script>
+ * </svg>
+ * @experimental
+ */
+fetchpriority: JSXAttributeValue;
+					/**
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
 					preserveAspectRatio: JSXAttributeValue;
+					referrerpolicy: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
 					}
 				
 					/* feMergeNode attributes */
@@ -4423,6 +4903,20 @@ width: JSXAttributeValue;
  */
 x: JSXAttributeValue;
 					/**
+ * The xlink:href attribute defines a reference to a resource as a reference IRI.
+ * @example
+ * <svg
+ *   viewBox="0 0 160 40"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <a xlink:href="https://developer.mozilla.org/">
+ *     <text x="10" y="25">MDN Web Docs</text>
+ *   </a>
+ * </svg>
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
+					/**
  * The y attribute defines a y-axis coordinate in the user coordinate system.
  * @example
  * <svg
@@ -4513,21 +5007,44 @@ crossorigin: JSXAttributeValue;
  * </svg>
  */
 decoding: JSXAttributeValue;
+					/**
+ * The fetchpriority attribute provides a hint to the browser about the relative priority to use when fetching an external resource.
+ * @example
+ * <svg
+ *   viewBox="0 0 10 10"
+ *   height="120px"
+ *   width="120px"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <circle id="normal" cx="5" cy="5" r="4" />
+ *   <script
+ *     href="./color-change.js"
+ *     fetchpriority="high"
+ *   ></script>
+ * </svg>
+ * @experimental
+ */
+fetchpriority: JSXAttributeValue;
 					height: JSXAttributeValue;
 					/**
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
 					preserveAspectRatio: JSXAttributeValue;
+					referrerpolicy: JSXAttributeValue;
 					/**
  * The systemLanguage attribute represents a list of supported language tags.
  * @example
@@ -4538,12 +5055,20 @@ href: JSXAttributeValue;
 systemLanguage: JSXAttributeValue;
 					width: JSXAttributeValue;
 					x: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
 					y: JSXAttributeValue;
 					}
 				
 					/* line attributes */
 					export interface SVGLineAttributes extends SVGAttributes {
 						/**
+ * The pathLength attribute lets authors specify a total length for the path, in user units.
+ */
+pathLength: JSXAttributeValue;
+					/**
  * The systemLanguage attribute represents a list of supported language tags.
  * @example
  * <text systemLanguage="mi, en">
@@ -4607,12 +5132,16 @@ gradientUnits: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
@@ -4640,6 +5169,10 @@ x1: JSXAttributeValue;
  * </svg>
  */
 x2: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
 					/**
  * The y1 attribute is used to specify the first y-coordinate for drawing an SVG element that requires more than one coordinate.
  * @example
@@ -4715,15 +5248,23 @@ systemLanguage: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
 					}
 				
 					/* path attributes */
@@ -4732,6 +5273,7 @@ href: JSXAttributeValue;
  * The d attribute defines a path to be drawn.
  * @example
  * <svg
+ *   id="svg_css_ex1"
  *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
@@ -4742,7 +5284,8 @@ href: JSXAttributeValue;
  *        A 20,20 0,0,1 50,30
  *        A 20,20 0,0,1 90,30
  *        Q 90,60 50,90
- *        Q 10,60 10,30 z"
+ *        Q 10,60 10,30 z
+ *        "
  *   />
  * </svg>
  */
@@ -4751,6 +5294,10 @@ d: JSXAttributeValue;
  * The fill attribute has two different meanings.
  */
 fill: JSXAttributeValue;
+					/**
+ * The pathLength attribute lets authors specify a total length for the path, in user units.
+ */
+pathLength: JSXAttributeValue;
 					/**
  * The systemLanguage attribute represents a list of supported language tags.
  * @example
@@ -4768,12 +5315,16 @@ systemLanguage: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
@@ -4825,6 +5376,10 @@ patternUnits: JSXAttributeValue;
 systemLanguage: JSXAttributeValue;
 					width: JSXAttributeValue;
 					x: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
 					y: JSXAttributeValue;
 					}
 				
@@ -4834,6 +5389,10 @@ systemLanguage: JSXAttributeValue;
  * The fill attribute has two different meanings.
  */
 fill: JSXAttributeValue;
+					/**
+ * The pathLength attribute lets authors specify a total length for the path, in user units.
+ */
+pathLength: JSXAttributeValue;
 					points: JSXAttributeValue;
 					/**
  * The systemLanguage attribute represents a list of supported language tags.
@@ -4851,6 +5410,10 @@ systemLanguage: JSXAttributeValue;
  * The fill attribute has two different meanings.
  */
 fill: JSXAttributeValue;
+					/**
+ * The pathLength attribute lets authors specify a total length for the path, in user units.
+ */
+pathLength: JSXAttributeValue;
 					points: JSXAttributeValue;
 					/**
  * The systemLanguage attribute represents a list of supported language tags.
@@ -4936,12 +5499,16 @@ gradientUnits: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
@@ -4953,6 +5520,10 @@ r: JSXAttributeValue;
  * The spreadMethod attribute determines how a shape is filled beyond the defined edges of a gradient.
  */
 spreadMethod: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
 					}
 				
 					/* rect attributes */
@@ -4962,6 +5533,10 @@ spreadMethod: JSXAttributeValue;
  */
 fill: JSXAttributeValue;
 					height: JSXAttributeValue;
+					/**
+ * The pathLength attribute lets authors specify a total length for the path, in user units.
+ */
+pathLength: JSXAttributeValue;
 					rx: JSXAttributeValue;
 					ry: JSXAttributeValue;
 					/**
@@ -4979,28 +5554,55 @@ systemLanguage: JSXAttributeValue;
 				
 					/* script attributes */
 					export interface SVGScriptAttributes extends SVGAttributes {
-						/**
- * @experimental
- */
-async: JSXAttributeValue;
+						async: JSXAttributeValue;
 					/**
  * @experimental
  */
 defer: JSXAttributeValue;
 					/**
+ * The fetchpriority attribute provides a hint to the browser about the relative priority to use when fetching an external resource.
+ * @example
+ * <svg
+ *   viewBox="0 0 10 10"
+ *   height="120px"
+ *   width="120px"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <circle id="normal" cx="5" cy="5" r="4" />
+ *   <script
+ *     href="./color-change.js"
+ *     fetchpriority="high"
+ *   ></script>
+ * </svg>
+ * @experimental
+ */
+fetchpriority: JSXAttributeValue;
+					/**
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
+					/**
+ * @experimental
+ */
+referrerpolicy: JSXAttributeValue;
 					type: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
 					}
 				
 					/* set attributes */
@@ -5013,12 +5615,16 @@ fill: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
@@ -5035,7 +5641,43 @@ systemLanguage: JSXAttributeValue;
 				
 					/* stop attributes */
 					export interface SVGStopAttributes extends SVGAttributes {
-						offset: JSXAttributeValue;
+						/**
+ * The offset attribute defines where a gradient stop is placed along a gradient vector, or the offset value used in a component transfer function.
+ * @example
+ * <svg
+ *   viewBox="0 0 200 40"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <defs>
+ *     <filter id="gamma-filter">
+ *       <feComponentTransfer>
+ *         <feFuncR
+ *           type="gamma"
+ *           amplitude="2"
+ *           exponent="3"
+ *           offset="0.2"
+ *         />
+ *         <feFuncG
+ *           type="gamma"
+ *           amplitude="2"
+ *           exponent="3"
+ *           offset="0.3"
+ *         />
+ *         <feFuncB
+ *           type="gamma"
+ *           amplitude="2"
+ *           exponent="3"
+ *           offset="0.5"
+ *         />
+ *       </feComponentTransfer>
+ *     </filter>
+ *   </defs>
+ *   <text x="60" y="25" filter="url(#gamma-filter)">
+ *     GammaFunc
+ *   </text>
+ * </svg>
+ */
+offset: JSXAttributeValue;
 					}
 				
 					/* style attributes */
@@ -5063,13 +5705,39 @@ systemLanguage: JSXAttributeValue;
  * </svg>
  */
 media: JSXAttributeValue;
-					title: JSXAttributeValue;
+					/**
+ * The title attribute specifies a consultative title for an SVG element.
+ * @example
+ * <svg
+ *   viewBox="0 0 100 20"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <style title="Default Style">
+ *     circle {
+ *       fill: gold;
+ *     }
+ *   </style>
+ *   <circle cx="10" cy="10" r="5" />
+ * </svg>
+ */
+title: JSXAttributeValue;
 					type: JSXAttributeValue;
 					}
 				
 					/* svg attributes */
 					export interface SVGSVGAttributes extends SVGAttributes {
 						/**
+ * The baseProfile attribute describes the minimum SVG language profile that the author believes is necessary to correctly render the content.
+ * @example
+ * <svg
+ *   width="120"
+ *   height="120"
+ *   version="1.1"
+ *   xmlns="http://www.w3.org/2000/svg"
+ *   baseProfile="full"
+ * >
+ *   ...
+ * </svg>
  * @deprecated
  */
 baseProfile: JSXAttributeValue;
@@ -5084,7 +5752,7 @@ baseProfile: JSXAttributeValue;
  */
 systemLanguage: JSXAttributeValue;
 					/**
- * The version attribute is used to indicate what specification a SVG document conforms to.
+ * The version attribute is used to indicate what specification an SVG document conforms to.
  * @example
  * <svg
  *   version="1.1"
@@ -5202,7 +5870,22 @@ fill: JSXAttributeValue;
  */
 lengthAdjust: JSXAttributeValue;
 					/**
- * The rotate attribute specifies how the animated element rotates as it travels along a path specified in an <animateMotion> element.
+ * The rotate attribute has two different uses depending on the element it is applied to:
+ * @example
+ * <svg
+ *   width="200"
+ *   height="80"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <text
+ *     x="20"
+ *     y="50"
+ *     font-size="28"
+ *     rotate="0 15 30 45 60 75"
+ *   >
+ *     Hello!
+ *   </text>
+ * </svg>
  */
 rotate: JSXAttributeValue;
 					/**
@@ -5281,19 +5964,24 @@ fill: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
 					/**
- * @experimental
+ * The method attribute indicates the method by which text should be rendered along the path of a <textPath> element.
  */
-path: JSXAttributeValue;
+method: JSXAttributeValue;
+					path: JSXAttributeValue;
 					/**
  * The side attribute determines the side of a path the text is placed on (relative to the path direction).
  * @example
@@ -5303,12 +5991,12 @@ path: JSXAttributeValue;
  * >
  *   <text>
  *     <textPath href="#circle1" side="left">
- *       Text left from the path
+ *       Text on left of path
  *     </textPath>
  *   </text>
  *   <text>
  *     <textPath href="#circle2" side="right">
- *       Text right from the path
+ *       Text on right of path
  *     </textPath>
  *   </text>
  * 
@@ -5317,7 +6005,7 @@ path: JSXAttributeValue;
  *     cx="100"
  *     cy="100"
  *     r="70"
- *     fill="transparent"
+ *     fill="none"
  *     stroke="silver"
  *   />
  *   <circle
@@ -5325,7 +6013,7 @@ path: JSXAttributeValue;
  *     cx="320"
  *     cy="100"
  *     r="70"
- *     fill="transparent"
+ *     fill="none"
  *     stroke="silver"
  *   />
  * </svg>
@@ -5360,6 +6048,10 @@ systemLanguage: JSXAttributeValue;
  * </svg>
  */
 textLength: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
 					}
 				
 					/* tspan attributes */
@@ -5370,8 +6062,29 @@ textLength: JSXAttributeValue;
  * The fill attribute has two different meanings.
  */
 fill: JSXAttributeValue;
-					lengthAdjust: JSXAttributeValue;
-					rotate: JSXAttributeValue;
+					/**
+ * The lengthAdjust attribute controls how the text is stretched into the length defined by the textLength attribute.
+ */
+lengthAdjust: JSXAttributeValue;
+					/**
+ * The rotate attribute has two different uses depending on the element it is applied to:
+ * @example
+ * <svg
+ *   width="200"
+ *   height="80"
+ *   xmlns="http://www.w3.org/2000/svg"
+ * >
+ *   <text
+ *     x="20"
+ *     y="50"
+ *     font-size="28"
+ *     rotate="0 15 30 45 60 75"
+ *   >
+ *     Hello!
+ *   </text>
+ * </svg>
+ */
+rotate: JSXAttributeValue;
 					/**
  * The systemLanguage attribute represents a list of supported language tags.
  * @example
@@ -5403,12 +6116,16 @@ textLength: JSXAttributeValue;
  * The href attribute defines a link to a resource as a reference URL.
  * @example
  * <svg
- *   viewBox="0 0 160 40"
+ *   viewBox="0 0 100 100"
  *   xmlns="http://www.w3.org/2000/svg"
  * >
- *   <a href="https://developer.mozilla.org/">
- *     <text x="10" y="25">MDN Web Docs</text>
- *   </a>
+ *   <image
+ *     href="fxlogo.png"
+ *     x="0"
+ *     y="0"
+ *     height="100"
+ *     width="100"
+ *   />
  * </svg>
  */
 href: JSXAttributeValue;
@@ -5422,12 +6139,17 @@ href: JSXAttributeValue;
 systemLanguage: JSXAttributeValue;
 					width: JSXAttributeValue;
 					x: JSXAttributeValue;
+					/**
+ * @deprecated
+ */
+"xlink:href": JSXAttributeValue;
 					y: JSXAttributeValue;
 					}
 				
 					/* view attributes */
 					export interface SVGViewAttributes extends SVGAttributes {
 						preserveAspectRatio: JSXAttributeValue;
+					svgView: JSXAttributeValue;
 					viewBox: JSXAttributeValue;
 					/**
  * The zoomAndPan attribute specifies whether the SVG document can be magnified and panned.
@@ -5554,11 +6276,10 @@ dir: JSXAttributeValue;
  */
 displaystyle: JSXAttributeValue;
 				/**
- * The href global attribute creates a hyperlink on the MathML element pointing to the specified URL.
- * @example
- * <math href="https://example.com/"></math>
+ * @experimental
  */
-href: JSXAttributeValue;
+drawable: JSXAttributeValue;
+				href: JSXAttributeValue;
 				/**
  * The mathbackground global attribute sets the background-color of a MathML element.
  * @example
@@ -5617,6 +6338,9 @@ mathsize: JSXAttributeValue;
  * </math>
  */
 scriptlevel: JSXAttributeValue;
+				hreflang: JSXAttributeValue;
+				target: JSXAttributeValue;
+				type: JSXAttributeValue;
 				/**
  * @deprecated
  */

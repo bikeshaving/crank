@@ -32,3 +32,39 @@ const ok10: E["td"] = {colspan: 2, headers: "h"};
 const ok11: E["label"] = {for: "x", htmlFor: "x"};
 const ok12: E["circle"] = {cx: 5, r: "5", fill: "red"};
 const ok13: E["link"] = {sizes: "any", as: "font"};
+
+// Names which React made up are not props. Names of DOM properties are.
+// @ts-expect-error - onclick
+const r1: E["button"] = {onClick: () => {}};
+// @ts-expect-error - ondblclick
+const r2: E["button"] = {onDoubleClick: () => {}};
+// @ts-expect-error - innerHTML
+const r3: E["div"] = {dangerouslySetInnerHTML: {__html: ""}};
+// @ts-expect-error - stroke-width
+const r4: E["path"] = {strokeWidth: 2};
+const r5: E["label"] = {className: "x", htmlFor: "y", tabIndex: 0, ariaLabel: "z"};
+
+// ARIA attributes with a word for false take booleans, and all of them take
+// null.
+declare const on: boolean;
+const aria1: E["button"] = {"aria-hidden": true, "aria-expanded": false, "aria-busy": "false", "aria-checked": "mixed", "aria-current": "page"};
+const aria2: E["button"] = {"aria-label": on ? "Close" : null, "aria-hidden": undefined, "aria-level": null};
+// @ts-expect-error - this would be the label "false"
+const aria3: E["button"] = {"aria-label": on && "Close"};
+// @ts-expect-error - not a value of aria-sort
+const aria4: E["th"] = {"aria-sort": true};
+
+const n1: E["a"] = {href: on && "/x", download: null};
+const n2: E["input"] = {value: null, defaultValue: "x", defaultChecked: true, maxlength: undefined};
+const n3: E["textarea"] = {value: "x", defaultValue: "y"};
+
+// Attributes which one of the sources leaves out, and another has.
+const s1: E["input"] = {list: "options"};
+const s2: E["g"] = {fill: "none", "stroke-width": 2};
+const s3: E["use"] = {"xlink:href": "#icon"};
+const s4: E["animate"] = {fill: "freeze"};
+const s5: E["div"] = {"xml:lang": "en", "xml:space": null, itemprop: "name"};
+// @ts-expect-error - only for the source of a picture
+const s6: E["picture"] = {width: 1};
+// @ts-expect-error - not every SVG element has it
+const s7: E["linearGradient"] = {systemLanguage: "en"};

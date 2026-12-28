@@ -1,0 +1,1003 @@
+{
+  "_comment": "AUTO-GENERATED — do not edit by hand. Regenerate with scripts/parse-html-whatwg.ts.",
+  "source": "HTML Standard, attribute index",
+  "url": "https://html.spec.whatwg.org/multipage/indices.html",
+  "attributes": {
+    "abbr": {
+      "purpose": "Alternative label to use for the header cell when referencing the cell in other contexts",
+      "elements": [
+        "th"
+      ]
+    },
+    "accept": {
+      "purpose": "Hint for expected file type in file upload controls",
+      "elements": [
+        "input"
+      ]
+    },
+    "accept-charset": {
+      "purpose": "Character encodings to use for form submission",
+      "elements": [
+        "form"
+      ]
+    },
+    "accesskey": {
+      "purpose": "Keyboard shortcut to activate or focus element",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "action": {
+      "purpose": "URL to use for form submission",
+      "elements": [
+        "form"
+      ]
+    },
+    "allow": {
+      "purpose": "Permissions policy to be applied to the iframe's contents",
+      "elements": [
+        "iframe"
+      ]
+    },
+    "allowfullscreen": {
+      "purpose": "Whether to allow the iframe's contents to use requestFullscreen()",
+      "elements": [
+        "iframe"
+      ]
+    },
+    "alpha": {
+      "purpose": "Allow the color's alpha component to be set",
+      "elements": [
+        "input"
+      ]
+    },
+    "alt": {
+      "purpose": "Replacement text for use when images are not available",
+      "elements": [
+        "area",
+        "img",
+        "input"
+      ]
+    },
+    "as": {
+      "purpose": "Destination for a preload request (for rel=\"preload\" and rel=\"modulepreload\")",
+      "elements": [
+        "link"
+      ]
+    },
+    "async": {
+      "purpose": "Execute script when available, without blocking while fetching",
+      "elements": [
+        "script"
+      ]
+    },
+    "autocapitalize": {
+      "purpose": "Recommended autocapitalization behavior (for supported input methods)",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "autocomplete": {
+      "purpose": "Default setting for autofill feature for controls in the form",
+      "elements": [
+        "form",
+        "input",
+        "select",
+        "textarea"
+      ]
+    },
+    "autocorrect": {
+      "purpose": "Recommended autocorrection behavior (for supported input methods)",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "autofocus": {
+      "purpose": "Automatically focus the element when the page is loaded",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "autoplay": {
+      "purpose": "Hint that the media resource can be started automatically when the page is loaded",
+      "elements": [
+        "audio",
+        "video"
+      ]
+    },
+    "blocking": {
+      "purpose": "Whether the element is potentially render-blocking",
+      "elements": [
+        "link",
+        "script",
+        "style"
+      ]
+    },
+    "charset": {
+      "purpose": "Character encoding declaration",
+      "elements": [
+        "meta"
+      ]
+    },
+    "checked": {
+      "purpose": "Whether the control is checked",
+      "elements": [
+        "input"
+      ]
+    },
+    "cite": {
+      "purpose": "Link to the source of the quotation or more information about the edit",
+      "elements": [
+        "blockquote",
+        "del",
+        "ins",
+        "q"
+      ]
+    },
+    "class": {
+      "purpose": "Classes to which the element belongs",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "closedby": {
+      "purpose": "Which user actions will close the dialog",
+      "elements": [
+        "dialog"
+      ]
+    },
+    "color": {
+      "purpose": "Color to use when customizing a site's icon (for rel=\"mask-icon\")",
+      "elements": [
+        "link"
+      ]
+    },
+    "colorspace": {
+      "purpose": "The color space of the serialized color",
+      "elements": [
+        "input"
+      ]
+    },
+    "cols": {
+      "purpose": "Maximum number of characters per line",
+      "elements": [
+        "textarea"
+      ]
+    },
+    "colspan": {
+      "purpose": "Number of columns that the cell is to span",
+      "elements": [
+        "td",
+        "th"
+      ]
+    },
+    "command": {
+      "purpose": "Indicates to the targeted element which action to take.",
+      "elements": [
+        "button"
+      ]
+    },
+    "commandfor": {
+      "purpose": "Targets another element to be invoked.",
+      "elements": [
+        "button"
+      ]
+    },
+    "content": {
+      "purpose": "Value of the element",
+      "elements": [
+        "meta"
+      ]
+    },
+    "contenteditable": {
+      "purpose": "Whether the element is editable",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "controls": {
+      "purpose": "Show user agent controls",
+      "elements": [
+        "audio",
+        "video img",
+        ""
+      ]
+    },
+    "coords": {
+      "purpose": "Coordinates for the shape to be created in an image map",
+      "elements": [
+        "area"
+      ]
+    },
+    "crossorigin": {
+      "purpose": "How the element handles crossorigin requests",
+      "elements": [
+        "audio",
+        "img",
+        "link",
+        "script",
+        "video"
+      ]
+    },
+    "customelementregistry": {
+      "purpose": "Whether the parser should leave the element's custom element registry null",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "data": {
+      "purpose": "Address of the resource",
+      "elements": [
+        "object"
+      ]
+    },
+    "datetime": {
+      "purpose": "Date and (optionally) time of the change",
+      "elements": [
+        "del",
+        "ins",
+        "time"
+      ]
+    },
+    "decoding": {
+      "purpose": "Decoding hint to use when processing this image for presentation",
+      "elements": [
+        "img"
+      ]
+    },
+    "default": {
+      "purpose": "Enable the track if no other text track is more suitable",
+      "elements": [
+        "track"
+      ]
+    },
+    "defer": {
+      "purpose": "Defer script execution",
+      "elements": [
+        "script"
+      ]
+    },
+    "dir": {
+      "purpose": "The text directionality of the element",
+      "elements": [
+        "HTML elements",
+        "bdo"
+      ]
+    },
+    "dirname": {
+      "purpose": "Name of form control to use for sending the element's directionality in form submission",
+      "elements": [
+        "input",
+        "textarea"
+      ]
+    },
+    "disabled": {
+      "purpose": "Whether the form control is disabled",
+      "elements": [
+        "button",
+        "input",
+        "optgroup",
+        "option",
+        "select",
+        "textarea",
+        "form-associated custom elements",
+        "fieldset",
+        "link"
+      ]
+    },
+    "download": {
+      "purpose": "Whether to download the resource instead of navigating to it, and its filename if so",
+      "elements": [
+        "a",
+        "area"
+      ]
+    },
+    "draggable": {
+      "purpose": "Whether the element is draggable",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "enctype": {
+      "purpose": "Entry list encoding type to use for form submission",
+      "elements": [
+        "form"
+      ]
+    },
+    "enterkeyhint": {
+      "purpose": "Hint for selecting an enter key action",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "fetchpriority": {
+      "purpose": "Sets the priority for fetches initiated by the element",
+      "elements": [
+        "img",
+        "link",
+        "script"
+      ]
+    },
+    "for": {
+      "purpose": "Associate the label with form control",
+      "elements": [
+        "label",
+        "output",
+        "template"
+      ]
+    },
+    "form": {
+      "purpose": "Associates the element with a form element",
+      "elements": [
+        "button",
+        "fieldset",
+        "input",
+        "object",
+        "output",
+        "select",
+        "textarea",
+        "form-associated custom elements"
+      ]
+    },
+    "formaction": {
+      "purpose": "URL to use for form submission",
+      "elements": [
+        "button",
+        "input"
+      ]
+    },
+    "formenctype": {
+      "purpose": "Entry list encoding type to use for form submission",
+      "elements": [
+        "button",
+        "input"
+      ]
+    },
+    "formmethod": {
+      "purpose": "Variant to use for form submission",
+      "elements": [
+        "button",
+        "input"
+      ]
+    },
+    "formnovalidate": {
+      "purpose": "Bypass form control validation for form submission",
+      "elements": [
+        "button",
+        "input"
+      ]
+    },
+    "formtarget": {
+      "purpose": "Navigable for form submission",
+      "elements": [
+        "button",
+        "input"
+      ]
+    },
+    "headers": {
+      "purpose": "The header cells for this cell",
+      "elements": [
+        "td",
+        "th"
+      ]
+    },
+    "headingoffset": {
+      "purpose": "Offsets heading levels for descendants",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "headingreset": {
+      "purpose": "Prevents a heading offset computation from traversing beyond the element with the attribute",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "height": {
+      "purpose": "Vertical dimension",
+      "elements": [
+        "canvas",
+        "embed",
+        "iframe",
+        "img",
+        "input",
+        "object",
+        "source",
+        "video"
+      ]
+    },
+    "hidden": {
+      "purpose": "Whether the element is relevant",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "high": {
+      "purpose": "Low limit of high range",
+      "elements": [
+        "meter"
+      ]
+    },
+    "href": {
+      "purpose": "Address of the hyperlink",
+      "elements": [
+        "a",
+        "area",
+        "link",
+        "base"
+      ]
+    },
+    "hreflang": {
+      "purpose": "Language of the linked resource",
+      "elements": [
+        "a",
+        "link"
+      ]
+    },
+    "http-equiv": {
+      "purpose": "Pragma directive",
+      "elements": [
+        "meta"
+      ]
+    },
+    "id": {
+      "purpose": "The element's ID",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "imagesizes": {
+      "purpose": "Image sizes for different page layouts (for rel=\"preload\")",
+      "elements": [
+        "link"
+      ]
+    },
+    "imagesrcset": {
+      "purpose": "Images to use in different situations, e.g., high-resolution displays, small monitors, etc. (for rel=\"preload\")",
+      "elements": [
+        "link"
+      ]
+    },
+    "inert": {
+      "purpose": "Whether the element is inert.",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "inputmode": {
+      "purpose": "Hint for selecting an input modality",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "integrity": {
+      "purpose": "Integrity metadata used in Subresource Integrity checks [SRI]",
+      "elements": [
+        "link",
+        "script"
+      ]
+    },
+    "is": {
+      "purpose": "Creates a customized built-in element",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "ismap": {
+      "purpose": "Whether the image is a server-side image map",
+      "elements": [
+        "img"
+      ]
+    },
+    "kind": {
+      "purpose": "The type of text track",
+      "elements": [
+        "track"
+      ]
+    },
+    "label": {
+      "purpose": "User-visible label",
+      "elements": [
+        "optgroup",
+        "option",
+        "track"
+      ]
+    },
+    "lang": {
+      "purpose": "Language of the element",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "list": {
+      "purpose": "List of autocomplete options",
+      "elements": [
+        "input"
+      ]
+    },
+    "loading": {
+      "purpose": "Used when determining loading deferral",
+      "elements": [
+        "iframe",
+        "img",
+        "audio",
+        "video"
+      ]
+    },
+    "loop": {
+      "purpose": "Whether to loop the media resource",
+      "elements": [
+        "audio",
+        "video"
+      ]
+    },
+    "low": {
+      "purpose": "High limit of low range",
+      "elements": [
+        "meter"
+      ]
+    },
+    "max": {
+      "purpose": "Maximum value",
+      "elements": [
+        "input",
+        "meter",
+        "progress"
+      ]
+    },
+    "maxlength": {
+      "purpose": "Maximum length of value",
+      "elements": [
+        "input",
+        "textarea"
+      ]
+    },
+    "media": {
+      "purpose": "Applicable media",
+      "elements": [
+        "link",
+        "meta",
+        "source",
+        "style"
+      ]
+    },
+    "method": {
+      "purpose": "Variant to use for form submission",
+      "elements": [
+        "form"
+      ]
+    },
+    "min": {
+      "purpose": "Minimum value",
+      "elements": [
+        "input",
+        "meter"
+      ]
+    },
+    "minlength": {
+      "purpose": "Minimum length of value",
+      "elements": [
+        "input",
+        "textarea"
+      ]
+    },
+    "multiple": {
+      "purpose": "Whether to allow multiple values",
+      "elements": [
+        "input",
+        "select"
+      ]
+    },
+    "muted": {
+      "purpose": "Whether to mute the media resource by default",
+      "elements": [
+        "audio",
+        "video"
+      ]
+    },
+    "name": {
+      "purpose": "Name of the element to use for form submission and in the form.elements API",
+      "elements": [
+        "button",
+        "fieldset",
+        "input",
+        "output",
+        "select",
+        "textarea",
+        "form-associated custom elements",
+        "details",
+        "form",
+        "iframe",
+        "object",
+        "map",
+        "meta",
+        "slot"
+      ]
+    },
+    "nomodule": {
+      "purpose": "Prevents execution in user agents that support module scripts",
+      "elements": [
+        "script"
+      ]
+    },
+    "nonce": {
+      "purpose": "Cryptographic nonce used in Content Security Policy checks [CSP]",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "novalidate": {
+      "purpose": "Bypass form control validation for form submission",
+      "elements": [
+        "form"
+      ]
+    },
+    "open": {
+      "purpose": "Whether the details are visible",
+      "elements": [
+        "details",
+        "dialog"
+      ]
+    },
+    "optimum": {
+      "purpose": "Optimum value in gauge",
+      "elements": [
+        "meter"
+      ]
+    },
+    "pattern": {
+      "purpose": "Pattern to be matched by the form control's value",
+      "elements": [
+        "input"
+      ]
+    },
+    "ping": {
+      "purpose": "URLs to ping",
+      "elements": [
+        "a",
+        "area"
+      ]
+    },
+    "placeholder": {
+      "purpose": "User-visible label to be placed within the form control",
+      "elements": [
+        "input",
+        "textarea"
+      ]
+    },
+    "playsinline": {
+      "purpose": "Encourage the user agent to display video content within the element's playback area",
+      "elements": [
+        "video"
+      ]
+    },
+    "popover": {
+      "purpose": "Makes the element a popover element",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "popovertarget": {
+      "purpose": "Targets a popover element to toggle, show, or hide",
+      "elements": [
+        "button",
+        "input"
+      ]
+    },
+    "popovertargetaction": {
+      "purpose": "Indicates whether a targeted popover element is to be toggled, shown, or hidden",
+      "elements": [
+        "button",
+        "input"
+      ]
+    },
+    "poster": {
+      "purpose": "Poster frame to show prior to video playback",
+      "elements": [
+        "video"
+      ]
+    },
+    "preload": {
+      "purpose": "Hints how much buffering the media resource will likely need",
+      "elements": [
+        "audio",
+        "video"
+      ]
+    },
+    "readonly": {
+      "purpose": "Whether to allow the value to be edited by the user",
+      "elements": [
+        "input",
+        "textarea",
+        "form-associated custom elements"
+      ]
+    },
+    "referrerpolicy": {
+      "purpose": "Referrer policy for fetches initiated by the element",
+      "elements": [
+        "a",
+        "area",
+        "iframe",
+        "img",
+        "link",
+        "script"
+      ]
+    },
+    "rel": {
+      "purpose": "Relationship between the location in the document containing the hyperlink and the destination resource",
+      "elements": [
+        "a",
+        "area",
+        "link"
+      ]
+    },
+    "required": {
+      "purpose": "Whether the control is required for form submission",
+      "elements": [
+        "input",
+        "select",
+        "textarea"
+      ]
+    },
+    "reversed": {
+      "purpose": "Number the list backwards",
+      "elements": [
+        "ol"
+      ]
+    },
+    "rows": {
+      "purpose": "Number of lines to show",
+      "elements": [
+        "textarea"
+      ]
+    },
+    "rowspan": {
+      "purpose": "Number of rows that the cell is to span",
+      "elements": [
+        "td",
+        "th"
+      ]
+    },
+    "sandbox": {
+      "purpose": "Security rules for nested content",
+      "elements": [
+        "iframe"
+      ]
+    },
+    "scope": {
+      "purpose": "Specifies which cells the header cell applies to",
+      "elements": [
+        "th"
+      ]
+    },
+    "selected": {
+      "purpose": "Whether the option is selected by default",
+      "elements": [
+        "option"
+      ]
+    },
+    "shadowrootclonable": {
+      "purpose": "Sets clonable on a declarative shadow root",
+      "elements": [
+        "template"
+      ]
+    },
+    "shadowrootcustomelementregistry": {
+      "purpose": "Enables declarative shadow roots to indicate they will use a custom element registry",
+      "elements": [
+        "template"
+      ]
+    },
+    "shadowrootdelegatesfocus": {
+      "purpose": "Sets delegates focus on a declarative shadow root",
+      "elements": [
+        "template"
+      ]
+    },
+    "shadowrootmode": {
+      "purpose": "Enables streaming declarative shadow roots",
+      "elements": [
+        "template"
+      ]
+    },
+    "shadowrootserializable": {
+      "purpose": "Sets serializable on a declarative shadow root",
+      "elements": [
+        "template"
+      ]
+    },
+    "shadowrootslotassignment": {
+      "purpose": "Sets slot assignment on a declarative shadow root",
+      "elements": [
+        "template"
+      ]
+    },
+    "shape": {
+      "purpose": "The kind of shape to be created in an image map",
+      "elements": [
+        "area"
+      ]
+    },
+    "size": {
+      "purpose": "Size of the control",
+      "elements": [
+        "input",
+        "select"
+      ]
+    },
+    "sizes": {
+      "purpose": "Sizes of the icons (for rel=\"icon\")",
+      "elements": [
+        "link",
+        "img",
+        "source"
+      ]
+    },
+    "slot": {
+      "purpose": "The element's desired slot",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "span": {
+      "purpose": "Number of columns spanned by the element",
+      "elements": [
+        "col",
+        "colgroup"
+      ]
+    },
+    "spellcheck": {
+      "purpose": "Whether the element is to have its spelling and grammar checked",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "src": {
+      "purpose": "Address of the resource",
+      "elements": [
+        "audio",
+        "embed",
+        "iframe",
+        "img",
+        "input",
+        "script",
+        "source",
+        "track",
+        "video"
+      ]
+    },
+    "srcdoc": {
+      "purpose": "A document to render in the iframe",
+      "elements": [
+        "iframe"
+      ]
+    },
+    "srclang": {
+      "purpose": "Language of the text track",
+      "elements": [
+        "track"
+      ]
+    },
+    "srcset": {
+      "purpose": "Images to use in different situations, e.g., high-resolution displays, small monitors, etc.",
+      "elements": [
+        "img",
+        "source"
+      ]
+    },
+    "start": {
+      "purpose": "Starting value of the list",
+      "elements": [
+        "ol"
+      ]
+    },
+    "step": {
+      "purpose": "Granularity to be matched by the form control's value",
+      "elements": [
+        "input"
+      ]
+    },
+    "style": {
+      "purpose": "Presentational and formatting instructions",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "switch": {
+      "purpose": "Whether the control is a switch",
+      "elements": [
+        "input"
+      ]
+    },
+    "tabindex": {
+      "purpose": "Whether the element is focusable and sequentially focusable, and the relative order of the element for the purposes of sequential focus navigation",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "target": {
+      "purpose": "Navigable for hyperlink navigation",
+      "elements": [
+        "a",
+        "area",
+        "base",
+        "form"
+      ]
+    },
+    "title": {
+      "purpose": "Advisory information for the element",
+      "elements": [
+        "HTML elements",
+        "abbr",
+        "dfn",
+        "input",
+        "link",
+        "link",
+        "style"
+      ]
+    },
+    "translate": {
+      "purpose": "Whether the element is to be translated when the page is localized",
+      "elements": [
+        "HTML elements"
+      ]
+    },
+    "type": {
+      "purpose": "Hint for the type of the referenced resource",
+      "elements": [
+        "a",
+        "link",
+        "button",
+        "embed",
+        "object",
+        "source",
+        "input",
+        "ol",
+        "script"
+      ]
+    },
+    "usemap": {
+      "purpose": "Name of image map to use",
+      "elements": [
+        "img"
+      ]
+    },
+    "value": {
+      "purpose": "Value to be used for form submission",
+      "elements": [
+        "button",
+        "option",
+        "data",
+        "input",
+        "li",
+        "meter",
+        "progress"
+      ]
+    },
+    "width": {
+      "purpose": "Horizontal dimension",
+      "elements": [
+        "canvas",
+        "embed",
+        "iframe",
+        "img",
+        "input",
+        "object",
+        "source",
+        "video"
+      ]
+    },
+    "wrap": {
+      "purpose": "How the value of the form control is to be wrapped for form submission",
+      "elements": [
+        "textarea"
+      ]
+    },
+    "writingsuggestions": {
+      "purpose": "Whether the element can offer writing suggestions or not.",
+      "elements": [
+        "HTML elements"
+      ]
+    }
+  }
+}

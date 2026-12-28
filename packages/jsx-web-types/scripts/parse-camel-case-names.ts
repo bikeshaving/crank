@@ -86,7 +86,7 @@ export type CamelCaseIntrinsicElements<
 };
 `;
 
-await Bun.write("./src/camel-case.generated.d.ts", dts);
+await Bun.write(`${import.meta.dir}/../src/camel-case.generated.d.ts`, dts);
 console.log(
 	`💾 Generated camel-case.generated.d.ts from ${Object.keys(names).length} React prop-name mappings`,
 );

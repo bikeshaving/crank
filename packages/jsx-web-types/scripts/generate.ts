@@ -19,6 +19,8 @@ import {Project} from "ts-morph";
 import * as cheerio from "cheerio";
 import prettier from "prettier";
 import {createRequire} from "module";
+import {DATA_DIR} from "./spec";
+import type {SpecAttribute} from "./spec";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -48,11 +50,6 @@ function resolveDOMLib(): string {
 	throw new Error(`Could not locate lib.dom.d.ts. Tried:\n${candidates.join("\n")}`);
 }
 const DOM_LIB_PATH = resolveDOMLib();
-// Resolve data files relative to this script, never the current directory.
-const DATA_DIR = Path.resolve(
-	Path.dirname(import.meta.url.replace("file://", "")),
-	"../data",
-);
 
 interface MarkupInfo {
 	name: string;
@@ -73,17 +70,44 @@ interface AttributeInfo {
 // Load global attributes from MDN documentation
 let GLOBAL_ATTRIBUTES: Map<string, {description: string; status?: string}> = new Map();
 
+/** Reads the attributes which one of the parse scripts wrote. */
+function readSpecAttributes(file: string): Record<string, SpecAttribute> {
+	return JSON.parse(FS.readFileSync(Path.join(DATA_DIR, file), "utf8"))
+		.attributes;
+}
+
+const XML_ATTRIBUTES = readSpecAttributes("xml-attributes.json");
+
+/**
+ * BCD lists other features next to the attributes, like type_button or
+ * text_fragments, and writes the colon of a namespace as an underscore. The
+ * description of an attribute is its name, which tells xlink_href apart.
+ *
+ * @returns The name of the attribute, or undefined for another feature.
+ */
+function getAttributeName(key: string, data: any): string | undefined {
+	if (!key.includes("_")) {
+		return key;
+	}
+
+	const label = cheerio.load(data.__compat?.description ?? "").text().trim();
+	return label.includes(":") && label.replace(":", "_") === key
+		? label
+		: undefined;
+}
+
+function quoteKey(name: string): string {
+	return /^[\w$]+$/.test(name) ? name : JSON.stringify(name);
+}
+
 // Universal global attributes: those BCD lists as global in BOTH the HTML and
-// SVG namespaces. Their intersection — autofocus, class, id, lang, style,
-// tabindex — applies across HTML, SVG, and MathML, so they belong on the shared
-// GlobalAttributes interface. We derive them from the HTML∩SVG intersection
-// (BCD's per-namespace global_attributes omits them for MathML), which keeps
-// every namespace consistent without a separate dependency or a hand-coded list.
+// SVG namespaces. Their intersection applies across HTML, SVG, and MathML, so
+// they belong on the shared GlobalAttributes interface. BCD omits them for
+// MathML.
 function bcdGlobalAttributeNames(namespace: "html" | "svg"): string[] {
-	return Object.keys(BCD[namespace].global_attributes).filter(
-		(attr) =>
-			attr !== "__compat" && attr !== "data_attributes" && !attr.includes("_"),
-	);
+	return Object.entries(BCD[namespace].global_attributes)
+		.map(([key, data]) => getAttributeName(key, data))
+		.filter((name) => name !== undefined);
 }
 const UNIVERSAL_GLOBAL_ATTRIBUTES = bcdGlobalAttributeNames("html")
 	.filter((attr) => bcdGlobalAttributeNames("svg").includes(attr))
@@ -95,8 +119,7 @@ function generateUniversalGlobalAttributeEntries(): string {
 		const jsdoc = meta?.description
 			? `/** ${meta.description.replace(/\*\//g, "*\\/").replace(/\s+/g, " ").trim()} */\n`
 			: "";
-		const key = attr.includes("-") ? `"${attr}"` : attr;
-		return `${jsdoc}${key}?: JSXAttributeValue;`;
+		return `${jsdoc}${quoteKey(attr)}?: JSXAttributeValue;`;
 	}).join("\n");
 }
 
@@ -105,17 +128,13 @@ function generateUniversalGlobalAttributeEntries(): string {
 // no hand-maintained data file to drift. The attribute names themselves come
 // from BCD (see UNIVERSAL_GLOBAL_ATTRIBUTES). Requires loadMDNCache() to have
 // run first.
-const GLOBAL_ATTRIBUTE_DOCS_BASE =
-	"https://developer.mozilla.org/docs/Web/HTML/Global_attributes/";
-
 async function loadGlobalAttributeDescriptions(): Promise<
 	Map<string, {description: string; status?: string}>
 > {
 	const attrs = new Map<string, {description: string; status?: string}>();
 	for (const attr of UNIVERSAL_GLOBAL_ATTRIBUTES) {
-		const description = await fetchMDNDescription(
-			GLOBAL_ATTRIBUTE_DOCS_BASE + attr,
-		);
+		const url = (BCD.html.global_attributes as any)[attr].__compat.mdn_url;
+		const description = url && (await fetchMDNDescription(url));
 		if (description) {
 			attrs.set(attr, {description});
 		}
@@ -130,6 +149,9 @@ const mdnDescriptionCache = new Map<string, string | undefined>();
 
 // Cache for MDN examples to avoid duplicate extraction
 const mdnExampleCache = new Map<string, string | undefined>();
+
+// The pages which this run needed. The others are dropped from the cache.
+const usedURLs = new Set<string>();
 
 // Persistent on-disk cache of scraped MDN descriptions/examples. Generation
 // stays deterministic and offline-capable: a URL is only fetched if it's not
@@ -155,11 +177,11 @@ function loadMDNCache(): void {
 function saveMDNCache(): void {
 	// Sort keys so the committed cache file has stable, reviewable diffs.
 	const descriptions: Record<string, string | null> = {};
-	for (const url of [...mdnDescriptionCache.keys()].sort()) {
+	for (const url of [...mdnDescriptionCache.keys()].filter((url) => usedURLs.has(url)).sort()) {
 		descriptions[url] = mdnDescriptionCache.get(url) ?? null;
 	}
 	const examples: Record<string, string | null> = {};
-	for (const url of [...mdnExampleCache.keys()].sort()) {
+	for (const url of [...mdnExampleCache.keys()].filter((url) => usedURLs.has(url)).sort()) {
 		examples[url] = mdnExampleCache.get(url) ?? null;
 	}
 	const _comment =
@@ -244,6 +266,7 @@ async function extractMDNExample(url: string, $: cheerio.CheerioAPI): Promise<st
  * Fetch and parse description from MDN URL using cheerio
  */
 async function fetchMDNDescription(url: string): Promise<string | undefined> {
+	usedURLs.add(url);
 	// Check cache first
 	if (mdnDescriptionCache.has(url)) {
 		return mdnDescriptionCache.get(url);
@@ -353,8 +376,9 @@ async function analyzeMDNData(): Promise<Map<string, MarkupInfo>> {
 		};
 		
 		// Collect global attribute URLs
-		for (const [attrName, attrData] of Object.entries(BCD[name].global_attributes)) {
-			if (attrName.includes("_")) continue;
+		for (const [key, attrData] of Object.entries(BCD[name].global_attributes)) {
+			const attrName = getAttributeName(key, attrData);
+			if (!attrName || attrName in XML_ATTRIBUTES) continue;
 			
 			const compat = (attrData as any).__compat;
 			const mdnURL = compat?.mdn_url;
@@ -363,10 +387,11 @@ async function analyzeMDNData(): Promise<Map<string, MarkupInfo>> {
 		
 		// Collect element-specific attribute URLs
 		for (const [tagName, elementData] of Object.entries(BCD[name].elements)) {
-			if (tagName.includes("_")) continue;
+			if (tagName === "__compat") continue;
 			
-			for (const [attrName, attrData] of Object.entries(elementData)) {
-				if (attrName.includes("_")) continue;
+			for (const [key, attrData] of Object.entries(elementData)) {
+				const attrName = getAttributeName(key, attrData);
+				if (!attrName) continue;
 				
 				const compat = (attrData as any).__compat;
 				const mdnURL = compat?.mdn_url;
@@ -384,18 +409,23 @@ async function analyzeMDNData(): Promise<Map<string, MarkupInfo>> {
 	const startTime = Date.now();
 	
 	await Promise.all(
-		urlArray.map(url => fetchMDNDescription(url))
+		Array.from({length: 12}, async () => {
+			for (let url = urlArray.pop(); url; url = urlArray.pop()) {
+				await fetchMDNDescription(url);
+			}
+		}),
 	);
 	
 	const endTime = Date.now();
-	console.log(`✅ Completed fetching ${urlArray.length} descriptions in ${endTime - startTime}ms`);
+	console.log(`✅ Completed fetching ${urlsToFetch.size} descriptions in ${endTime - startTime}ms`);
 	
 	// Second pass: build the actual structure with fetched descriptions
 	for (const name of ["html", "svg", "mathml"] as const) {
 		const markupInfo = result.get(name)!;
 		
-		for (const [attrName, attrData] of Object.entries(BCD[name].global_attributes)) {
-			if (attrName.includes("_")) continue;
+		for (const [key, attrData] of Object.entries(BCD[name].global_attributes)) {
+			const attrName = getAttributeName(key, attrData);
+			if (!attrName || attrName in XML_ATTRIBUTES) continue;
 
 			const compat = (attrData as any).__compat;
 			const status = compat?.status;
@@ -415,11 +445,12 @@ async function analyzeMDNData(): Promise<Map<string, MarkupInfo>> {
 		}
 
 		for (const [tagName, elementData] of Object.entries(BCD[name].elements)) {
-			if (tagName.includes("_")) continue;
+			if (tagName === "__compat") continue;
 
 			const attributes = new Map<string, AttributeInfo>();
-			for (const [attrName, attrData] of Object.entries(elementData)) {
-				if (attrName.includes("_")) continue;
+			for (const [key, attrData] of Object.entries(elementData)) {
+				const attrName = getAttributeName(key, attrData);
+				if (!attrName) continue;
 
 				const compat = (attrData as any).__compat;
 				const status = compat?.status;
@@ -454,30 +485,37 @@ async function analyzeMDNData(): Promise<Map<string, MarkupInfo>> {
 			markupInfo.elements.set(tagName, attributes);
 		}
 
-		if (name === "svg") {
-			// BCD omits a couple of attributes from svg.global_attributes that the
-			// SVG spec actually applies to all SVG elements — it only records them
-			// per-element. Promote those onto the shared SVG base, cross-referenced
-			// against BCD's per-element data so nothing is invented: `fill` (a paint
-			// presentation attribute, alongside the global fill-opacity/fill-rule)
-			// and `systemLanguage` (a conditional-processing attribute, alongside the
-			// global requiredExtensions).
-			//
-			// Reported upstream: https://github.com/mdn/browser-compat-data/issues/29912
-			// Remove this block once those land in svg.global_attributes.
-			const svgGlobalGaps = ["fill", "systemLanguage"];
-			const knownPerElement = new Map<string, AttributeInfo>();
-			for (const attrs of markupInfo.elements.values()) {
-				for (const [attrName, info] of attrs) {
-					if (!knownPerElement.has(attrName)) {
-						knownPerElement.set(attrName, info);
+		if (name === "html") {
+			// BCD omits a few attributes, like list on an input.
+			for (const [attrName, {purpose, elements}] of Object.entries(
+				readSpecAttributes("html-attributes.json"),
+			)) {
+				for (const tagName of elements!) {
+					const attributes = markupInfo.elements.get(tagName);
+					if (
+						attributes &&
+						!attributes.has(attrName) &&
+						!markupInfo.attributes.has(attrName)
+					) {
+						attributes.set(attrName, {description: purpose});
 					}
 				}
 			}
-			for (const attrName of svgGlobalGaps) {
-				if (markupInfo.attributes.has(attrName)) continue;
-				const info = knownPerElement.get(attrName);
-				if (info) markupInfo.attributes.set(attrName, info);
+		}
+
+		if (name === "svg") {
+			// BCD only lists some of these for the elements which they paint, but
+			// <g fill> and <svg fill> are inherited. An element with a different
+			// attribute of the same name, like <animate>, has its own entry.
+			const perElement = new Map(
+				[...markupInfo.elements.values()].flatMap((attrs) => [...attrs]).reverse(),
+			);
+			for (const attrName of Object.keys(
+				readSpecAttributes("svg-presentation-attributes.json"),
+			)) {
+				if (!markupInfo.attributes.has(attrName)) {
+					markupInfo.attributes.set(attrName, perElement.get(attrName) ?? {});
+				}
 			}
 		}
 	}
@@ -533,94 +571,44 @@ function analyzeTypeScriptDOM(): Map<string, Map<string, string>> {
 	return markupToTagNameMap;
 }
 
-function extractDOMEventMaps(): {
-	allEvents: Map<string, string>;
-	elementEventMaps: Map<string, string[]>;
-	domEventMapNames: string[];
-} {
-	const project = new Project({
-		useInMemoryFileSystem: true,
-		compilerOptions: {
-			target: 99, // Latest
-			lib: ["dom", "es2023"],
-			strict: true,
-		},
-	});
-
-	const sourceFile = project.createSourceFile(
+/**
+ * @returns The names of the event maps of every interface which is a node or
+ * has the global event handlers, like Window.
+ */
+function extractDOMEventMaps(): string[] {
+	const sourceFile = new Project({useInMemoryFileSystem: true}).createSourceFile(
 		"lib.dom.d.ts",
 		FS.readFileSync(DOM_LIB_PATH, "utf8"),
-		{overwrite: true},
 	);
 
-	const allEvents = new Map<string, string>();
-	const elementEventMaps = new Map<string, string[]>();
-
-	// Find all DOM-relevant EventMap interfaces
-	const allInterfaces = sourceFile.getInterfaces();
-	const domEventMapNames = allInterfaces
-		.filter((intf) => {
-			const name = intf.getName();
-			return (
-				name.endsWith("ElementEventMap") ||
-				name === "DocumentEventMap" ||
-				name === "WindowEventMap" ||
-				name === "WindowEventHandlersEventMap" ||
-				name === "GlobalEventHandlersEventMap" ||
-				name === "ShadowRootEventMap"
+	const inherits = (name: string, bases: string[]): boolean =>
+		bases.includes(name) ||
+		sourceFile
+			.getInterfaces()
+			.filter((intf) => intf.getName() === name)
+			.some((intf) =>
+				intf
+					.getExtends()
+					.some((base) => inherits(base.getExpression().getText(), bases)),
 			);
-		})
-		.map((intf) => intf.getName());
 
-	console.log(
-		`Found ${domEventMapNames.length} DOM EventMap interfaces: ${domEventMapNames.join(", ")}`,
-	);
-
-	// Extract events from each interface and track which events belong to which elements
-	for (const eventMapName of domEventMapNames) {
-		const eventMapInterface = sourceFile.getInterface(eventMapName);
-		if (!eventMapInterface) continue;
-
-		// Get all properties (ts-morph flattens inheritance automatically)
-		const properties = eventMapInterface.getProperties();
-		const eventNames: string[] = [];
-
-		for (const prop of properties) {
-			const eventName = prop.getName().replace(/['"]/g, "");
-			const eventType = prop.getTypeNode()?.getText() || "Event";
-
-			// Add to global event map
-			if (
-				!allEvents.has(eventName) ||
-				(allEvents.get(eventName) === "Event" && eventType !== "Event")
-			) {
-				allEvents.set(eventName, eventType);
-			}
-
-			eventNames.push(eventName);
+	const names = new Set<string>();
+	for (const intf of sourceFile.getInterfaces()) {
+		if (!inherits(intf.getName(), ["Node", "GlobalEventHandlers"])) {
+			continue;
 		}
 
-		// Map element types to their events
-		if (eventMapName.endsWith("ElementEventMap")) {
-			// Convert HTMLButtonElementEventMap -> button, SVGSVGElementEventMap -> svg, etc.
-			const elementTypeName = eventMapName.replace(/ElementEventMap$/, "");
-			const tagName = elementTypeName
-				.replace(/^HTML/, "")
-				.replace(/^SVG/, "")
-				.replace(/^MathML/, "")
-				.replace(/Element$/, "")
-				.toLowerCase();
-
-			if (tagName) {
-				elementEventMaps.set(tagName, eventNames);
+		for (const method of intf.getMethods()) {
+			const map =
+				method.getName() === "addEventListener" &&
+				/keyof (\w+)/.exec(method.getText());
+			if (map) {
+				names.add(map[1]);
 			}
-		} else if (eventMapName === "GlobalEventHandlersEventMap") {
-			// Store global events for HTML elements that don't have specific EventMaps
-			elementEventMaps.set("global", eventNames);
 		}
 	}
 
-	return {allEvents, elementEventMaps, domEventMapNames};
+	return [...names];
 }
 
 function generateHeader(): string {
@@ -652,9 +640,9 @@ function generateHeader(): string {
 }
 
 async function generateMicrodataAttributeInterface(): Promise<string> {
-	const microdataData = await Bun.file(Path.join(DATA_DIR, "microdata-attributes.json")).json();
+	const microdataAttributes = readSpecAttributes("microdata-attributes.json");
 	// Generate Microdata interface
-	const microdataAttrs = Object.entries(microdataData.attributes || {})
+	const microdataAttrs = Object.entries(microdataAttributes)
 		.map(
 			([name, info]: [string, any]) =>
 				`/** ${info.purpose.replace(/\*\//g, "*\\/").replace(/\s+/g, ' ').trim()} */\n${name}?: JSXAttributeValue;`,
@@ -672,8 +660,8 @@ async function generateMicrodataAttributeInterface(): Promise<string> {
 }
 
 async function generateRDFaDataAttributeInterface(): Promise<string> {
-	const rdfaData = await Bun.file(Path.join(DATA_DIR, "rdfa-attributes.json")).json();
-	const rdfaAttrs = Object.entries(rdfaData.attributes || {})
+	const rdfaAttributes = readSpecAttributes("rdfa-attributes.json");
+	const rdfaAttrs = Object.entries(rdfaAttributes)
 		.map(
 			([name, info]: [string, any]) => {
 				// Clean up whitespace and truncate if needed
@@ -739,7 +727,7 @@ async function generateAttributeInterfaces(
 						? `/**\n * ${jsdocLines.join('\n * ')}\n */\n`
 						: '';
 					
-					return `${jsdoc}${attrName.includes("-") ? `"${attrName}"` : attrName}: JSXAttributeValue;`;
+					return `${jsdoc}${quoteKey(attrName)}: JSXAttributeValue;`;
 			})
 		);
 		
@@ -785,7 +773,7 @@ async function generateAttributeInterfaces(
 								? `/**\n * ${jsdocLines.join('\n * ')}\n */\n`
 								: '';
 							
-							return `${jsdoc}${attrName.includes("-") ? `"${attrName}"` : attrName}: JSXAttributeValue;`;
+							return `${jsdoc}${quoteKey(attrName)}: JSXAttributeValue;`;
 					})
 				);
 				
@@ -830,29 +818,19 @@ function generateARIATypes(): string {
 		if (attribute.values && attribute.values.length > 0) {
 			// Create union type from allowed values
 			const allowedValues = attribute.values
-				.map((v) => `"${v.value}"`)
-				.join(" | ");
-			type = allowedValues;
-		} else {
-			// Infer type from valueType URL
-			const valueTypeRef = attribute.valueType;
-			if (valueTypeRef.includes("valuetype_true-false")) {
-				type = 'boolean | "true" | "false"';
-			} else if (valueTypeRef.includes("valuetype_true-false-undefined")) {
-				type = 'boolean | "true" | "false" | "undefined"';
-			} else if (valueTypeRef.includes("valuetype_integer")) {
-				type = "number | string";
-			} else if (valueTypeRef.includes("valuetype_number")) {
-				type = "number | string";
-			} else if (valueTypeRef.includes("valuetype_idref")) {
-				type = "string";
-			} else if (valueTypeRef.includes("valuetype_idref_list")) {
-				type = "string";
-			} else if (valueTypeRef.includes("valuetype_token_list")) {
-				type = "string";
-			} else {
-				type = "string";
+				// The data marks some defaults in the value: "false (default):"
+				.map((v) => v.value.replace(/\s*\(default\).*$/, ""))
+				// The state without the attribute, which null and undefined are for
+				.filter((v) => v !== "undefined");
+			type = allowedValues.map((v) => `"${v}"`).join(" | ");
+			if (allowedValues.includes("true") && allowedValues.includes("false")) {
+				type = `boolean | ${type}`;
 			}
+		} else {
+			// The type is the fragment of a link to the specification
+			type = /#valuetype_(integer|number)$/.test(attribute.valueType)
+				? "number | string"
+				: "string";
 		}
 
 		// Add JSDoc comment with description
@@ -860,7 +838,7 @@ function generateARIATypes(): string {
 			? `\n  /** ${description} */`
 			: `\n  /** ARIA attribute: ${attrName} */`;
 
-		ariaAttributes.push(`${jsDocComment}\n	"${attrName}"?: ${type};`);
+		ariaAttributes.push(`${jsDocComment}\n	"${attrName}"?: ${type} | null;`);
 	}
 
 	const sortedAttributes = ariaAttributes.sort();
@@ -928,7 +906,7 @@ if (import.meta.main) {
 	const markups = await analyzeMDNData();
 	saveMDNCache();
 	const markupToTagNameMap = analyzeTypeScriptDOM();
-	const {domEventMapNames} = extractDOMEventMaps();
+	const domEventMapNames = extractDOMEventMaps();
 	const header = generateHeader();
 	const attributeInterfaces = await generateAttributeInterfaces(markups, markupToTagNameMap);
 	const ariaDefinition = generateARIATypes();
@@ -973,14 +951,14 @@ ${eventMapDefinition.trim()}
 			xmlns?: JSXAttributeValue;
 			/** XML namespace declaration for specific prefixes */
 			[key: \`xmlns:\${string}\`]: JSXAttributeValue;
-			/** XML language identifier */
-			"xml:lang"?: JSXAttributeValue;
-			/** XML space handling */
-			"xml:space"?: "default" | "preserve";
-			/** XML base URI */
-			"xml:base"?: JSXAttributeValue;
-			/** XML identifier */
-			"xml:id"?: JSXAttributeValue;
+			${Object.entries(XML_ATTRIBUTES)
+				.map(([name, {values}]) => {
+					const type = values
+						? `${values.map((value) => JSON.stringify(value)).join(" | ")} | null`
+						: "JSXAttributeValue";
+					return `${quoteKey(name)}?: ${type};`;
+				})
+				.join("\n")}
 		}
 		/**
 		 * Global attributes available on every HTML, SVG, and MathML element.

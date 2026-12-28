@@ -20,9 +20,11 @@
   ],
   "scripts": {
     "build": "bun run prebuild && bun run scripts/generate.ts",
-    "prebuild": "bun run parse-microdata && bun run parse-rdfa && bun run parse-camel-case",
-    "parse-microdata": "bun scripts/parse-microdata-mdn.ts",
+    "prebuild": "bun run parse-html && bun run parse-rdfa && bun run parse-xml && bun run parse-svg && bun run parse-camel-case",
+    "parse-html": "bun scripts/parse-html-whatwg.ts",
     "parse-rdfa": "bun scripts/parse-rdfa-w3c.ts",
+    "parse-xml": "bun scripts/parse-xml-w3c.ts",
+    "parse-svg": "bun scripts/parse-svg-w3c.ts",
     "parse-camel-case": "bun scripts/parse-camel-case-names.ts",
     "test": "tsc --noEmit && tsc --noEmit -p tests/tsconfig.json",
     "lint": "eslint src --ext .ts,.tsx --fix"
@@ -40,7 +42,7 @@
   "author": "Crank.js Team",
   "license": "MIT",
   "devDependencies": {
-    "@mdn/browser-compat-data": "^5.3.26",
+    "@mdn/browser-compat-data": "^8.1.14",
     "@types/bun": "^1.2.20",
     "@typescript-eslint/eslint-plugin": "^8.29.1",
     "@typescript-eslint/parser": "^8.29.1",

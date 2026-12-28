@@ -21,7 +21,6 @@
  * - SVGElementEventMap
  * - SVGSVGElementEventMap
  * - ShadowRootEventMap
- * - WindowEventHandlersEventMap
  * - WindowEventMap
 		 *
 		 * Provides typed events with proper Event subtypes (MouseEvent, KeyboardEvent, etc.)
@@ -40,4 +39,4 @@
 		 * }
 		 * ```
 		 */
-		export interface DOMEventMap extends DocumentEventMap, ElementEventMap, GlobalEventHandlersEventMap, HTMLBodyElementEventMap, HTMLElementEventMap, HTMLFrameSetElementEventMap, HTMLMediaElementEventMap, HTMLVideoElementEventMap, MathMLElementEventMap, SVGElementEventMap, SVGSVGElementEventMap, ShadowRootEventMap, WindowEventHandlersEventMap, WindowEventMap {}
+		export interface DOMEventMap extends DocumentEventMap, ElementEventMap, GlobalEventHandlersEventMap, HTMLBodyElementEventMap, HTMLElementEventMap, HTMLFrameSetElementEventMap, HTMLMediaElementEventMap, HTMLVideoElementEventMap, MathMLElementEventMap, SVGElementEventMap, SVGSVGElementEventMap, ShadowRootEventMap, WindowEventMap {}

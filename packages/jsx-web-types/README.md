@@ -9,7 +9,7 @@ Comprehensive TypeScript types for JSX web platform elements (HTML, SVG, MathML)
 - ✅ **Documented on hover**: each attribute carries its MDN description, surfaced in editor hover/completion
 - ✅ **ARIA support**: full ARIA attribute typing with value enums
 - ✅ **Framework agnostic**: native names for any JSX framework, plus a camelCase variant for React-likes
-- ✅ **Specification-driven**: generated from BCD/MDN, the WAI-ARIA spec, and TypeScript's DOM types
+- ✅ **Specification-driven**: generated from BCD/MDN, the HTML, SVG, XML, RDFa and WAI-ARIA specs, and TypeScript's DOM types, without hand-written lists of names
 
 ## Installation
 
