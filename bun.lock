@@ -44,17 +44,18 @@
     },
     "packages/crank-hot": {
       "name": "@b9g/crank-hot",
-      "version": "0.1.0",
+      "version": "0.1.1",
+      "dependencies": {
+        "typescript": "^5.0.0 || ^6.0.0",
+      },
       "devDependencies": {
         "@b9g/crank": "file:../../",
         "@types/bun": "^1.3.0",
         "esbuild": "^0.28.2",
-        "typescript": "^5.9.3",
         "vite": "^8.3.8",
       },
       "peerDependencies": {
         "@b9g/crank": ">=0.7.0",
-        "typescript": ">=5.0.0",
       },
     },
     "packages/crankdown": {
