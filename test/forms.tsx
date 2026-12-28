@@ -180,4 +180,20 @@ test("textarea defaultValue keeps what was typed before hydration", () => {
 	Assert.is(field().value, "typed");
 });
 
+test("hydrating innerHTML only warns when it differs", () => {
+	const div = <div innerHTML={"<b>1</b><br/>"} />;
+	serverRender(div);
+	const el = root.firstChild;
+	const b = el!.firstChild;
+	renderer.hydrate(div, root);
+	Assert.is(root.firstChild, el);
+	Assert.is(root.firstChild!.firstChild, b);
+	Assert.is(warn.callCount, 0);
+	renderer.render(null, root);
+	serverRender(div);
+	renderer.hydrate(<div innerHTML="<i>2</i>" />, root);
+	Assert.is(root.innerHTML, "<div><i>2</i></div>");
+	Assert.is(warn.callCount, 1);
+});
+
 test.run();

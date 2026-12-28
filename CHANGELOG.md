@@ -31,6 +31,9 @@
 - **Hydrating a `<select>` keeps its selection**
   Hydration selected the last option of every `<select>`.
 
+- **Hydrating `innerHTML` only warns when it differs**
+  It used to warn every time, and to replace the nodes.
+
 - **The HTML renderer prints the values of `<select>` and `<textarea>`**
   They were printed as attributes which browsers ignore, so the fields were
   empty until they were hydrated.

@@ -474,7 +474,15 @@ function patchProp(
 			break;
 		case "innerHTML":
 			if (value !== oldValue) {
+				value = value == null || value === false ? "" : value;
 				if (isHydrating) {
+					// The browser might not print the HTML the way it was written.
+					const expected = element.cloneNode(false) as Element;
+					expected.innerHTML = value;
+					if (expected.innerHTML === element.innerHTML) {
+						break;
+					}
+
 					emitHydrationWarning(
 						name,
 						quietProps,
@@ -483,7 +491,7 @@ function patchProp(
 						element,
 					);
 				}
-				element.innerHTML = value == null || value === false ? "" : value;
+				element.innerHTML = value;
 			}
 
 			break;
@@ -829,10 +837,11 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 				),
 			});
 		} else if (
-			tag === "textarea" &&
-			(props.value != null || props.defaultValue != null)
+			"innerHTML" in props ||
+			(tag === "textarea" &&
+				(props.value != null || props.defaultValue != null))
 		) {
-			// The text of a textarea is its value and not a child.
+			// What is in the element comes from a prop and not from children.
 			return [];
 		}
 
