@@ -4033,11 +4033,14 @@ declare global {
 			style:
 				| string
 				| Readonly<Record<string, string | number | null | undefined>>
+				| boolean
 				| null;
 			class:
 				| string
 				| Readonly<Record<string, boolean | null | undefined>>
+				| boolean
 				| null;
+			className: PropOverrides["class"];
 		}
 
 		export interface IntrinsicElements extends WebIntrinsicElements<

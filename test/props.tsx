@@ -431,6 +431,7 @@ describe("props", () => {
 		const math = createElement(
 			"math",
 			null,
+			// @ts-expect-error - a real attribute, which the source of the types omits
 			createElement("annotation", {encoding: "application/x-tex"}),
 		);
 		const expected =
@@ -438,5 +439,13 @@ describe("props", () => {
 		renderer.render(math, root);
 		expect(root.innerHTML).toBe(expected);
 		expect(htmlRenderer.render(math)).toBe(expected);
+	});
+
+	test("class and style can be conditional", () => {
+		const on = root.childNodes.length > 0;
+		renderer.render(<div class={on && "a"} style={on && "color: red"} />, root);
+		expect(root.innerHTML).toBe("<div></div>");
+		renderer.render(<div className={{a: true, b: on}} />, root);
+		expect(root.innerHTML).toBe('<div class="a"></div>');
 	});
 });

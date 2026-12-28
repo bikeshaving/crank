@@ -527,6 +527,8 @@ Crank accepts both React-style and standard HTML names. Standard names are prefe
 
 If both `class` and `className` are provided on the same element, `class` takes precedence.
 
+In TypeScript, names which React made up (`onClick`, `strokeWidth`, `dangerouslySetInnerHTML`) are type errors, though they still work. `className` and `htmlFor` are names of DOM properties, so they are not.
+
 The capture props (`onClickCapture`) and `suppressHydrationWarning` are not supported. The [spec](https://github.com/bikeshaving/crank/blob/main/docs/spec.bs) has the full list under “DOM Attributes”.
 
 ### Booleans, null and undefined

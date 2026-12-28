@@ -91,7 +91,7 @@ describe("forms", () => {
 			return <option value={value}>{value}</option>;
 		}
 
-		const select = (value: unknown) => (
+		const select = (value: string) => (
 			<select value={value}>
 				<optgroup label="1">
 					<Option value="a" />

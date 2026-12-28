@@ -2184,13 +2184,12 @@ describe("dom", () => {
 			label: any = "default";
 		}
 		customElements.define("nullable-element", NullableElement);
-		const Tag = "nullable-element";
-		renderer.render(<Tag label="a" />, document.body);
+		renderer.render(<nullable-element label="a" />, document.body);
 		const el = document.body.firstChild as NullableElement;
-		renderer.render(<Tag label={null} />, document.body);
+		renderer.render(<nullable-element label={null} />, document.body);
 		expect(el.label).toBe(null);
-		renderer.render(<Tag label="a" />, document.body);
-		renderer.render(<Tag />, document.body);
+		renderer.render(<nullable-element label="a" />, document.body);
+		renderer.render(<nullable-element />, document.body);
 		expect(el.label).toBe(undefined);
 	});
 });

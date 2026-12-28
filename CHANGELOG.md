@@ -138,8 +138,9 @@
   the new `@b9g/jsx-web-types` package: attribute autocomplete and checking, with
   each attribute's MDN description shown on hover. Crank's special props
   (`key`/`ref`/`prop:`/`attr:` and object `style`/`class`) and custom-element
-  tags are supported. A camelCase variant (`@b9g/jsx-web-types/camel-case`) is
-  available for React-style consumers.
+  tags are supported. Names which React made up, like `onClick` and
+  `strokeWidth`, still work but are type errors. A camelCase variant
+  (`@b9g/jsx-web-types/camel-case`) is available for React-style consumers.
 
 ### Changed
 - **`window.Crank` (the UMD/CDN browser global) now ships authoring templates and a default renderer.**
