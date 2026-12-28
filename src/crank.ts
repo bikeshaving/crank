@@ -359,6 +359,12 @@ const IsSchedulingRefresh = 1 << 17;
  */
 const IsSupersededByRefresh = 1 << 18;
 
+/**
+ * A flag for the clone of a retainer which was resurrected before it had
+ * committed. If the clone commits, it creates a node which is not shared.
+ */
+const IsUncommittedClone = 1 << 19;
+
 function getFlag(ret: Retainer<unknown>, flag: number): boolean {
 	return !!(ret.f & flag);
 }
@@ -1214,6 +1220,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					if (candidate.el.tag === child.tag) {
 						const clone = cloneRetainer(candidate);
 						setFlag(clone, IsResurrecting);
+						setFlag(clone, IsUncommittedClone, !getFlag(candidate, DidCommit));
 						predecessor.fallback = clone;
 						const fallback = ret;
 						ret = candidate;
@@ -1423,6 +1430,11 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 							// re-renders and the children are re-rendered quickly.
 							const clone = cloneRetainer(candidate);
 							setFlag(clone, IsResurrecting);
+							setFlag(
+								clone,
+								IsUncommittedClone,
+								!getFlag(candidate, DidCommit),
+							);
 							predecessor.fallback = clone;
 							const fallback = ret;
 							ret = candidate;
@@ -2251,6 +2263,16 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	}
 
 	if (getFlag(ret, IsResurrecting)) {
+		// The children are shared with the retainer which was cloned.
+		if (
+			getFlag(ret, IsUncommittedClone) &&
+			typeof ret.el.tag !== "function" &&
+			ret.el.tag !== Fragment &&
+			ret.el.tag !== Portal
+		) {
+			unmountNode(adapter, host, ctx, root, ret, isNested);
+		}
+
 		return;
 	}
 
@@ -2278,23 +2300,33 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	} else {
 		unmountChildren(adapter, ret, ctx, root, ret, true);
+		unmountNode(adapter, host, ctx, root, ret, isNested);
+	}
+}
 
-		if (getFlag(ret, DidCommit)) {
-			if (ctx) {
-				// Remove the value from every context which shares the same host.
-				removeEventTargetDelegates(
-					ctx.ctx,
-					[ret.value],
-					(ctx1) => ctx1[_ContextState].host === host,
-				);
-			}
-			adapter.remove({
-				node: ret.value as TNode,
-				parentNode: host.value as TNode,
-				isNested,
-				root,
-			});
+function unmountNode<TNode, TScope, TRoot extends TNode | undefined, TResult>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
+	host: Retainer<TNode>,
+	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
+	root: TRoot | undefined,
+	ret: Retainer<TNode>,
+	isNested: boolean,
+): void {
+	if (getFlag(ret, DidCommit)) {
+		if (ctx) {
+			// Remove the value from every context which shares the same host.
+			removeEventTargetDelegates(
+				ctx.ctx,
+				[ret.value],
+				(ctx1) => ctx1[_ContextState].host === host,
+			);
 		}
+		adapter.remove({
+			node: ret.value as TNode,
+			parentNode: host.value as TNode,
+			isNested,
+			root,
+		});
 	}
 }
 
