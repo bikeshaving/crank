@@ -13,11 +13,12 @@ Crank shares JSX syntax and component concepts with React but differs in how it 
 | `htmlFor` | `for` | Both accepted; standard name preferred |
 | `onClick` | `onclick` | Both accepted; lowercase preferred |
 | `onChange` | `onchange` | Both accepted; lowercase preferred |
+| `onDoubleClick` | `ondblclick` | Both accepted; DOM name preferred |
 | `dangerouslySetInnerHTML` | `innerHTML` | Both accepted; direct prop preferred |
 | `strokeWidth` etc. | `stroke-width` etc. | Both accepted; kebab-case preferred |
 | `style={{fontSize: 16}}` | Same | camelCase → kebab-case, numeric values get `px` |
 | `clsx()`/`classnames()` | `class={{active: bool}}` | Built-in object syntax for conditional classes |
-| `defaultValue` | `copy="!value" value="initial"` | See [Forms](#forms) |
+| `defaultValue` | `defaultValue` or `copy="value"` | See [Forms](#forms) |
 | `useState` | Local variable in generator | State persists in generator closure |
 | `useReducer` | Local variable + switch/if | No special API needed |
 | `useEffect` | `schedule()`, `after()`, `cleanup()` | See [Lifecycle](#lifecycle) |
@@ -526,11 +527,11 @@ Crank accepts both React-style and standard HTML names. Standard names are prefe
 
 If both `class` and `className` are provided on the same element, `class` takes precedence.
 
-`onDoubleClick` works too, and is called `ondblclick` in the DOM. The capture props (`onClickCapture`) and `suppressHydrationWarning` are not supported. The [spec](https://github.com/bikeshaving/crank/blob/main/docs/spec.bs) has the full list under “DOM Attributes”.
+The capture props (`onClickCapture`) and `suppressHydrationWarning` are not supported. The [spec](https://github.com/bikeshaving/crank/blob/main/docs/spec.bs) has the full list under “DOM Attributes”.
 
 ### Booleans, null and undefined
 
-`false`, `null` and `undefined` remove an attribute, so `href={isActive && url}` works as it does in React. `false` is written as `"false"` where that means something: `aria-*`, `contenteditable`, `draggable`, `spellcheck` and `value`.
+`false`, `null` and `undefined` remove an attribute, so `href={isActive && url}` works as it does in React. `false` is written as `"false"` where that means something, as in `aria-expanded={false}`. See [Booleans, null and undefined](/guides/special-props-and-components#booleans-null-and-undefined).
 
 ### Style
 
@@ -618,14 +619,17 @@ function *SearchBox() {
 
 ### Uncontrolled Inputs
 
-The `copy` prop with a string value can exclude specific props from being re-applied on subsequent renders. `copy="!value"` tells Crank to re-apply all props *except* `value`, letting the browser manage the input’s value:
+`defaultValue` works on `<input>` and `<textarea>`, and `defaultChecked` on checkboxes, as in React. For a `<select>`, use `copy="value"` instead of `defaultValue`.
+
+The `copy` prop with a string value names the props which are only applied on the first render. `copy="value"` tells Crank to re-apply all props *except* `value`, letting the browser manage the input’s value:
 
 ```jsx
 // React
 <input defaultValue="initial" />
 
 // Crank
-<input copy="!value" value="initial" />
+<input defaultValue="initial" />
+<input copy="value" value="initial" />
 ```
 
 ## Async Patterns

@@ -56,6 +56,10 @@ function TimeDisplay() {
 }
 ```
 
+### Form fields
+
+Users can change a field before the page hydrates. A field with a `value` is set to that value. A field with a `defaultValue`, or without either, keeps what the user typed or chose.
+
 ## The hydrate prop
 You can control hydration and squash warnings with the special `hydrate` prop:
 
