@@ -442,11 +442,11 @@ Props can be named after the attribute or after the DOM property. Most of these 
 
 ## React Compatibility ## {#react-compat}
 
-These names and forms come from React and are accepted so that JSX can be copied from React code:
+These names and forms come from React and are accepted so that JSX can be copied from React code. They are converted in `src/_react.ts`, and the name in the DOM wins if both are present:
 
 - Event props in camelCase (`onClick`, `onChange`) are lowercased (`onclick`, `onchange`). `onDoubleClick` is `ondblclick`.
 - `dangerouslySetInnerHTML={{__html: html}}` is `innerHTML={html}`.
-- SVG attributes in camelCase (`strokeWidth`, `xlinkHref`) are converted to the names in SVG (`stroke-width`, `xlink:href`). The list is in `src/_svg.ts`.
+- SVG attributes in camelCase (`strokeWidth`, `xlinkHref`) are converted to the names in SVG (`stroke-width`, `xlink:href`).
 - `style` objects can have names in camelCase and numbers without units ([[#style-prop]]).
 
 These are not supported: `onClickCapture` and the other capture props, `suppressHydrationWarning`, and `defaultValue` on a `<select>`.

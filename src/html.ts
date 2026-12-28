@@ -2,7 +2,7 @@ import {Portal, Renderer} from "./crank.js";
 import type {ElementValue, RenderAdapter} from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
-import {REACT_SVG_PROPS} from "./_svg.js";
+import {fromReactName, fromReactValue, hasInnerHTML} from "./_react.js";
 
 const voidTags = new Set([
 	"area",
@@ -55,6 +55,16 @@ function printStyleObject(style: Record<string, any>): string {
 	return cssStrings.join("");
 }
 
+function printInnerHTML(props: Record<string, any>): string | undefined {
+	if (!hasInnerHTML(props)) {
+		return;
+	}
+
+	const name = "innerHTML" in props ? "innerHTML" : "dangerouslySetInnerHTML";
+	const value = fromReactValue(name, props[name]);
+	return value == null || value === false ? "" : String(value);
+}
+
 // The scope of the children of a select with a value, followed by the value. The
 // options are printed before the select, so this is how they know of it.
 const SELECT_SCOPE = "select:";
@@ -66,9 +76,17 @@ function printAttrs(
 ): string {
 	const attrs: string[] = [];
 	for (let [name, value] of Object.entries(props)) {
+		const domName = fromReactName(name, !!isSVG, false);
+		if (domName !== name) {
+			if (domName in props) {
+				continue;
+			}
+
+			name = domName;
+		}
+
 		if (
 			name === "innerHTML" ||
-			name === "dangerouslySetInnerHTML" ||
 			name.startsWith("prop:") ||
 			// These are printed as the selected option and as text.
 			((tag === "select" || tag === "textarea") &&
@@ -108,8 +126,6 @@ function printAttrs(
 		} else {
 			if (name.startsWith("attr:")) {
 				name = name.slice("attr:".length);
-			} else if (isSVG && name in REACT_SVG_PROPS) {
-				name = REACT_SVG_PROPS[name];
 			} else {
 				name = getAttributeName(name);
 			}
@@ -299,16 +315,13 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				result = open;
 			} else {
 				const close = `</${tag}>`;
+				const html = printInnerHTML(props);
 				let contents =
-					"innerHTML" in props
-						? props["innerHTML"] === false
-							? ""
-							: String(props["innerHTML"] ?? "")
-						: "dangerouslySetInnerHTML" in props
-							? String(props["dangerouslySetInnerHTML"]?.__html ?? "")
-							: rawTextTags.has(tag) && scope !== "svg"
-								? joinRawText(children, tag, props["type"])
-								: join(children);
+					html !== undefined
+						? html
+						: rawTextTags.has(tag) && scope !== "svg"
+							? joinRawText(children, tag, props["type"])
+							: join(children);
 				if (tag === "textarea") {
 					const value = props.value ?? props.defaultValue;
 					if (value != null) {

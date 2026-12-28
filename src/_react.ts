@@ -1,7 +1,11 @@
+// Everything the renderers accept only because React does. The rest of the code
+// sees the names and values of the DOM. className and htmlFor are not here,
+// because they are DOM properties.
+
 // React SVG camelCase → standard SVG attribute mapping.
 // Only includes entries where the React name differs from the SVG attribute name.
 // Canonical source: https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/shared/possibleStandardNames.js
-export const REACT_SVG_PROPS: Record<string, string> = {
+const SVG_PROPS: Record<string, string> = {
 	accentHeight: "accent-height",
 	alignmentBaseline: "alignment-baseline",
 	arabicForm: "arabic-form",
@@ -87,3 +91,35 @@ export const REACT_SVG_PROPS: Record<string, string> = {
 	xmlSpace: "xml:space",
 	xmlnsXlink: "xmlns:xlink",
 };
+
+/**
+ * @returns The DOM name for a prop with a React name, or the name itself.
+ */
+export function fromReactName(
+	name: string,
+	isSVG: boolean,
+	isListener: boolean,
+): string {
+	if (name === "dangerouslySetInnerHTML") {
+		return "innerHTML";
+	} else if (isListener && /^on[A-Z]/.test(name)) {
+		// The one event whose React name is not that of the DOM event
+		return name === "onDoubleClick" ? "ondblclick" : name.toLowerCase();
+	} else if (isSVG && Object.prototype.hasOwnProperty.call(SVG_PROPS, name)) {
+		return SVG_PROPS[name];
+	}
+
+	return name;
+}
+
+/**
+ * @returns The HTML in a dangerouslySetInnerHTML prop, or any other value as it
+ * is.
+ */
+export function fromReactValue(name: string, value: any): any {
+	return name === "dangerouslySetInnerHTML" ? value?.__html : value;
+}
+
+export function hasInnerHTML(props: Record<string, any>): boolean {
+	return "innerHTML" in props || "dangerouslySetInnerHTML" in props;
+}
