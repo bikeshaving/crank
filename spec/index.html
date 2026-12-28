@@ -1490,7 +1490,7 @@ Possible extra rowspan handling
 </style>
   <meta content="Bikeshed version b7db7e507, updated Mon Dec 21 19:47:47 2026 -0800" name="generator">
   <link href="https://crank.js.org/spec" rel="canonical">
-  <meta content="205b5f9d6ccbddc53b2801efab34a6a423fe290b" name="revision">
+  <meta content="880c75cff08dafe97156ab261db2ab00f984d545" name="revision">
   <meta content="dark light" name="color-scheme">
 <style>/* Boilerplate: style-autolinks */
 .css.css, .property.property, .descriptor.descriptor {
@@ -2240,11 +2240,13 @@ pre[highlight], pre.highlight {
      <a href="#dom-attributes"><span class="secno">11</span> <span class="content">DOM Attributes</span></a>
      <ol class="toc">
       <li><a href="#boolean-props"><span class="secno">11.1</span> <span class="content">Boolean and Nullish Props</span></a>
-      <li><a href="#react-compat"><span class="secno">11.2</span> <span class="content">React Compatibility</span></a>
-      <li><a href="#style-prop"><span class="secno">11.3</span> <span class="content">Style</span></a>
-      <li><a href="#class-prop"><span class="secno">11.4</span> <span class="content">Class</span></a>
-      <li><a href="#innerhtml-prop"><span class="secno">11.5</span> <span class="content">innerHTML</span></a>
-      <li><a href="#prop-attr-resolution"><span class="secno">11.6</span> <span class="content">Property vs Attribute Resolution</span></a>
+      <li><a href="#prop-names"><span class="secno">11.2</span> <span class="content">Prop Names</span></a>
+      <li><a href="#react-compat"><span class="secno">11.3</span> <span class="content">React Compatibility</span></a>
+      <li><a href="#form-values"><span class="secno">11.4</span> <span class="content">Form Values</span></a>
+      <li><a href="#style-prop"><span class="secno">11.5</span> <span class="content">Style</span></a>
+      <li><a href="#class-prop"><span class="secno">11.6</span> <span class="content">Class</span></a>
+      <li><a href="#innerhtml-prop"><span class="secno">11.7</span> <span class="content">innerHTML</span></a>
+      <li><a href="#prop-attr-resolution"><span class="secno">11.8</span> <span class="content">Property vs Attribute Resolution</span></a>
      </ol>
     <li><a href="#special-components"><span class="secno">12</span> <span class="content">Special Components</span></a>
     <li>
@@ -2754,25 +2756,130 @@ A generator <a data-link-type="dfn" href="#component" id="ref-for-component①�
    </ol>
    <p><code>stopPropagation()</code> and <code>stopImmediatePropagation()</code> work as specified. Listener callbacks that throw are logged to the console rather than interrupting propagation. The return value follows the DOM spec: <code>true</code> unless <code>preventDefault()</code> was called.</p>
    <h2 class="heading settled" data-level="11" id="dom-attributes"><span class="secno">11. </span><span class="content">DOM Attributes</span><a class="self-link" href="#dom-attributes"></a></h2>
-   <p class="note" role="note"><span class="marker">Note:</span> This section is specific to the DOM <a data-link-type="dfn" href="#renderer" id="ref-for-renderer①⑨">renderer</a>.</p>
+   <p class="note" role="note"><span class="marker">Note:</span> This section is specific to the DOM and HTML <a data-link-type="dfn" href="#renderer" id="ref-for-renderer①⑨">renderers</a>. Both follow the same rules, so that the HTML <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⓪">renderer</a> prints what the DOM <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②①">renderer</a> would have rendered. The shared tables are in <code>src/_attrs.ts</code>, and <code>test/props.tsx</code> checks the rules against every property which the browser defines.</p>
    <h3 class="heading settled" data-level="11.1" id="boolean-props"><span class="secno">11.1. </span><span class="content">Boolean and Nullish Props</span><a class="self-link" href="#boolean-props"></a></h3>
+   <ol>
+    <li data-md>
+     <p><code>null</code> and <code>undefined</code> mean that the prop is not there. The element is what it would be if the prop had never been set, which is also what happens when a prop is left out of a later render.</p>
+    <li data-md>
+     <p>If the prop is a boolean DOM property (<code>disabled</code>, <code>checked</code>, <code>hidden</code>), booleans are assigned to it.</p>
+    <li data-md>
+     <p>If the attribute has a word for false, booleans are written as words, because leaving the attribute out would mean something else:</p>
+   </ol>
+   <table class="data">
+    <thead>
+     <tr>
+      <th>Attribute
+      <th><code>true</code>
+      <th><code>false</code>
+  
+    <tbody>
+     <tr>
+      <td><code>aria-*</code>
+      <td><code>"true"</code>
+      <td><code>"false"</code>
+    
+     <tr>
+      <td><code>contenteditable</code>, <code>draggable</code>, <code>spellcheck</code>, <code>writingsuggestions</code>
+      <td><code>"true"</code>
+      <td><code>"false"</code>
+    
+     <tr>
+      <td><code>value</code>
+      <td><code>"true"</code>
+      <td><code>"false"</code>
+    
+     <tr>
+      <td><code>translate</code>
+      <td><code>"yes"</code>
+      <td><code>"no"</code>
+    
+     <tr>
+      <td><code>autocorrect</code>
+      <td><code>"on"</code>
+      <td><code>"off"</code>
+  
+   </table>
+   <ol start="4">
+    <li data-md>
+     <p>Otherwise, <code>true</code> sets the attribute to an empty string, and <code>false</code> means that the prop is not there.</p>
+   </ol>
+   <p>Boolean attributes of MathML and SVG which take words, like <code>stretchy</code>, need the strings <code>"true"</code> and <code>"false"</code>.</p>
+   <p>Writable properties which a <a href="https://html.spec.whatwg.org/multipage/custom-elements.html">custom element</a> defines for itself are not covered by these rules. They are assigned every value as it is, and <code>undefined</code> when the prop is removed.</p>
+   <p>Functions are only assigned to properties. A function passed to a prop which is not a property is logged as an error and is not written to the element.</p>
+   <h3 class="heading settled" data-level="11.2" id="prop-names"><span class="secno">11.2. </span><span class="content">Prop Names</span><a class="self-link" href="#prop-names"></a></h3>
+   <p>Props can be named after the attribute or after the DOM property. Most of these only differ in case, which HTML ignores. The <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②②">renderers</a> know the attributes of the others:</p>
+   <table class="data">
+    <thead>
+     <tr>
+      <th>Prop
+      <th>Attribute
+  
+    <tbody>
+     <tr>
+      <td><code>className</code>
+      <td><code>class</code>
+    
+     <tr>
+      <td><code>htmlFor</code>
+      <td><code>for</code>
+    
+     <tr>
+      <td><code>acceptCharset</code>
+      <td><code>accept-charset</code>
+    
+     <tr>
+      <td><code>httpEquiv</code>
+      <td><code>http-equiv</code>
+    
+     <tr>
+      <td><code>ch</code>, <code>chOff</code>
+      <td><code>char</code>, <code>charoff</code>
+    
+     <tr>
+      <td><code>defaultValue</code>
+      <td><code>value</code>
+    
+     <tr>
+      <td><code>defaultChecked</code>
+      <td><code>checked</code>
+    
+     <tr>
+      <td><code>defaultSelected</code>
+      <td><code>selected</code>
+    
+     <tr>
+      <td><code>defaultMuted</code>
+      <td><code>muted</code>
+    
+     <tr>
+      <td><code>ariaLabel</code>, <code>ariaHidden</code>…
+      <td><code>aria-label</code>, <code>aria-hidden</code>…
+  
+   </table>
+   <p>These rules go by the name of the prop, and not by the tag. The exception is the <code>value</code> of <code>&lt;select></code> and <code>&lt;textarea></code> (<a href="#form-values">§ 11.4 Form Values</a>).</p>
+   <p>The media properties <code>volume</code>, <code>playbackRate</code>, <code>defaultPlaybackRate</code> and <code>preservesPitch</code> have no attribute, and go back to their defaults when they are unset. <code>currentTime</code> is left alone.</p>
+   <p>A prop which is <code>null</code> or <code>undefined</code> does not affect another prop with the same attribute. If both <code>value</code> and <code>defaultValue</code> are there, the HTML <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②③">renderer</a> prints <code>value</code>. The same goes for the other defaults. The exceptions are <code>class</code> and <code>for</code>, which win over <code>className</code> and <code>htmlFor</code> even if they are <code>undefined</code>.</p>
+   <h3 class="heading settled" data-level="11.3" id="react-compat"><span class="secno">11.3. </span><span class="content">React Compatibility</span><a class="self-link" href="#react-compat"></a></h3>
+   <p>These names and forms come from React and are accepted so that JSX can be copied from React code. They are converted in <code>src/_react.ts</code>, and the name in the DOM wins if both have a value:</p>
    <ul>
     <li data-md>
-     <p><code>true</code> sets the attribute to an empty string (<code>el.setAttribute(name, "")</code>).</p>
+     <p>Event props in camelCase (<code>onClick</code>, <code>onChange</code>) are lowercased (<code>onclick</code>, <code>onchange</code>). <code>onDoubleClick</code> is <code>ondblclick</code>.</p>
     <li data-md>
-     <p><code>false</code> or <code>null</code> removes the attribute (<code>el.removeAttribute(name)</code>).</p>
+     <p><code>dangerouslySetInnerHTML={{__html: html}}</code> is <code>innerHTML={html}</code>.</p>
+    <li data-md>
+     <p>SVG attributes in camelCase (<code>strokeWidth</code>, <code>xlinkHref</code>) are converted to the names in SVG (<code>stroke-width</code>, <code>xlink:href</code>).</p>
+    <li data-md>
+     <p><code>style</code> objects can have names in camelCase and numbers without units (<a href="#style-prop">§ 11.5 Style</a>).</p>
    </ul>
-   <h3 class="heading settled" data-level="11.2" id="react-compat"><span class="secno">11.2. </span><span class="content">React Compatibility</span><a class="self-link" href="#react-compat"></a></h3>
-   <p>The DOM <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⓪">renderer</a> accepts React-style prop names and normalizes them:</p>
-   <ul>
-    <li data-md>
-     <p><code>className</code> is treated as <code>class</code>.</p>
-    <li data-md>
-     <p>Event props with a camelCase name where the third character is uppercase (<code>onClick</code>, <code>onChange</code>) are lowercased before registration (<code>onclick</code>, <code>onchange</code>).</p>
-   </ul>
-   <h3 class="heading settled" data-level="11.3" id="style-prop"><span class="secno">11.3. </span><span class="content">Style</span><a class="self-link" href="#style-prop"></a></h3>
+   <p>These are not supported: <code>onClickCapture</code> and the other capture props, <code>suppressHydrationWarning</code>, and <code>defaultValue</code> on a <code>&lt;select></code>.</p>
+   <h3 class="heading settled" data-level="11.4" id="form-values"><span class="secno">11.4. </span><span class="content">Form Values</span><a class="self-link" href="#form-values"></a></h3>
+   <p>The <code>value</code> of a <code>&lt;select></code> is applied after its children are arranged, because only an option which exists can be selected. If there is no such option yet, the value is applied when a child renders it. The HTML <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②④">renderer</a> prints <code>selected</code> on the matching option.</p>
+   <p>The HTML <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑤">renderer</a> prints the <code>value</code> or <code>defaultValue</code> of a <code>&lt;textarea></code> as its text.</p>
+   <p>When <code>value</code> is <code>null</code> or <code>undefined</code> the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑥">renderer</a> leaves the choice of the user alone. Hydration does too, unless there is a <code>value</code>.</p>
+   <h3 class="heading settled" data-level="11.5" id="style-prop"><span class="secno">11.5. </span><span class="content">Style</span><a class="self-link" href="#style-prop"></a></h3>
    <p>The <code>style</code> prop accepts either a string or an object with <a href="https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-setproperty">CSS property names</a>. Both kebab-case (<code>font-size</code>) and camelCase (<code>fontSize</code>) are supported; camelCase names are converted to kebab-case. Numeric values are automatically suffixed with <code>px</code> for properties that accept <a href="https://drafts.csswg.org/css-values/#lengths">length units</a>.</p>
-   <h3 class="heading settled" data-level="11.4" id="class-prop"><span class="secno">11.4. </span><span class="content">Class</span><a class="self-link" href="#class-prop"></a></h3>
+   <h3 class="heading settled" data-level="11.6" id="class-prop"><span class="secno">11.6. </span><span class="content">Class</span><a class="self-link" href="#class-prop"></a></h3>
    <p>The <code>class</code> prop (or <code>className</code>) accepts a string or an object. When an object is provided, keys are space-separated class names and values are booleans that toggle them:</p>
    <div class="example" id="class-object">
     <a class="self-link" href="#class-object"></a>
@@ -2781,11 +2888,11 @@ A generator <a data-link-type="dfn" href="#component" id="ref-for-component①�
 <pre>&lt;div class={{"active": isActive, "disabled": isDisabled}} />
 </pre>
    </div>
-   <h3 class="heading settled" data-level="11.5" id="innerhtml-prop"><span class="secno">11.5. </span><span class="content">innerHTML</span><a class="self-link" href="#innerhtml-prop"></a></h3>
-   <p>The <code>innerHTML</code> prop bypasses child rendering entirely. When present, the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②①">renderer</a> sets the node’s content from the prop value and skips child arrangement — any children passed alongside <code>innerHTML</code> are ignored.</p>
-   <p>In the DOM <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②②">renderer</a>, <code>innerHTML</code> is assigned directly to the element’s <a href="https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-innerhtml"><code>innerHTML</code></a> property. In the HTML <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②③">renderer</a>, the prop value is emitted as the element’s content without escaping. Because <code>innerHTML</code> bypasses the framework’s escaping and child model, setting it to untrusted input creates a <a href="https://owasp.org/www-community/attacks/xss/">cross-site scripting</a> vulnerability. Authors must sanitize any user-provided content before passing it as <code>innerHTML</code>.</p>
-   <h3 class="heading settled" data-level="11.6" id="prop-attr-resolution"><span class="secno">11.6. </span><span class="content">Property vs Attribute Resolution</span><a class="self-link" href="#prop-attr-resolution"></a></h3>
-   <p>For each prop on a host <a data-link-type="dfn" href="#element" id="ref-for-element②②">element</a>, the DOM <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②④">renderer</a> decides whether to set it as a <a href="https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes">DOM property</a> or an <a href="https://dom.spec.whatwg.org/#concept-element-attribute">HTML attribute</a>. The default behavior tries the DOM property first: if the name exists on the element object and is writable, the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑤">renderer</a> assigns it directly (e.g. <code>el.value = "text"</code>). Otherwise, it falls back to <a href="https://dom.spec.whatwg.org/#dom-element-setattribute"><code>setAttribute</code></a>.</p>
+   <h3 class="heading settled" data-level="11.7" id="innerhtml-prop"><span class="secno">11.7. </span><span class="content">innerHTML</span><a class="self-link" href="#innerhtml-prop"></a></h3>
+   <p>The <code>innerHTML</code> prop bypasses child rendering entirely. When present, the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑦">renderer</a> sets the node’s content from the prop value and skips child arrangement — any children passed alongside <code>innerHTML</code> are ignored.</p>
+   <p>In the DOM <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑧">renderer</a>, <code>innerHTML</code> is assigned directly to the element’s <a href="https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-innerhtml"><code>innerHTML</code></a> property. In the HTML <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑨">renderer</a>, the prop value is emitted as the element’s content without escaping. Because <code>innerHTML</code> bypasses the framework’s escaping and child model, setting it to untrusted input creates a <a href="https://owasp.org/www-community/attacks/xss/">cross-site scripting</a> vulnerability. Authors must sanitize any user-provided content before passing it as <code>innerHTML</code>.</p>
+   <h3 class="heading settled" data-level="11.8" id="prop-attr-resolution"><span class="secno">11.8. </span><span class="content">Property vs Attribute Resolution</span><a class="self-link" href="#prop-attr-resolution"></a></h3>
+   <p>For each prop on a host <a data-link-type="dfn" href="#element" id="ref-for-element②②">element</a>, the DOM <a data-link-type="dfn" href="#renderer" id="ref-for-renderer③⓪">renderer</a> decides whether to set it as a <a href="https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes">DOM property</a> or an <a href="https://dom.spec.whatwg.org/#concept-element-attribute">HTML attribute</a>. Booleans, <code>null</code> and <code>undefined</code> are first converted by the rules in <a href="#boolean-props">§ 11.1 Boolean and Nullish Props</a>. The default behavior then tries the DOM property first: if the name exists on the element object and is writable, the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer③①">renderer</a> assigns it directly (e.g. <code>el.value = "text"</code>). Otherwise, it falls back to <a href="https://dom.spec.whatwg.org/#dom-element-setattribute"><code>setAttribute</code></a>.</p>
    <p>This heuristic works for most cases, but some props are ambiguous — a name might exist as both a property and an attribute with different semantics. The <code>prop:</code> and <code>attr:</code> prefixes force a specific interpretation:</p>
    <table class="data">
     <thead>
@@ -2797,16 +2904,16 @@ A generator <a data-link-type="dfn" href="#component" id="ref-for-component①�
     <tbody>
      <tr>
       <td><code>prop:</code>
-      <td>Always set as a DOM property
+      <td>Always set as a DOM property, with every value as it is. Removing the prop unsets it like any other
       <td><code>&lt;input prop:value="text" /></code> → <code>el.value = "text"</code>
     
      <tr>
       <td><code>attr:</code>
-      <td>Always set as an HTML attribute
+      <td>Always set as an HTML attribute, by the rules in <a href="#boolean-props">§ 11.1 Boolean and Nullish Props</a>
       <td><code>&lt;input attr:value="text" /></code> → <code>el.setAttribute("value", "text")</code>
   
    </table>
-   <p>Without a prefix, the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑥">renderer</a> also handles these special cases for boolean coercion: when a string value maps to a boolean DOM property (e.g. <code>&lt;details open="false"></code>), the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑦">renderer</a> forces <code>setAttribute</code> to avoid the property coercing <code>"false"</code> to <code>true</code>.</p>
+   <p>Without a prefix, the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer③②">renderer</a> also handles these special cases for boolean coercion: when a string value maps to a boolean DOM property (e.g. <code>&lt;details open="false"></code>), the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer③③">renderer</a> forces <code>setAttribute</code> to avoid the property coercing <code>"false"</code> to <code>true</code>.</p>
    <h2 class="heading settled" data-level="12" id="special-components"><span class="secno">12. </span><span class="content">Special Components</span><a class="self-link" href="#special-components"></a></h2>
    <table class="data">
     <thead>
@@ -2878,7 +2985,7 @@ A generator <a data-link-type="dfn" href="#component" id="ref-for-component①�
       <td><code>true</code>: the framework must adopt existing host nodes instead of creating new ones, patching all props onto the adopted node. String: the framework must adopt existing host nodes but treat props matched by the <a data-link-type="dfn" href="#prop-selector" id="ref-for-prop-selector①">prop selector</a> as quiet — they must not be patched, preserving the server-rendered values.
   
    </table>
-   <p>The <code>Copy</code> symbol may also be used as an individual prop value to skip patching that prop. When the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑧">renderer</a> encounters <code>Copy</code> as a value, it substitutes the previous render’s value for that prop. The framework uses the name "Copy" at three levels: the <code>Copy</code> <a data-link-type="dfn" href="#component" id="ref-for-component⑦④">component</a> (<a href="#special-components">§ 12 Special Components</a>) preserves an entire subtree at a given <a data-link-type="dfn" href="#position" id="ref-for-position④">position</a>; the <code>copy</code> prop (above) preserves all or selected props on a single <a data-link-type="dfn" href="#host-element" id="ref-for-host-element③">host element</a>; and <code>Copy</code> as a prop value preserves one individual prop. Each operates at a different granularity.</p>
+   <p>The <code>Copy</code> symbol may also be used as an individual prop value to skip patching that prop. When the <a data-link-type="dfn" href="#renderer" id="ref-for-renderer③④">renderer</a> encounters <code>Copy</code> as a value, it substitutes the previous render’s value for that prop. The framework uses the name "Copy" at three levels: the <code>Copy</code> <a data-link-type="dfn" href="#component" id="ref-for-component⑦④">component</a> (<a href="#special-components">§ 12 Special Components</a>) preserves an entire subtree at a given <a data-link-type="dfn" href="#position" id="ref-for-position④">position</a>; the <code>copy</code> prop (above) preserves all or selected props on a single <a data-link-type="dfn" href="#host-element" id="ref-for-host-element③">host element</a>; and <code>Copy</code> as a prop value preserves one individual prop. Each operates at a different granularity.</p>
    <div class="example" id="copy-as-value">
     <a class="self-link" href="#copy-as-value"></a>
 
@@ -2942,7 +3049,7 @@ import {createElement} from "@b9g/crank";
    </div>
    <p>The automatic transform is preferred for new projects.</p>
    <h3 class="heading settled" data-level="14.3" id="template-tags"><span class="secno">14.3. </span><span class="content">Template Tags</span><a class="self-link" href="#template-tags"></a></h3>
-   <p>For environments without a JSX compiler, the <code>jsx</code> and <code>html</code> <a href="https://tc39.es/ecma262/#sec-tagged-templates">tagged template literals</a> from <code>@b9g/crank/jsx-tag</code> produce <a data-link-type="dfn" href="#element" id="ref-for-element②④">elements</a> using standard JavaScript. Both names refer to the same function. The <code>@b9g/crank/standalone</code> module re-exports these along with everything from the root <code>@b9g/crank</code> module and both built-in <a data-link-type="dfn" href="#renderer" id="ref-for-renderer②⑨">renderers</a> (DOM and HTML), enabling single-file applications that run directly in browsers without a build step.</p>
+   <p>For environments without a JSX compiler, the <code>jsx</code> and <code>html</code> <a href="https://tc39.es/ecma262/#sec-tagged-templates">tagged template literals</a> from <code>@b9g/crank/jsx-tag</code> produce <a data-link-type="dfn" href="#element" id="ref-for-element②④">elements</a> using standard JavaScript. Both names refer to the same function. The <code>@b9g/crank/standalone</code> module re-exports these along with everything from the root <code>@b9g/crank</code> module and both built-in <a data-link-type="dfn" href="#renderer" id="ref-for-renderer③⑤">renderers</a> (DOM and HTML), enabling single-file applications that run directly in browsers without a build step.</p>
    <h4 class="heading settled" data-level="14.3.1" id="template-tag-tags"><span class="secno">14.3.1. </span><span class="content">Tags</span><a class="self-link" href="#template-tag-tags"></a></h4>
    <p>Opening tags use angle brackets. String <a data-link-type="dfn" href="#tag" id="ref-for-tag①③">tags</a> are written literally; <a data-link-type="dfn" href="#component" id="ref-for-component⑦⑤">component</a> and other expression <a data-link-type="dfn" href="#tag" id="ref-for-tag①④">tags</a> must be interpolated:</p>
    <div class="example" id="template-tag-example">
@@ -3540,7 +3647,7 @@ let dfnPanelData = {
 "delegate": {"dfnID":"delegate","dfnText":"delegate","external":false,"refSections":[],"url":"#delegate"},
 "dfn-child-normalization": {"dfnID":"dfn-child-normalization","dfnText":"Child Normalization","external":false,"refSections":[{"refs":[{"id":"ref-for-dfn-child-normalization"},{"id":"ref-for-dfn-child-normalization①"}],"title":"12. Special Components"}],"url":"#dfn-child-normalization"},
 "dfn-commit-sequence": {"dfnID":"dfn-commit-sequence","dfnText":"commit sequence","external":false,"refSections":[{"refs":[{"id":"ref-for-dfn-commit-sequence"}],"title":"13. Special Props"}],"url":"#dfn-commit-sequence"},
-"element": {"dfnID":"element","dfnText":"element","external":false,"refSections":[{"refs":[{"id":"ref-for-element"},{"id":"ref-for-element①"},{"id":"ref-for-element②"},{"id":"ref-for-element③"},{"id":"ref-for-element④"},{"id":"ref-for-element⑤"},{"id":"ref-for-element⑥"},{"id":"ref-for-element⑦"},{"id":"ref-for-element⑧"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-element⑨"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-element①⓪"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-element①①"},{"id":"ref-for-element①②"}],"title":"2.2. hydrate()"},{"refs":[{"id":"ref-for-element①③"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-element①④"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-element①⑤"},{"id":"ref-for-element①⑥"},{"id":"ref-for-element①⑦"},{"id":"ref-for-element①⑧"}],"title":"6.2. Same-Reference Optimization"},{"refs":[{"id":"ref-for-element①⑨"},{"id":"ref-for-element②⓪"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-element②①"}],"title":"10.2. Bubbling"},{"refs":[{"id":"ref-for-element②②"}],"title":"11.6. Property vs Attribute Resolution"},{"refs":[{"id":"ref-for-element②③"}],"title":"14. JSX"},{"refs":[{"id":"ref-for-element②④"}],"title":"14.3. Template Tags"}],"url":"#element"},
+"element": {"dfnID":"element","dfnText":"element","external":false,"refSections":[{"refs":[{"id":"ref-for-element"},{"id":"ref-for-element①"},{"id":"ref-for-element②"},{"id":"ref-for-element③"},{"id":"ref-for-element④"},{"id":"ref-for-element⑤"},{"id":"ref-for-element⑥"},{"id":"ref-for-element⑦"},{"id":"ref-for-element⑧"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-element⑨"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-element①⓪"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-element①①"},{"id":"ref-for-element①②"}],"title":"2.2. hydrate()"},{"refs":[{"id":"ref-for-element①③"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-element①④"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-element①⑤"},{"id":"ref-for-element①⑥"},{"id":"ref-for-element①⑦"},{"id":"ref-for-element①⑧"}],"title":"6.2. Same-Reference Optimization"},{"refs":[{"id":"ref-for-element①⑨"},{"id":"ref-for-element②⓪"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-element②①"}],"title":"10.2. Bubbling"},{"refs":[{"id":"ref-for-element②②"}],"title":"11.8. Property vs Attribute Resolution"},{"refs":[{"id":"ref-for-element②③"}],"title":"14. JSX"},{"refs":[{"id":"ref-for-element②④"}],"title":"14.3. Template Tags"}],"url":"#element"},
 "element-value": {"dfnID":"element-value","dfnText":"element value","external":false,"refSections":[{"refs":[{"id":"ref-for-element-value"},{"id":"ref-for-element-value①"},{"id":"ref-for-element-value②"},{"id":"ref-for-element-value③"},{"id":"ref-for-element-value④"},{"id":"ref-for-element-value⑤"},{"id":"ref-for-element-value⑥"},{"id":"ref-for-element-value⑦"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-element-value⑧"},{"id":"ref-for-element-value⑨"},{"id":"ref-for-element-value①⓪"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-element-value①①"},{"id":"ref-for-element-value①②"},{"id":"ref-for-element-value①③"},{"id":"ref-for-element-value①④"}],"title":"8.4. Callback Timing Reference"},{"refs":[{"id":"ref-for-element-value①⑤"},{"id":"ref-for-element-value①⑥"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-element-value①⑦"}],"title":"13. Special Props"}],"url":"#element-value"},
 "enqueue": {"dfnID":"enqueue","dfnText":"enqueues","external":false,"refSections":[{"refs":[{"id":"ref-for-enqueue"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-enqueue①"}],"title":"7.1. Blocking"},{"refs":[{"id":"ref-for-enqueue②"}],"title":"7.2. Enqueuing"}],"url":"#enqueue"},
 "enqueued": {"dfnID":"enqueued","dfnText":"enqueued","external":false,"refSections":[{"refs":[{"id":"ref-for-enqueued"},{"id":"ref-for-enqueued①"},{"id":"ref-for-enqueued②"},{"id":"ref-for-enqueued③"},{"id":"ref-for-enqueued④"}],"title":"7.2. Enqueuing"}],"url":"#enqueued"},
@@ -3554,7 +3661,7 @@ let dfnPanelData = {
 "prop-selector": {"dfnID":"prop-selector","dfnText":"prop selector","external":false,"refSections":[{"refs":[{"id":"ref-for-prop-selector"},{"id":"ref-for-prop-selector①"}],"title":"13. Special Props"}],"url":"#prop-selector"},
 "props": {"dfnID":"props","dfnText":"props","external":false,"refSections":[{"refs":[{"id":"ref-for-props"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-props①"},{"id":"ref-for-props②"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-props③"},{"id":"ref-for-props④"},{"id":"ref-for-props⑤"}],"title":"3.4. Async Generator Components"},{"refs":[{"id":"ref-for-props⑥"},{"id":"ref-for-props⑦"}],"title":"4.3. TypeScript"},{"refs":[{"id":"ref-for-props⑧"}],"title":"5. Props Iteration"},{"refs":[{"id":"ref-for-props⑨"}],"title":"5.1. Synchronous (for...of)"},{"refs":[{"id":"ref-for-props①⓪"},{"id":"ref-for-props①①"}],"title":"5.2. Asynchronous (for await...of)"},{"refs":[{"id":"ref-for-props①②"}],"title":"6. Reconciliation"},{"refs":[{"id":"ref-for-props①③"}],"title":"6.1. Position-Based Matching"},{"refs":[{"id":"ref-for-props①④"}],"title":"7.2. Enqueuing"},{"refs":[{"id":"ref-for-props①⑤"}],"title":"10. Events"},{"refs":[{"id":"ref-for-props①⑥"}],"title":"14.1. JSX Import Source"}],"url":"#props"},
 "provision": {"dfnID":"provision","dfnText":"provision","external":false,"refSections":[{"refs":[{"id":"ref-for-provision"}],"title":"2.3. Bridging"},{"refs":[{"id":"ref-for-provision①"}],"title":"4.2. Methods"},{"refs":[{"id":"ref-for-provision②"}],"title":"15.3. SuspenseList"}],"url":"#provision"},
-"renderer": {"dfnID":"renderer","dfnText":"renderer","external":false,"refSections":[{"refs":[{"id":"ref-for-renderer"},{"id":"ref-for-renderer①"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-renderer②"},{"id":"ref-for-renderer③"},{"id":"ref-for-renderer④"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-renderer⑤"},{"id":"ref-for-renderer⑥"},{"id":"ref-for-renderer⑦"},{"id":"ref-for-renderer⑧"},{"id":"ref-for-renderer⑨"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-renderer①⓪"}],"title":"2.2. hydrate()"},{"refs":[{"id":"ref-for-renderer①①"},{"id":"ref-for-renderer①②"}],"title":"2.3. Bridging"},{"refs":[{"id":"ref-for-renderer①③"},{"id":"ref-for-renderer①④"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-renderer①⑤"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-renderer①⑥"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-renderer①⑦"}],"title":"6.5. Child Normalization"},{"refs":[{"id":"ref-for-renderer①⑧"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-renderer①⑨"}],"title":"11. DOM Attributes"},{"refs":[{"id":"ref-for-renderer②⓪"}],"title":"11.2. React Compatibility"},{"refs":[{"id":"ref-for-renderer②①"},{"id":"ref-for-renderer②②"},{"id":"ref-for-renderer②③"}],"title":"11.5. innerHTML"},{"refs":[{"id":"ref-for-renderer②④"},{"id":"ref-for-renderer②⑤"},{"id":"ref-for-renderer②⑥"},{"id":"ref-for-renderer②⑦"}],"title":"11.6. Property vs Attribute Resolution"},{"refs":[{"id":"ref-for-renderer②⑧"}],"title":"13. Special Props"},{"refs":[{"id":"ref-for-renderer②⑨"}],"title":"14.3. Template Tags"}],"url":"#renderer"},
+"renderer": {"dfnID":"renderer","dfnText":"renderer","external":false,"refSections":[{"refs":[{"id":"ref-for-renderer"},{"id":"ref-for-renderer①"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-renderer②"},{"id":"ref-for-renderer③"},{"id":"ref-for-renderer④"}],"title":"2. Renderers"},{"refs":[{"id":"ref-for-renderer⑤"},{"id":"ref-for-renderer⑥"},{"id":"ref-for-renderer⑦"},{"id":"ref-for-renderer⑧"},{"id":"ref-for-renderer⑨"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-renderer①⓪"}],"title":"2.2. hydrate()"},{"refs":[{"id":"ref-for-renderer①①"},{"id":"ref-for-renderer①②"}],"title":"2.3. Bridging"},{"refs":[{"id":"ref-for-renderer①③"},{"id":"ref-for-renderer①④"}],"title":"2.4. Built-in Renderers"},{"refs":[{"id":"ref-for-renderer①⑤"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-renderer①⑥"}],"title":"6.4. Element Values"},{"refs":[{"id":"ref-for-renderer①⑦"}],"title":"6.5. Child Normalization"},{"refs":[{"id":"ref-for-renderer①⑧"}],"title":"10.1. EventTarget Delegation"},{"refs":[{"id":"ref-for-renderer①⑨"},{"id":"ref-for-renderer②⓪"},{"id":"ref-for-renderer②①"}],"title":"11. DOM Attributes"},{"refs":[{"id":"ref-for-renderer②②"},{"id":"ref-for-renderer②③"}],"title":"11.2. Prop Names"},{"refs":[{"id":"ref-for-renderer②④"},{"id":"ref-for-renderer②⑤"},{"id":"ref-for-renderer②⑥"}],"title":"11.4. Form Values"},{"refs":[{"id":"ref-for-renderer②⑦"},{"id":"ref-for-renderer②⑧"},{"id":"ref-for-renderer②⑨"}],"title":"11.7. innerHTML"},{"refs":[{"id":"ref-for-renderer③⓪"},{"id":"ref-for-renderer③①"},{"id":"ref-for-renderer③②"},{"id":"ref-for-renderer③③"}],"title":"11.8. Property vs Attribute Resolution"},{"refs":[{"id":"ref-for-renderer③④"}],"title":"13. Special Props"},{"refs":[{"id":"ref-for-renderer③⑤"}],"title":"14.3. Template Tags"}],"url":"#renderer"},
 "symbol-element": {"dfnID":"symbol-element","dfnText":"Symbol element","external":false,"refSections":[],"url":"#symbol-element"},
 "tag": {"dfnID":"tag","dfnText":"tag","external":false,"refSections":[{"refs":[{"id":"ref-for-tag"},{"id":"ref-for-tag①"},{"id":"ref-for-tag②"},{"id":"ref-for-tag③"},{"id":"ref-for-tag④"},{"id":"ref-for-tag⑤"}],"title":"1. Elements"},{"refs":[{"id":"ref-for-tag⑥"},{"id":"ref-for-tag⑦"}],"title":"3. Component Invocation"},{"refs":[{"id":"ref-for-tag⑧"}],"title":"6.1. Position-Based Matching"},{"refs":[{"id":"ref-for-tag⑨"},{"id":"ref-for-tag①⓪"},{"id":"ref-for-tag①①"},{"id":"ref-for-tag①②"}],"title":"7.4.1. Fallback Resurrection"},{"refs":[{"id":"ref-for-tag①③"},{"id":"ref-for-tag①④"}],"title":"14.3.1. Tags"}],"url":"#tag"},
 "unmount": {"dfnID":"unmount","dfnText":"unmount","external":false,"refSections":[{"refs":[{"id":"ref-for-unmount"}],"title":"2.1. render()"},{"refs":[{"id":"ref-for-unmount①"}],"title":"6.1. Position-Based Matching"},{"refs":[{"id":"ref-for-unmount②"},{"id":"ref-for-unmount③"}],"title":"8.2. On Unmount"}],"url":"#unmount"},
