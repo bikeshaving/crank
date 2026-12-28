@@ -8,7 +8,7 @@ import {
 } from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
-import {REACT_SVG_PROPS} from "./_svg.js";
+import {fromReactName, fromReactValue, hasInnerHTML} from "./_react.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const MATHML_NAMESPACE = "http://www.w3.org/1998/Math/MathML";
@@ -192,6 +192,23 @@ function patchProp(
 	if (copyProps != null && copyProps.has(name)) {
 		return;
 	}
+
+	const domName = fromReactName(
+		name,
+		isSVG,
+		typeof value === "function" || typeof oldValue === "function",
+	);
+	if (domName !== name) {
+		if (domName in props) {
+			// The prop with the name in the DOM wins.
+			return;
+		}
+
+		value = fromReactValue(name, value);
+		oldValue = fromReactValue(name, oldValue);
+		name = domName;
+	}
+
 	// handle prop:name or attr:name properties
 	const colonIndex = name.indexOf(":");
 	if (colonIndex !== -1) {
@@ -495,20 +512,6 @@ function patchProp(
 			}
 
 			break;
-		case "dangerouslySetInnerHTML": {
-			const htmlValue =
-				value && typeof value === "object" && "__html" in value
-					? (value.__html ?? "")
-					: "";
-			const oldHtmlValue =
-				oldValue && typeof oldValue === "object" && "__html" in oldValue
-					? (oldValue.__html ?? "")
-					: "";
-			if (htmlValue !== oldHtmlValue) {
-				element.innerHTML = htmlValue as any;
-			}
-			break;
-		}
 		case "htmlFor":
 			if ("for" in props) break;
 			if (value == null || value === false) {
@@ -518,25 +521,6 @@ function patchProp(
 			}
 			break;
 		default: {
-			if (
-				name[0] === "o" &&
-				name[1] === "n" &&
-				name[2] === name[2].toUpperCase() &&
-				(typeof value === "function" || typeof oldValue === "function")
-			) {
-				// Support React-style event names (onClick, onChange, etc.)
-				name = name.toLowerCase();
-				if (name === "ondoubleclick") {
-					// The one React event whose name is not that of the DOM event
-					name = "ondblclick";
-				}
-			}
-
-			// Support React-style SVG attribute names (strokeWidth, etc.)
-			if (isSVG && name in REACT_SVG_PROPS) {
-				name = REACT_SVG_PROPS[name];
-			}
-
 			const attrName = getAttributeName(name);
 			const isCustom = isCustomProperty(element, name);
 			let isPresence = false;
@@ -837,7 +821,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 				),
 			});
 		} else if (
-			"innerHTML" in props ||
+			hasInnerHTML(props) ||
 			(tag === "textarea" &&
 				(props.value != null || props.defaultValue != null))
 		) {
@@ -934,7 +918,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			);
 		}
 
-		if (!("innerHTML" in props) && !("dangerouslySetInnerHTML" in props)) {
+		if (!hasInnerHTML(props)) {
 			let oldChild = node.firstChild;
 			for (let i = 0; i < children.length; i++) {
 				const newChild = children[i];

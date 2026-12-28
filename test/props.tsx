@@ -263,4 +263,28 @@ describe("props", () => {
 			mock.restore();
 		}
 	});
+
+	test("switching between the React and DOM name of a prop", () => {
+		const fn1 = Sinon.fake();
+		const fn2 = Sinon.fake();
+		const click = () => (root.firstChild as HTMLElement).click();
+		render("button", {onClick: fn1});
+		render("button", {onclick: fn2});
+		click();
+		render("button", {onClick: fn1});
+		click();
+		render("button", {onClick: fn1, onclick: fn2});
+		click();
+		expect([fn1.callCount, fn2.callCount]).toEqual([1, 2]);
+
+		const html = {dangerouslySetInnerHTML: {__html: "<b>1</b>"}};
+		expect(render("p", html)).toBe("<p><b>1</b></p>");
+		expect(render("p", {innerHTML: "2"})).toBe("<p>2</p>");
+		expect(render("p", html)).toBe("<p><b>1</b></p>");
+		expect(render("p", {...html, innerHTML: "2"})).toBe("<p>2</p>");
+		expect(
+			htmlRenderer.render(createElement("p", {...html, innerHTML: "2"})),
+		).toBe("<p>2</p>");
+		expect(render("p", {})).toBe("<p></p>");
+	});
 });
