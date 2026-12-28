@@ -46,6 +46,8 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **An element which is reused before it was committed no longer leaves a second
+  node behind.** It could happen when three async renders overlapped.
 - **Children removed by an async render are unmounted when a later render
   finishes first.** They stayed in the document until the parent rendered
   again, or were never unmounted if the parent was gone by then.
