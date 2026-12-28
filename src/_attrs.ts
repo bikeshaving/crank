@@ -6,6 +6,8 @@
 const ATTRIBUTE_NAMES: Record<string, string> = {
 	acceptCharset: "accept-charset",
 	defaultChecked: "checked",
+	defaultMuted: "muted",
+	defaultSelected: "selected",
 	defaultValue: "value",
 	httpEquiv: "http-equiv",
 };
