@@ -51,15 +51,8 @@ function render(tag: string, props: Record<string, unknown>): string {
 }
 
 test("a prop which is unset leaves no trace", () => {
-	// Obsolete, not reflected under a name we know, or without a default.
-	const known = new Set([
-		"async",
-		"ch",
-		"chOff",
-		"encoding",
-		"length",
-		"preservesPitch",
-	]);
+	// Obsolete, or a state which is not ours to reset.
+	const known = new Set(["async", "encoding", "length"]);
 	const failures = new Set<string>();
 	let count = 0;
 	eachProperty((tag, name, initial) => {
@@ -355,6 +348,39 @@ test("defaultSelected and defaultMuted from the server", () => {
 		htmlRenderer.render(createElement("video", {defaultMuted: true})),
 		"<video muted></video>",
 	);
+});
+
+test("media properties without an attribute go back to their defaults", () => {
+	for (const [name, value, initial] of [
+		["defaultPlaybackRate", 2, 1],
+		["playbackRate", 2, 1],
+		["preservesPitch", false, true],
+		["volume", 0.5, 1],
+	] as const) {
+		for (const unset of [{}, {[name]: null}, {[name]: undefined}]) {
+			renderer.render(null, root);
+			render("video", unset);
+			const video = root.firstChild as any;
+			Assert.is(video[name], initial);
+			render("video", {[name]: value});
+			Assert.is(video[name], value);
+			render("video", unset);
+			Assert.is(video[name], initial);
+		}
+	}
+});
+
+test("encoding is an attribute of its own in MathML", () => {
+	const math = createElement(
+		"math",
+		null,
+		createElement("annotation", {encoding: "application/x-tex"}),
+	);
+	const expected =
+		'<math><annotation encoding="application/x-tex"></annotation></math>';
+	renderer.render(math, root);
+	Assert.is(root.innerHTML, expected);
+	Assert.is(htmlRenderer.render(math), expected);
 });
 
 test.run();

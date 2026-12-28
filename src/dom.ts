@@ -98,6 +98,14 @@ function isCustomProperty(element: Element, name: string): boolean {
 // Properties which have a state apart from their attribute.
 const STATEFUL_PROPS = new Set(["checked", "muted", "selected", "value"]);
 
+// Properties which have no attribute, and whose default is not empty.
+const PROPERTY_DEFAULTS: Record<string, unknown> = {
+	defaultPlaybackRate: 1,
+	playbackRate: 1,
+	preservesPitch: true,
+	volume: 1,
+};
+
 // A select can only select options which it has, so its value is set after its
 // children are arranged. The value is kept until there is an option for it.
 const selectValues = new WeakMap<Node, {value: string; isTried: boolean}>();
@@ -730,7 +738,7 @@ function unsetProp(
 	}
 
 	// Most properties follow their attribute. The others are reset, if there was
-	// a value to reset. There is no telling what to reset a number to.
+	// a value to reset. Other numbers, like currentTime, are left alone.
 	if (
 		oldValue != null &&
 		(!hasAttribute || STATEFUL_PROPS.has(name)) &&
@@ -738,7 +746,9 @@ function unsetProp(
 		isWritableProperty(element, name)
 	) {
 		const domValue = (element as any)[name];
-		if (typeof domValue === "string") {
+		if (Object.prototype.hasOwnProperty.call(PROPERTY_DEFAULTS, name)) {
+			(element as any)[name] = PROPERTY_DEFAULTS[name];
+		} else if (typeof domValue === "string") {
 			// contentEditable always follows its attribute, and "" is an error.
 			if (domValue !== "" && name !== "contentEditable") {
 				(element as any)[name] = "";
