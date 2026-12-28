@@ -1,0 +1,22 @@
+{
+  "_comment": "AUTO-GENERATED — do not edit by hand. Regenerate with scripts/parse-html-whatwg.ts.",
+  "source": "HTML Standard, attribute index",
+  "url": "https://html.spec.whatwg.org/multipage/indices.html",
+  "attributes": {
+    "itemid": {
+      "purpose": "Global identifier for a microdata item"
+    },
+    "itemprop": {
+      "purpose": "Property names of a microdata item"
+    },
+    "itemref": {
+      "purpose": "Referenced elements"
+    },
+    "itemscope": {
+      "purpose": "Introduces a microdata item"
+    },
+    "itemtype": {
+      "purpose": "Item types of a microdata item"
+    }
+  }
+}

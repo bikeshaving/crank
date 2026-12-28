@@ -29,6 +29,7 @@ describe("events", () => {
 	test("removing a camelCased onevent removes the listener", () => {
 		const mock = Sinon.fake();
 		for (const props of [{}, {onClick: null}, {onClick: undefined}]) {
+			// @ts-expect-error - React name
 			renderer.render(<button onClick={mock}>Click me</button>, document.body);
 			renderer.render(<button {...props}>Click me</button>, document.body);
 			(document.body.firstChild as HTMLButtonElement).click();
@@ -39,6 +40,7 @@ describe("events", () => {
 
 	test("onevent camelCased", () => {
 		const mock = Sinon.fake();
+		// @ts-expect-error - React-compat camelCase event prop (native is lowercase onclick)
 		renderer.render(<button onClick={mock}>Click me</button>, document.body);
 
 		const button = document.body.firstChild as HTMLButtonElement;

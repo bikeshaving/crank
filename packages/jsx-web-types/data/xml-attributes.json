@@ -1,0 +1,16 @@
+{
+  "_comment": "AUTO-GENERATED — do not edit by hand. Regenerate with scripts/parse-xml-w3c.ts.",
+  "source": "W3C schema for the XML namespace",
+  "url": "https://www.w3.org/2001/xml.xsd",
+  "attributes": {
+    "xml:lang": {},
+    "xml:space": {
+      "values": [
+        "default",
+        "preserve"
+      ]
+    },
+    "xml:base": {},
+    "xml:id": {}
+  }
+}
