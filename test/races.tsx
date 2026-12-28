@@ -550,4 +550,41 @@ describe("races", () => {
 			expect(unmounted.callCount).toBe(1);
 		});
 	});
+
+	test("an element which is reused before it was committed", async () => {
+		async function Slow({ms}: {ms: number}): Promise<null> {
+			await new Promise((resolve) => setTimeout(resolve, ms));
+			return null;
+		}
+
+		function Wrap({children}: {children: any}) {
+			return children;
+		}
+
+		renderer.render(
+			<main>
+				<Wrap key="k">
+					<Slow ms={120} />
+				</Wrap>
+				<p id="first" />
+			</main>,
+			document.body,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		renderer.render(
+			<main>
+				<Slow ms={100} />
+			</main>,
+			document.body,
+		);
+		await renderer.render(
+			<main>
+				<p>
+					<Slow ms={100} />
+				</p>
+			</main>,
+			document.body,
+		);
+		expect(document.body.innerHTML).toBe("<main><p></p></main>");
+	});
 });
