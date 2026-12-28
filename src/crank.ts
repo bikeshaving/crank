@@ -3328,13 +3328,17 @@ async function pullComponent<TNode, TResult>(
 	let done = false;
 	try {
 		let childError: any;
+		let lastDiff: Promise<undefined> | undefined;
 		while (!done) {
 			if (isPromiseLike(iterationP)) {
 				ctx.pull.iterationP = iterationP;
 			}
 
-			let onDiff!: Function;
-			ctx.pull.diff = new Promise((resolve) => (onDiff = resolve)).then(
+			const prevDiff = lastDiff;
+			let onDiff!: (diff: Promise<undefined> | undefined) => void;
+			const pullDiff: Promise<undefined> = new Promise<
+				Promise<undefined> | undefined
+			>((resolve) => (onDiff = resolve)).then(
 				(): undefined => {
 					if (
 						!(getFlag(ctx.ret, IsUpdating) || getFlag(ctx.ret, IsRefreshing))
@@ -3343,6 +3347,16 @@ async function pullComponent<TNode, TResult>(
 					}
 				},
 				(err) => {
+					// When this diff made the previous one reject, the error has been
+					// reported to whatever is waiting for the previous one.
+					if (prevDiff) {
+						prevDiff.catch((err1) => {
+							if (err1 === err) {
+								pullDiff.catch(NOOP);
+							}
+						});
+					}
+
 					if (
 						!(getFlag(ctx.ret, IsUpdating) || getFlag(ctx.ret, IsRefreshing)) ||
 						// TODO: is this flag necessary?
@@ -3354,6 +3368,7 @@ async function pullComponent<TNode, TResult>(
 					throw err;
 				},
 			);
+			ctx.pull.diff = pullDiff;
 
 			let iteration: ChildrenIteratorResult;
 			try {
@@ -3457,6 +3472,7 @@ async function pullComponent<TNode, TResult>(
 			} catch (err) {
 				onDiff(Promise.reject(err));
 			} finally {
+				lastDiff = diff;
 				onDiff(diff);
 				setFlag(ctx.ret, NeedsToYield, false);
 			}
