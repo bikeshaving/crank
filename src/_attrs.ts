@@ -5,6 +5,8 @@
 // names like tabIndex are not here.
 const ATTRIBUTE_NAMES: Record<string, string> = {
 	acceptCharset: "accept-charset",
+	ch: "char",
+	chOff: "charoff",
 	defaultChecked: "checked",
 	defaultMuted: "muted",
 	defaultSelected: "selected",

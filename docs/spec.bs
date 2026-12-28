@@ -434,6 +434,7 @@ Props can be named after the attribute or after the DOM property. Most of these 
     <tr><td>`htmlFor`<td>`for`
     <tr><td>`acceptCharset`<td>`accept-charset`
     <tr><td>`httpEquiv`<td>`http-equiv`
+    <tr><td>`ch`, `chOff`<td>`char`, `charoff`
     <tr><td>`defaultValue`<td>`value`
     <tr><td>`defaultChecked`<td>`checked`
     <tr><td>`defaultSelected`<td>`selected`
@@ -441,6 +442,10 @@ Props can be named after the attribute or after the DOM property. Most of these 
     <tr><td>`ariaLabel`, `ariaHidden`…<td>`aria-label`, `aria-hidden`…
   </tbody>
 </table>
+
+These rules go by the name of the prop, and not by the tag. The exception is the `value` of `<select>` and `<textarea>` ([[#form-values]]).
+
+The media properties `volume`, `playbackRate`, `defaultPlaybackRate` and `preservesPitch` have no attribute, and go back to their defaults when they are unset. `currentTime` is left alone.
 
 A prop which is `null` or `undefined` does not affect another prop with the same attribute. If both `value` and `defaultValue` are there, the HTML [=renderer=] prints `value`. The same goes for the other defaults.
 
