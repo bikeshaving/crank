@@ -595,6 +595,12 @@ function MyInput({ref, ...props}) {
 // Instead of className and htmlFor
 ```
 
+**Booleans, `null` and `undefined`** - The same for every prop
+```javascript
+<a href={isActive && url} />     // false, null and undefined: no attribute
+<button aria-expanded={false} /> // aria-* is written as "true" or "false"
+```
+
 ---
 
 ### Special Element Tags

@@ -83,6 +83,7 @@ renderer.render(<Timer message="Elapsed" />, document.getElementById("app"));
 |---|---|---|
 | `onClick` | `onclick` | Lowercase DOM event names |
 | `onChange` | `onchange` | Lowercase DOM event names |
+| `onDoubleClick` | `ondblclick` | The DOM name differs |
 | `className` | `class` | Standard HTML attributes |
 | `htmlFor` | `for` | Standard HTML attributes |
 | `dangerouslySetInnerHTML` | `innerHTML` | Direct DOM property |

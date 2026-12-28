@@ -417,7 +417,7 @@ Note: This section is specific to the DOM and HTML [=renderers=]. Both follow th
 
 Boolean attributes of MathML and SVG which take words, like `stretchy`, need the strings `"true"` and `"false"`.
 
-Properties which a [custom element](https://html.spec.whatwg.org/multipage/custom-elements.html) defines for itself are not covered by these rules. They are assigned every value as it is, and `undefined` when the prop is removed.
+Writable properties which a [custom element](https://html.spec.whatwg.org/multipage/custom-elements.html) defines for itself are not covered by these rules. They are assigned every value as it is, and `undefined` when the prop is removed.
 
 Functions are only assigned to properties. A function passed to a prop which is not a property is logged as an error and is not written to the element.
 
@@ -447,11 +447,11 @@ These rules go by the name of the prop, and not by the tag. The exception is the
 
 The media properties `volume`, `playbackRate`, `defaultPlaybackRate` and `preservesPitch` have no attribute, and go back to their defaults when they are unset. `currentTime` is left alone.
 
-A prop which is `null` or `undefined` does not affect another prop with the same attribute. If both `value` and `defaultValue` are there, the HTML [=renderer=] prints `value`. The same goes for the other defaults.
+A prop which is `null` or `undefined` does not affect another prop with the same attribute. If both `value` and `defaultValue` are there, the HTML [=renderer=] prints `value`. The same goes for the other defaults. The exceptions are `class` and `for`, which win over `className` and `htmlFor` even if they are `undefined`.
 
 ## React Compatibility ## {#react-compat}
 
-These names and forms come from React and are accepted so that JSX can be copied from React code. They are converted in `src/_react.ts`, and the name in the DOM wins if both are present:
+These names and forms come from React and are accepted so that JSX can be copied from React code. They are converted in `src/_react.ts`, and the name in the DOM wins if both have a value:
 
 - Event props in camelCase (`onClick`, `onChange`) are lowercased (`onclick`, `onchange`). `onDoubleClick` is `ondblclick`.
 - `dangerouslySetInnerHTML={{__html: html}}` is `innerHTML={html}`.
@@ -491,7 +491,7 @@ In the DOM [=renderer=], `innerHTML` is assigned directly to the element's [`inn
 
 ## Property vs Attribute Resolution ## {#prop-attr-resolution}
 
-For each prop on a host [=element=], the DOM [=renderer=] decides whether to set it as a [DOM property](https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes) or an [HTML attribute](https://dom.spec.whatwg.org/#concept-element-attribute). The default behavior tries the DOM property first: if the name exists on the element object and is writable, the [=renderer=] assigns it directly (e.g. `el.value = "text"`). Otherwise, it falls back to [`setAttribute`](https://dom.spec.whatwg.org/#dom-element-setattribute).
+For each prop on a host [=element=], the DOM [=renderer=] decides whether to set it as a [DOM property](https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes) or an [HTML attribute](https://dom.spec.whatwg.org/#concept-element-attribute). Booleans, `null` and `undefined` are first converted by the rules in [[#boolean-props]]. The default behavior then tries the DOM property first: if the name exists on the element object and is writable, the [=renderer=] assigns it directly (e.g. `el.value = "text"`). Otherwise, it falls back to [`setAttribute`](https://dom.spec.whatwg.org/#dom-element-setattribute).
 
 This heuristic works for most cases, but some props are ambiguous — a name might exist as both a property and an attribute with different semantics. The `prop:` and `attr:` prefixes force a specific interpretation:
 
@@ -501,7 +501,7 @@ This heuristic works for most cases, but some props are ambiguous — a name mig
   </thead>
   <tbody>
     <tr><td>`prop:`<td>Always set as a DOM property, with every value as it is. Removing the prop unsets it like any other<td>`<input prop:value="text" />` → `el.value = "text"`
-    <tr><td>`attr:`<td>Always set as an HTML attribute<td>`<input attr:value="text" />` → `el.setAttribute("value", "text")`
+    <tr><td>`attr:`<td>Always set as an HTML attribute, by the rules in [[#boolean-props]]<td>`<input attr:value="text" />` → `el.setAttribute("value", "text")`
   </tbody>
 </table>
 
