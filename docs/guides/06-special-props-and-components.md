@@ -156,8 +156,11 @@ function* List({elements}) {
 Starting in Crank 0.7, the `copy` prop can be a string to specify which props should be copied from the previous render. This provides fine-grained control over what gets updated.
 
 ```jsx
-// Copy all props except value (useful for leaving the value uncontrolled)
-<input copy="!value" type="text" placeholder="Enter text..." />
+// Copy only the value (useful for keeping what the user typed)
+<input copy="value" type="text" value="initial" />
+
+// Copy all props except value
+<input copy="!value" type="text" value={value} />
 
 // Copy only specific props
 <div copy="class id" class="container" id="main" data-test="foo" />
@@ -293,6 +296,45 @@ function *Button() {
 - Preserves classes added by third-party scripts
 - Prevents clobbering of external class modifications
 
+### Booleans, null and undefined
+These values work the same for every prop, in the browser and on the server:
+
+- `null` and `undefined` mean that the prop is not there. This is the same as leaving it out, and it removes what an earlier render set.
+- `true` adds an attribute without a value, and `false` removes it.
+- Some attributes have words for true and false. For `aria-*`, `contenteditable`, `draggable`, `spellcheck`, `value` and `writingsuggestions`, booleans are written as `"true"` and `"false"`. `translate` uses `"yes"` and `"no"`, and `autocorrect` uses `"on"` and `"off"`.
+
+```jsx
+<button disabled={true} />       // <button disabled="">
+<a href={isActive && url} />     // no href when isActive is false
+<div aria-hidden={true} />       // <div aria-hidden="true">
+<button aria-expanded={false} /> // <button aria-expanded="false">
+```
+
+Because `aria-label={false}` writes the word “false”, use `null` to leave out a label: `aria-label={isOpen ? "Close" : null}`.
+
+### The prop: and attr: prefixes
+Crank sets a DOM property if the element has one with the name of the prop, and an attribute otherwise. Use a prefix to choose:
+
+```jsx
+<input attr:value="text" />       // always the attribute
+<my-element prop:data={data} />   // always the property
+```
+
+`attr:` follows the rules for booleans above. `prop:` assigns every value as it is, and is not printed by the HTML renderer. The properties which a custom element defines also get every value as it is, without a prefix.
+
+### Form values
+`value` works on `<input>`, `<textarea>` and `<select>`, in the browser and on the server:
+
+```jsx
+<select value={color}>
+  <option value="red">Red</option>
+  <option value="blue">Blue</option>
+</select>
+<textarea value={text} />
+```
+
+When `value` is `null`, `undefined` or left out, what the user typed or chose is kept. `defaultValue` sets the first value of an `<input>` or `<textarea>`, and also keeps what the user typed.
+
 ### Prop Naming Conventions
 Crank strives to make copying and pasting HTML into your components as easy as possible, and to this extent it allows you to use `class` and `for` as props in your elements instead of `className` and `htmlFor`.
 
@@ -301,6 +343,8 @@ Crank strives to make copying and pasting HTML into your components as easy as p
 ```
 
 You can still use the `className` and `htmlFor` props as well, but the standard HTML names are preferred. When both are present on the same element (e.g. `class` and `className`), the native prop takes precedence.
+
+Other props can also be named after the attribute or the DOM property: `tabindex` or `tabIndex`, `aria-label` or `ariaLabel`.
 
 This philosophy extends to SVG elements. SVG attributes use kebab-case:
 
