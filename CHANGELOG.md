@@ -46,6 +46,9 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **Duplicates of a key which stays in place are reported.** They were missed,
+  and a later render could leave an old component mounted, or replace one which
+  should have kept its state.
 - **An element which is reused before it was committed no longer leaves a second
   node behind.** It could happen when three async renders overlapped.
 - **Children removed by an async render are unmounted when a later render
