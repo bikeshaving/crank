@@ -46,6 +46,9 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **Children of `Suspense` which fail before the fallback is shown only reject
+  the render.** The error was also reported as an unhandled rejection, which
+  stops a Node.js server.
 - **Duplicates of a key which stays in place are reported.** They were missed,
   and a later render could leave an old component mounted, or replace one which
   should have kept its state.
