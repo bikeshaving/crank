@@ -9,6 +9,11 @@
     "./client.js": "./client.js",
     "./server.js": "./server.js"
   },
+  "files": [
+    "client.js",
+    "index.js",
+    "server.js"
+  ],
   "keywords": [
     "astro",
     "astro-component",
@@ -25,7 +30,11 @@
     "node": ">=16.12.0"
   },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@b9g/crank": "file:../../"
   },
   "main": "index.js",
   "module": "index.js",

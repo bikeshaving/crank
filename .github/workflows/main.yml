@@ -60,16 +60,40 @@ jobs:
         run: bunx playwright install --with-deps ${{ matrix.browser }}
       - name: Run core tests
         run: bunx libuild test test/ --platform ${{ matrix.browser }}
-      - name: Run eslint plugin tests
-        run: bun run test:eslint
       # The hot reload package resolves Crank to the build
       - name: Build
         run: bun run build
-      - name: Run hot reload tests
-        run: bun run test:hot
       - name: Run hot reload tests in the browser
         run: BROWSER=${{ matrix.browser }} bun run test:e2e
         working-directory: packages/crank-hot
+
+  packages:
+    name: Package (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - astro-crank
+          - crank-codemods
+          - crank-hot
+          - crankdown
+          - create-crank
+          - eslint-plugin-crank
+    steps:
+      - uses: actions/checkout@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install
+      # The packages resolve Crank to the build
+      - run: bun run build
+      - run: bun run --if-present build
+        working-directory: packages/${{ matrix.package }}
+      - run: bun run --if-present typecheck
+        working-directory: packages/${{ matrix.package }}
+      - run: bun run --if-present lint
+        working-directory: packages/${{ matrix.package }}
+      - run: bun run test
+        working-directory: packages/${{ matrix.package }}
 
   changes:
     name: Detect Changes
@@ -91,7 +115,7 @@ jobs:
 
   deploy:
     name: Deploy Website
-    needs: [lint, typecheck, build, test, changes]
+    needs: [lint, typecheck, build, test, packages, changes]
     if: github.ref == 'refs/heads/main' && needs.changes.outputs.website == 'true'
     runs-on: ubuntu-latest
     permissions:

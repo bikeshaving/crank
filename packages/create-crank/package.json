@@ -7,6 +7,9 @@
   "bin": {
     "create-crank": "./bin/create.js"
   },
+  "scripts": {
+    "test": "node --check bin/create.js"
+  },
   "files": [
     "bin"
   ],
