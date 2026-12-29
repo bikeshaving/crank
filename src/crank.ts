@@ -454,17 +454,14 @@ const IsSupersededByRefresh = 1 << 18;
 /** Set while the children of a retainer are linked, on the old children. */
 const IsPrevious = 1 << 19;
 
-/**
- * A flag for a retainer which is not a child anymore, but is shown until the component
- * which replaced it has finished scheduling.
- */
+/** A flag for an old child which is shown in place of a scheduling one. */
 const IsHeld = 1 << 20;
 
 /** A flag for a child which is shown until its async cleanup has settled. */
 const IsLeaving = 1 << 21;
 
-/** A flag for a retainer which might have children which are leaving. */
-const HasLeaving = 1 << 22;
+/** A flag for a retainer with linked children which are not in the latest version. */
+const HasOld = 1 << 22;
 
 function getFlag(ret: Retainer<unknown>, flag: number): boolean {
 	return !!(ret.f & flag);
@@ -501,7 +498,6 @@ class Retainer<TNode, TScope = unknown> {
 	 * removed, added again and so on. It is undefined if it is in all of them.
 	 */
 	declare history: Array<number> | undefined;
-	declare fallback: Retainer<TNode, TScope> | undefined;
 	// This is only assigned for host, text and raw elements.
 	declare value: ElementValue<TNode> | undefined;
 	declare scope: TScope | undefined;
@@ -525,7 +521,6 @@ class Retainer<TNode, TScope = unknown> {
 		this.next = undefined;
 		this.index = 0;
 		this.history = undefined;
-		this.fallback = undefined;
 		this.value = undefined;
 		this.oldProps = undefined;
 		this.pendingDiff = undefined;
@@ -567,11 +562,24 @@ function skipHidden<TNode, TScope>(
 	child: Retainer<TNode, TScope> | undefined,
 ): Retainer<TNode, TScope> | undefined {
 	const id = parent.versions ? parent.versions[0].id : Infinity;
-	while (child && !getFlag(child, IsLeaving) && !isInVersion(child, id)) {
+	while (
+		child &&
+		!getFlag(child, IsLeaving) &&
+		!getFlag(child, IsHeld) &&
+		!isInVersion(child, id)
+	) {
 		child = child.next;
 	}
 
 	return child;
+}
+
+/** Checks whether a child has replaced another, or the other way around. */
+function isSamePlace(ret: Retainer<unknown>, ret1: Retainer<unknown>): boolean {
+	const key = ret.el.props.key;
+	return (
+		key === ret1.el.props.key && (key !== undefined || ret.index === ret1.index)
+	);
 }
 
 /** Skips the children which are not in the latest version. */
@@ -599,7 +607,8 @@ function getValue<TNode>(
 	index?: number,
 ): ElementValue<TNode> {
 	if (getFlag(ret, IsScheduling) && isNested) {
-		return ret.fallback ? getValue(ret.fallback, isNested, index) : undefined;
+		// Another child is shown in place of this one.
+		return;
 	} else if (ret.el.tag === Portal) {
 		return;
 	} else if (ret.el.tag === Fragment || typeof ret.el.tag === "function") {
@@ -1269,7 +1278,7 @@ function linkChildren<TNode, TScope>(
 		previous = child;
 	};
 
-	if (!isVersioned && !isMoving && !getFlag(parent, HasLeaving)) {
+	if (!isVersioned && !isMoving && !getFlag(parent, HasOld)) {
 		for (let i = 0; i < children.length; i++) {
 			const child = children[i];
 			if (child) {
@@ -1367,7 +1376,7 @@ function linkChildren<TNode, TScope>(
 	if (isVersioned) {
 		version = {id, size, settled: !isPending};
 		(parent.versions = parent.versions || [
-			{id: 0, size: oldSize, settled: true},
+			{id: id - 1, size: oldSize, settled: true},
 		]).push(version);
 	}
 
@@ -1418,48 +1427,31 @@ function replaceRetainer<TNode, TScope>(
 	ret: Retainer<TNode, TScope>,
 	child: Element,
 	index: number,
-	siblings: Array<Retainer<TNode, TScope> | undefined> | undefined,
+	siblings: Array<Retainer<TNode, TScope> | undefined>,
 ): Retainer<TNode, TScope> {
-	let predecessor = ret;
-	let candidate = ret.fallback;
-	while (
-		candidate &&
-		(candidate.el.tag !== child.tag ||
-			(siblings && siblings.includes(candidate)))
-	) {
-		predecessor = candidate;
-		candidate = candidate.fallback;
-	}
-
-	if (candidate) {
-		setFlag(candidate, IsHeld, false);
-		if (!getFlag(candidate, DidCommit)) {
-			predecessor.fallback = candidate.fallback;
-			candidate.fallback = ret;
-		}
-	} else {
-		for (let ret1 = parent.children; ret1; ret1 = ret1.next) {
-			if (
-				ret1.index === index &&
-				ret1.el.tag === child.tag &&
-				ret1.el.props.key === child.props.key &&
-				!getFlag(ret1, IsLeaving) &&
-				!isInVersion(ret1, Infinity) &&
-				!(siblings && siblings.includes(ret1))
-			) {
-				candidate = ret1;
+	let result: Retainer<TNode, TScope> | undefined;
+	for (let ret1 = parent.children; ret1; ret1 = ret1.next) {
+		if (
+			ret1 !== ret &&
+			isSamePlace(ret1, ret) &&
+			!getFlag(ret1, IsLeaving) &&
+			!isInVersion(ret1, Infinity) &&
+			!siblings.includes(ret1)
+		) {
+			ret1.index = index;
+			if (ret1.el.tag === child.tag) {
+				result = ret1;
 			}
 		}
 	}
 
-	if (candidate) {
-		candidate.el = child;
-		return candidate;
+	ret.index = index;
+	if (result) {
+		result.el = child;
+		return result;
 	}
 
-	const result = new Retainer<TNode, TScope>(child);
-	result.fallback = ret;
-	return result;
+	return new Retainer<TNode, TScope>(child);
 }
 
 function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
@@ -1551,7 +1543,9 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			}
 		}
 
-		if (!ret && old) {
+		if (ret && ret === old) {
+			old = skipOld(old.next);
+		} else if (!ret && old) {
 			isMoving = true;
 		}
 
@@ -1801,8 +1795,6 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				hydrationNodes,
 			);
 		}
-
-		ret.fallback = undefined;
 	}
 
 	if (skippedHydrationNodes) {
@@ -1844,115 +1836,21 @@ function commitChildren<
 	hydrationNodes: Array<TNode> | undefined,
 ): Array<TNode> {
 	let values: Array<TNode> = [];
+	let isScheduling = false;
 	const oldVersion = dropVersions(parent);
 	for (
-		let shown = skipHidden(parent, parent.children);
-		shown;
-		shown = skipHidden(parent, shown.next)
+		let child = skipHidden(parent, parent.children);
+		child;
+		child = skipHidden(parent, child.next)
 	) {
-		if (getFlag(shown, IsLeaving)) {
+		if (getFlag(child, IsLeaving) || getFlag(child, IsHeld)) {
 			continue;
 		}
 
-		let child: Retainer<TNode, TScope> | undefined = shown;
-		let schedulePromises1: Array<unknown> | undefined;
-		let isSchedulingFallback = false;
-		let scheduling: Retainer<TNode, TScope> | undefined;
-		while (
-			child &&
-			((!getFlag(child, DidDiff) && child.fallback) ||
-				getFlag(child, IsScheduling))
-		) {
-			// If the child is scheduling, it is a component retainer so ctx will be
-			// defined.
-			if (getFlag(child, IsScheduling) && child.ctx!.schedule) {
-				(schedulePromises1 = schedulePromises1 || []).push(
-					child.ctx!.schedule.promise,
-				);
-				isSchedulingFallback = true;
-				scheduling = scheduling || child;
-			}
-
-			child = child.fallback;
-			// When a scheduling component is mounting asynchronously but diffs
-			// immediately, it will cause previous async diffs to settle due to the
-			// chasing mechanism. This would cause earlier renders to resolve sooner
-			// than expected, because the render would be missing both its usual
-			// children and the children of the scheduling render. Therefore, we need
-			// to defer the settling of previous renders until either that render
-			// settles, or the scheduling component finally finishes scheduling.
-			//
-			// To do this, we take advantage of the fact that commits for aborted
-			// renders will still fire and walk the tree. During that commit walk,
-			// when we encounter a scheduling element, we push a race of the
-			// scheduling promise with the inflight diff of the async fallback
-			// fallback to schedulePromises to delay the initiator.
-			//
-			// However, we need to make sure we only use the inflight diffs for the
-			// fallback which we are trying to delay, in the case of multiple renders
-			// and fallbacks. To do this, we take advantage of the fact that when
-			// multiple renders race (e.g., render1->render2->render3->scheduling
-			// component), the chasing mechanism will call stale commits in reverse
-			// order.
-			//
-			// We can use this ordering to delay to find which fallbacks we need to
-			// add to the race. Each commit call progressively marks an additional
-			// fallback as a scheduling fallback, and does not contribute to the
-			// scheduling promises if it is further than the last seen level.
-			//
-			// This prevents promise contamination where newer renders settle early
-			// due to diffs from older renders.
-			if (schedulePromises1 && isSchedulingFallback && child) {
-				if (!getFlag(child, DidDiff)) {
-					const fallback = child;
-					const index1 = index;
-					schedulePromises1.push(
-						Promise.resolve(getInflightDiff(fallback)).then(() => {
-							if (isFallback(scheduling!, fallback)) {
-								commit(
-									adapter,
-									host,
-									fallback,
-									ctx,
-									scope,
-									root,
-									index1,
-									[],
-									undefined,
-								);
-								propagateComponent(scheduling!.ctx!);
-							}
-						}),
-					);
-				} else {
-					// If a scheduling component's fallback has already diffed, we do not
-					// need delay the render.
-					schedulePromises1 = undefined;
-				}
-
-				if (getFlag(child, IsSchedulingFallback)) {
-					// This fallback was marked by a more recent commit - keep processing
-					// deeper levels
-					isSchedulingFallback = true;
-				} else {
-					// First unmarked fallback we've encountered - mark it and stop
-					// contributing to schedulePromises1 for deeper levels.
-					setFlag(child, IsSchedulingFallback, true);
-					isSchedulingFallback = false;
-				}
-			}
-		}
-
-		if (schedulePromises1 && schedulePromises1.length > 1) {
-			schedulePromises.push(safeRace(schedulePromises1));
-		}
-
-		// A fallback which is pending is committed when its diff settles.
-		if (
-			child &&
-			(!scheduling || getFlag(child, DidDiff) || getFlag(child, DidCommit))
-		) {
-			const value = commit(
+		const wasScheduling = getFlag(child, IsScheduling);
+		let value: ElementValue<TNode>;
+		if (!wasScheduling) {
+			value = commit(
 				adapter,
 				host,
 				child,
@@ -1963,16 +1861,33 @@ function commitChildren<
 				schedulePromises,
 				hydrationNodes,
 			);
+		}
 
-			if (Array.isArray(value)) {
-				for (let j = 0; j < value.length; j++) {
-					values.push(value[j]);
-				}
-				index += value.length;
-			} else if (value) {
-				values.push(value);
-				index++;
+		if (getFlag(child, IsScheduling) && child.ctx!.schedule) {
+			isScheduling = true;
+			child.ctx!.schedule.onShow = () =>
+				prune(adapter, host, ctx, root, parent, undefined);
+			commitFallback(
+				adapter,
+				host,
+				ctx,
+				scope,
+				root,
+				parent,
+				child,
+				index,
+				wasScheduling ? schedulePromises : undefined,
+			);
+		}
+
+		if (Array.isArray(value)) {
+			for (let j = 0; j < value.length; j++) {
+				values.push(value[j]);
 			}
+			index += value.length;
+		} else if (value) {
+			values.push(value);
+			index++;
 		}
 	}
 
@@ -1980,24 +1895,121 @@ function commitChildren<
 		prune(adapter, host, ctx, root, parent, oldVersion);
 	}
 
-	if (getFlag(parent, HasLeaving)) {
+	if (isScheduling || getFlag(parent, HasOld)) {
 		values = getChildValues(parent);
 	}
 
 	return values;
 }
 
-/** Checks whether a retainer is what a scheduling component is showing. */
-function isFallback(
-	scheduling: Retainer<unknown>,
-	fallback: Retainer<unknown>,
-): boolean {
-	let ret: Retainer<unknown> | undefined = scheduling;
-	while (ret && ret !== fallback && getFlag(ret, IsScheduling)) {
-		ret = ret.fallback;
+/**
+ * Finds the latest child which can be shown in place of a component which is
+ * scheduling, and commits it.
+ *
+ * When a scheduling component is mounting asynchronously but diffs immediately,
+ * it causes previous async diffs to settle, so earlier renders would resolve
+ * without their own children or the children of the scheduling component.
+ * Therefore, commits of earlier renders wait for the component to finish
+ * scheduling, or for the children which they are rendering.
+ *
+ * When multiple renders race, stale commits are called in reverse order. Each
+ * commit marks one more pending child and waits for the ones up to there, so
+ * newer renders do not settle early because of older ones.
+ *
+ * @param schedulePromises - Defined when called for an earlier render.
+ */
+function commitFallback<
+	TNode,
+	TScope,
+	TRoot extends TNode | undefined,
+	TResult,
+>(
+	adapter: RenderAdapter<TNode, unknown, TRoot, TResult>,
+	host: Retainer<TNode, TScope>,
+	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
+	scope: TScope | undefined,
+	root: TRoot | undefined,
+	parent: Retainer<TNode, TScope>,
+	child: Retainer<TNode, TScope>,
+	index: number,
+	schedulePromises: Array<PromiseLike<unknown>> | undefined,
+): void {
+	const id = parent.versions ? parent.versions[0].id : Infinity;
+	const fallbacks: Array<Retainer<TNode, TScope>> = [];
+	for (let ret = parent.children; ret; ret = ret.next) {
+		if (
+			ret !== child &&
+			isSamePlace(ret, child) &&
+			!getFlag(ret, IsLeaving) &&
+			!isInVersion(ret, id)
+		) {
+			fallbacks.unshift(ret);
+		}
 	}
 
-	return ret === fallback;
+	let promises: Array<PromiseLike<unknown>> = [child.ctx!.schedule!.promise];
+	let isWaiting = !!schedulePromises;
+	let shown: Retainer<TNode, TScope> | undefined;
+	for (const ret of fallbacks) {
+		if (getFlag(ret, DidDiff)) {
+			if (isWaiting) {
+				// There is something to show, so there is no need to wait.
+				promises = [];
+			}
+
+			if (!getFlag(ret, IsScheduling)) {
+				shown = ret;
+				break;
+			} else if (ret.ctx!.schedule) {
+				promises.push(ret.ctx!.schedule.promise);
+				isWaiting = !!schedulePromises;
+			}
+		} else if (isWaiting) {
+			promises.push(
+				Promise.resolve(getInflightDiff(ret)).then(() => {
+					if (
+						getFlag(child, IsScheduling) &&
+						!getFlag(child, IsUnmounted) &&
+						skipHidden(parent, child) === child
+					) {
+						commitFallback(
+							adapter,
+							host,
+							ctx,
+							scope,
+							root,
+							parent,
+							child,
+							index,
+							undefined,
+						);
+						propagateComponent(child.ctx!);
+					}
+				}),
+			);
+		}
+
+		if (isWaiting) {
+			isWaiting = getFlag(ret, IsSchedulingFallback);
+			setFlag(ret, IsSchedulingFallback);
+		}
+	}
+
+	if (shown) {
+		commit(adapter, host, shown, ctx, scope, root, index, [], undefined);
+		for (const ret of fallbacks) {
+			if (ret !== shown && getFlag(ret, IsHeld)) {
+				setFlag(ret, IsHeld, false);
+				detach(adapter, host, root, ret);
+			}
+		}
+
+		setFlag(shown, IsHeld);
+	}
+
+	if (schedulePromises && promises.length > 1) {
+		schedulePromises.push(safeRace(promises));
+	}
 }
 
 /**
@@ -2028,65 +2040,74 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
 	root: TRoot | undefined,
 	parent: Retainer<TNode, TScope>,
-	oldVersion: Version,
+	oldVersion: Version | undefined,
 ): void {
-	const [version, ...pending] = parent.versions!;
-	if (!pending.length) {
+	const versions = parent.versions || [{id: Infinity, size: 0, settled: true}];
+	const id = versions[0].id;
+	if (versions.length === 1) {
 		parent.versions = undefined;
 	}
 
+	const scheduling: Array<Retainer<TNode, TScope>> = [];
 	for (let child = parent.children; child; child = child.next) {
-		if (getFlag(child, IsScheduling) && isInVersion(child, version.id)) {
-			for (let ret = child.fallback; ret; ret = ret.fallback) {
-				setFlag(ret, IsHeld);
-			}
+		if (getFlag(child, IsScheduling) && isInVersion(child, id)) {
+			scheduling.push(child);
 		}
 	}
 
+	setFlag(parent, HasOld, false);
 	let previous: Retainer<TNode, TScope> | undefined;
 	let next: Retainer<TNode, TScope> | undefined;
 	for (let child = parent.children; child; child = next) {
 		next = child.next;
-		const wasShown = isInVersion(child, oldVersion.id);
-		if (
-			getFlag(child, IsLeaving) ||
-			isInVersion(child, version.id) ||
-			pending.some(({id}) => isInVersion(child, id))
-		) {
-			if (
-				wasShown &&
-				!getFlag(child, IsLeaving) &&
-				!getFlag(child, IsHeld) &&
-				!isInVersion(child, version.id)
-			) {
-				detach(adapter, host, root, child);
-			}
-
+		const wasShown =
+			getFlag(child, IsHeld) ||
+			(!!oldVersion && isInVersion(child, oldVersion.id));
+		const isShown = isInVersion(child, id);
+		const isFallback =
+			!isShown && scheduling.some((child1) => isSamePlace(child, child1));
+		if (!isFallback) {
 			setFlag(child, IsHeld, false);
-			if (!pending.length) {
-				child.history = undefined;
-			}
-
-			previous = child;
-			continue;
 		}
 
-		if (!getFlag(child, IsHeld)) {
+		let isNeeded = getFlag(child, IsLeaving) || isShown;
+		if (
+			!isNeeded &&
+			(isFallback || versions.some(({id}) => isInVersion(child, id)))
+		) {
+			isNeeded = true;
+			if (wasShown && !getFlag(child, IsHeld)) {
+				detach(adapter, host, root, child);
+			}
+		}
+
+		if (!isNeeded) {
 			const promise = unmount(adapter, host, ctx, root, child, false);
 			if (promise && wasShown) {
 				leave(parent, child, promise);
-				previous = child;
-				continue;
+				isNeeded = true;
 			}
 		}
 
-		if (previous) {
-			previous.next = next;
-		} else {
-			parent.children = next;
-		}
+		if (isNeeded) {
+			if (!parent.versions && isShown) {
+				child.history = undefined;
+			}
 
-		child.next = undefined;
+			if (!isShown || getFlag(child, IsLeaving)) {
+				setFlag(parent, HasOld);
+			}
+
+			previous = child;
+		} else {
+			if (previous) {
+				previous.next = next;
+			} else {
+				parent.children = next;
+			}
+
+			child.next = undefined;
+		}
 	}
 }
 
@@ -2098,13 +2119,13 @@ function leave<TNode, TScope>(
 	child: Retainer<TNode, TScope>,
 	promise: Promise<unknown>,
 ): void {
-	setFlag(parent, HasLeaving);
+	setFlag(parent, HasOld);
 	setFlag(child, IsLeaving);
 	child.history = undefined;
 	leavingMap.set(child, promise);
 	promise.finally(() => {
 		setFlag(child, IsLeaving, false);
-		setFlag(parent, HasLeaving, false);
+		setFlag(parent, HasOld, false);
 		let previous: Retainer<TNode, TScope> | undefined;
 		for (let child1 = parent.children; child1; child1 = child1.next) {
 			if (child1 !== child) {
@@ -2115,8 +2136,8 @@ function leave<TNode, TScope>(
 				parent.children = child.next;
 			}
 
-			if (getFlag(child1, IsLeaving)) {
-				setFlag(parent, HasLeaving);
+			if (getFlag(child1, IsLeaving) || !isInVersion(child1, Infinity)) {
+				setFlag(parent, HasOld);
 			}
 		}
 	});
@@ -2138,41 +2159,6 @@ function detach<TNode, TRoot extends TNode | undefined>(
 			isNested: false,
 			root,
 		});
-	}
-}
-
-/**
- * Unmounts the retainers which were shown in place of a scheduling component.
- */
-function releaseFallback<
-	TNode,
-	TScope,
-	TRoot extends TNode | undefined,
-	TResult,
->(
-	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
-	host: Retainer<TNode>,
-	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
-	root: TRoot | undefined,
-	ret: Retainer<TNode>,
-	isNested: boolean,
-	isUnmounting: boolean,
-): void {
-	const fallback = ret.fallback;
-	ret.fallback = undefined;
-	if (fallback) {
-		if (getFlag(fallback, IsHeld)) {
-			setFlag(fallback, IsHeld, false);
-			// This releases the fallback of the fallback as well.
-			const promise = unmount(adapter, host, ctx, root, fallback, isNested);
-			if (promise) {
-				fallback.next = ret.children;
-				ret.children = fallback;
-				leave(ret, fallback, promise);
-			}
-		} else if (getFlag(fallback, DidCommit) && !isUnmounting) {
-			detach(adapter, host, root, fallback);
-		}
 	}
 }
 
@@ -2543,7 +2529,6 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		setFlag(ret, IsUnmounted);
 	}
 
-	releaseFallback(adapter, host, ctx, root, ret, isNested, true);
 	if (typeof ret.el.tag === "function") {
 		return unmountComponent(ret.ctx!, isNested);
 	} else if (ret.el.tag === Fragment) {
@@ -2653,6 +2638,8 @@ interface PullController {
 interface ScheduleController {
 	promise: Promise<unknown>;
 	onAbort: () => void;
+	/** Unmounts the children which were shown in place of the component. */
+	onShow: (() => void) | undefined;
 }
 
 // TODO: allow ContextState to be initialized for testing purposes
@@ -3822,15 +3809,9 @@ function commitComponent<TNode>(
 			const scheduleCallbacksP = Promise.all(schedulePromises1).then(() => {
 				setFlag(ctx.ret, IsScheduling, wasScheduling);
 				propagateComponent(ctx);
-				releaseFallback(
-					ctx.adapter,
-					ctx.host,
-					ctx.parent,
-					ctx.root,
-					ctx.ret,
-					false,
-					false,
-				);
+				if (schedule.onShow) {
+					schedule.onShow();
+				}
 			});
 
 			let onAbort!: () => void;
@@ -3841,7 +3822,12 @@ function commitComponent<TNode>(
 				ctx.schedule = undefined;
 			});
 
-			ctx.schedule = {promise: scheduleP, onAbort};
+			const schedule: ScheduleController = {
+				promise: scheduleP,
+				onAbort,
+				onShow: undefined,
+			};
+			ctx.schedule = schedule;
 			schedulePromises.push(scheduleP);
 		} else {
 			setFlag(ctx.ret, IsScheduling, wasScheduling);
@@ -3855,15 +3841,6 @@ function commitComponent<TNode>(
 			propagateComponent(ctx);
 		}
 
-		releaseFallback(
-			ctx.adapter,
-			ctx.host,
-			ctx.parent,
-			ctx.root,
-			ctx.ret,
-			false,
-			false,
-		);
 		setFlag(ctx.ret, IsUpdating, false);
 	}
 
@@ -3905,11 +3882,6 @@ function isRetainerActive<TNode>(
 			) {
 				stack.push(child);
 			}
-		}
-
-		// Add fallback chains (only if current retainer is using fallback)
-		if (current.fallback && getFlag(current, IsScheduling)) {
-			stack.push(current.fallback);
 		}
 	}
 
