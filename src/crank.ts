@@ -1250,9 +1250,9 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 		if (typeof ret === "object") {
 			if (childCopied) {
-				// The element might be from a render which has not been committed.
-				setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 				diff = getInflightDiff(ret);
+				// The element might be from a render which has not been committed.
+				setFlag(ret, IsCopied, !diff && !getFlag(ret, NeedsCommit));
 			} else {
 				setFlag(ret, IsCopied, false);
 				setFlag(ret, NeedsCommit);
@@ -1488,9 +1488,9 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 			if (typeof ret === "object") {
 				if (childCopied) {
-					// The element might be from a render which has not been committed.
-					setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 					diff = getInflightDiff(ret);
+					// The element might be from a render which has not been committed.
+					setFlag(ret, IsCopied, !diff && !getFlag(ret, NeedsCommit));
 				} else {
 					setFlag(ret, IsCopied, false);
 					setFlag(ret, NeedsCommit);
