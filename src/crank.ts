@@ -488,6 +488,7 @@ class Retainer<TNode, TScope = unknown> {
 	declare f: number;
 	declare el: Element;
 	declare ctx: ContextState<TNode, TScope, any> | undefined;
+	declare parent: Retainer<TNode, TScope> | undefined;
 	/**
 	 * The first child. The children which were replaced stay linked until they are
 	 * pruned, so check isShown() or skipOld() when reading them.
@@ -523,10 +524,11 @@ class Retainer<TNode, TScope = unknown> {
 	 */
 	declare versions: Array<Version> | undefined;
 
-	constructor(el: Element) {
+	constructor(el: Element, parent: Retainer<TNode, TScope> | undefined) {
 		this.f = 0;
 		this.el = el;
 		this.ctx = undefined;
+		this.parent = parent;
 		this.children = undefined;
 		this.fallback = undefined;
 		this.index = 0;
@@ -1098,7 +1100,10 @@ function getRootRetainer<
 
 	const adapter = renderer.adapter;
 	if (ret === undefined) {
-		ret = new Retainer(createElement(Portal, {children, root, hydrate}));
+		ret = new Retainer(
+			createElement(Portal, {children, root, hydrate}),
+			undefined,
+		);
 		ret.value = root;
 		ret.ctx = bridgeCtx as ContextState<any, any> | undefined;
 		ret.scope = adapter.scope({
@@ -1445,7 +1450,7 @@ function replaceRetainer<TNode, TScope>(
 		return result;
 	}
 
-	return new Retainer<TNode, TScope>(child);
+	return new Retainer<TNode, TScope>(child, parent);
 }
 
 function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
@@ -1491,7 +1496,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				ret = replaceRetainer(parent, ret, child, 0, []);
 				isDropping = true;
 			} else {
-				ret = new Retainer<TNode, TScope>(child);
+				ret = new Retainer<TNode, TScope>(child, parent);
 			}
 
 			if (childCopied && getFlag(ret, DidCommit)) {
@@ -1533,7 +1538,10 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				isDropping = true;
 			}
 
-			ret = new Retainer<TNode, TScope>(createElement(Text, {value: child}));
+			ret = new Retainer<TNode, TScope>(
+				createElement(Text, {value: child}),
+				parent,
+			);
 		}
 	} else {
 		if (typeof ret === "object") {
@@ -1682,7 +1690,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					ret = replaceRetainer(parent, ret, child, ni, newRetained);
 					isDropping = true;
 				} else {
-					ret = new Retainer<TNode, TScope>(child);
+					ret = new Retainer<TNode, TScope>(child, parent);
 				}
 
 				if (childCopied && getFlag(ret, DidCommit)) {
@@ -1728,7 +1736,10 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					isDropping = true;
 				}
 
-				ret = new Retainer<TNode, TScope>(createElement(Text, {value: child}));
+				ret = new Retainer<TNode, TScope>(
+					createElement(Text, {value: child}),
+					parent,
+				);
 			}
 		} else {
 			if (typeof ret === "object") {
@@ -1840,11 +1851,12 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	const el = ret.el;
 	const tag = el.tag;
 	if (
-		typeof tag === "function" ||
-		tag === Fragment ||
-		tag === Portal ||
-		tag === Raw ||
-		tag === Text
+		!getFlag(ret, DidCommit) &&
+		(typeof tag === "function" ||
+			tag === Fragment ||
+			tag === Portal ||
+			tag === Raw ||
+			tag === Text)
 	) {
 		if (typeof el.props.copy === "string") {
 			console.error(
@@ -3010,6 +3022,10 @@ export class Context<
 				setFlag(ctx.ret, IsSupersededByRefresh);
 			}
 
+			const oldValues =
+				getFlag(ctx.ret, DidCommit) && !getFlag(ctx.ret, IsScheduling)
+					? getChildValues(ctx.ret)
+					: undefined;
 			diff = enqueueComponent(ctx);
 			if (isPromiseLike(diff)) {
 				return diff
@@ -3054,7 +3070,9 @@ export class Context<
 			}
 
 			markStart(commitLabel);
-			const result = ctx.adapter.read(commitComponent(ctx, schedulePromises));
+			const result = ctx.adapter.read(
+				commitComponent(ctx, schedulePromises, undefined, oldValues),
+			);
 			measureMark(commitLabel);
 			if (schedulePromises.length) {
 				return Promise.all(schedulePromises).then(() => {
@@ -3858,6 +3876,7 @@ function commitComponent<TNode>(
 	ctx: ContextState<TNode>,
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes?: Array<TNode> | undefined,
+	oldValues?: Array<TNode> | undefined,
 ): ElementValue<TNode> {
 	if (ctx.schedule) {
 		ctx.schedule.promise.then(() => {
@@ -3933,7 +3952,7 @@ function commitComponent<TNode>(
 
 	if (!getFlag(ctx.ret, IsScheduling)) {
 		if (!getFlag(ctx.ret, IsUpdating)) {
-			propagateComponent(ctx);
+			propagateComponent(ctx, oldValues);
 		}
 
 		setFlag(ctx.ret, IsUpdating, false);
@@ -3946,39 +3965,22 @@ function commitComponent<TNode>(
 	return getValue(ctx.ret, true);
 }
 
-/**
- * Checks if a target retainer is active (contributing) in the host's retainer tree.
- * Performs a downward traversal from host to find if target is in the active path.
- */
+/** Checks whether a retainer is shown in its nearest host. */
 function isRetainerActive<TNode>(
-	target: Retainer<TNode>,
+	ret: Retainer<TNode>,
 	host: Retainer<TNode>,
 ): boolean {
-	const stack: Retainer<TNode>[] = [host];
-
-	while (stack.length > 0) {
-		const current = stack.pop()!;
-
-		if (current === target) {
-			return true;
-		}
-
-		// Add direct children to stack (skip if this is a host boundary)
-		// Host boundaries are: DOM elements (string tags) or Portal, but NOT Fragment
-		const isHostBoundary =
-			current !== host &&
-			((typeof current.el.tag === "string" && current.el.tag !== Fragment) ||
-				current.el.tag === Portal);
-		if (!isHostBoundary) {
-			for (let child = current.children; child; child = child.fallback) {
-				if (isShown(child)) {
-					stack.push(child);
-				}
-			}
+	for (
+		let ret1: Retainer<TNode> | undefined = ret;
+		ret1 !== host;
+		ret1 = ret1.parent
+	) {
+		if (!ret1 || !isShown(ret1)) {
+			return false;
 		}
 	}
 
-	return false;
+	return true;
 }
 
 /**
@@ -3986,9 +3988,26 @@ function isRetainerActive<TNode>(
  * component via refresh() or multiple for await...of renders. This handles
  * event listeners and DOM arrangement that would normally happen during
  * top-down rendering.
+ *
+ * @param oldValues - The nodes of the component which are already arranged.
  */
-function propagateComponent<TNode>(ctx: ContextState<TNode>): void {
+function propagateComponent<TNode>(
+	ctx: ContextState<TNode>,
+	oldValues?: Array<TNode> | undefined,
+): void {
 	const values = getChildValues(ctx.ret, ctx.index);
+	if (
+		oldValues &&
+		values.length === oldValues.length &&
+		values.every((value, i) => value === oldValues[i])
+	) {
+		if (isRetainerActive(ctx.ret, ctx.host) && getFlag(ctx.host, DidCommit)) {
+			flush(ctx.adapter, ctx.root, ctx);
+		}
+
+		return;
+	}
+
 	addEventTargetDelegates(
 		ctx.ctx,
 		values,
@@ -4092,7 +4111,10 @@ function finishUnmount(
 		ctx.ret,
 		isNested,
 	);
-	returnComponent(ctx);
+	if (ctx.iterator) {
+		returnComponent(ctx);
+	}
+
 	return promise;
 }
 

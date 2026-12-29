@@ -15,7 +15,7 @@ const ATTRIBUTE_NAMES: Record<string, string> = {
 };
 
 export function getAttributeName(name: string): string {
-	return /^aria[A-Z]/.test(name)
+	return name.startsWith("aria") && /^aria[A-Z]/.test(name)
 		? "aria-" + name.slice(4).toLowerCase()
 		: Object.prototype.hasOwnProperty.call(ATTRIBUTE_NAMES, name)
 			? ATTRIBUTE_NAMES[name]

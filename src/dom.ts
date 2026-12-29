@@ -540,7 +540,10 @@ function patchProp(
 		default: {
 			const attrName = getAttributeName(name);
 			const isWritable = name in element && isWritableProperty(element, name);
-			const isCustom = isWritable && isCustomProperty(element, name);
+			const isCustom =
+				isWritable &&
+				(value == null || typeof value === "boolean") &&
+				isCustomProperty(element, name);
 			let isPresence = false;
 			if (
 				typeof value === "boolean" &&
@@ -1005,6 +1008,13 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 
 		if (tag === "select") {
 			arrangeSelect(node as HTMLSelectElement);
+		} else if (tag === "option") {
+			// The option might be the one which its select is waiting for.
+			const select = (node as Element).closest("select");
+			const pending = select && selectValues.get(select);
+			if (pending && pending.isTried) {
+				arrangeSelect(select);
+			}
 		}
 	},
 
@@ -1034,7 +1044,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		oldNode: Node | undefined;
 		root: Node | undefined;
 	}): Node {
-		const doc = getRootDocument(root);
 		if (hydrationNodes != null) {
 			let node = hydrationNodes.shift();
 			if (!node || node.nodeType !== TEXT_NODE) {
@@ -1048,7 +1057,9 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 						// reuse the existing text node, but truncate it and unshift the rest
 						(node as Text).data = value;
 						hydrationNodes.unshift(
-							doc.createTextNode(textData.slice(value.length)),
+							getRootDocument(root).createTextNode(
+								textData.slice(value.length),
+							),
 						);
 
 						return node;
@@ -1074,7 +1085,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			return oldNode;
 		}
 
-		return doc.createTextNode(value);
+		return getRootDocument(root).createTextNode(value);
 	},
 
 	raw({
