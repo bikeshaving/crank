@@ -1613,9 +1613,8 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		const ret = oldRetained[oi];
 		if (
 			typeof ret === "object" &&
-			(typeof ret.el.props.key === "undefined" ||
-				!seenKeys ||
-				!seenKeys.has(ret.el.props.key))
+			// Keyed children which were not reused are in childrenByKey.
+			(typeof ret.el.props.key === "undefined" || !childrenByKey)
 		) {
 			(graveyard = graveyard || []).push(ret);
 		}
