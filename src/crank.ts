@@ -1473,6 +1473,15 @@ function finishDiff<TNode, TScope>(
 		return;
 	}
 
+	return finishAsyncDiff(parent, children, diff);
+}
+
+/** Separate from finishDiff() so that sync diffs do not pay for its closures. */
+function finishAsyncDiff<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+	children: Array<Retainer<TNode, TScope>> | undefined,
+	diff: Promise<undefined>,
+): Promise<undefined> {
 	let onNextDiff!: (diff: unknown) => void;
 	const diff1 = (parent.pendingDiff = safeRace([
 		diff.finally(() => {
@@ -2218,6 +2227,18 @@ function diffHost<TNode, TScope, TRoot extends TNode | undefined>(
 }
 
 /**
+ * Continues a commit which has to wait. A closure in the functions which call
+ * this would be paid for by every commit, including the ones which never wait.
+ */
+function resume<T, TArgs extends Array<any>, TResult>(
+	promise: Promise<T>,
+	fn: (value: T, ...args: TArgs) => TResult,
+	...args: TArgs
+): Promise<TResult> {
+	return promise.then((value) => fn(value, ...args));
+}
+
+/**
  * Commits an element.
  *
  * @param following - Whether the commit follows the diff in document order.
@@ -2321,26 +2342,31 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	}
 
-	if (isPromiseLike(value)) {
-		return (value as Promise<ElementValue<TNode>>).then((value) =>
-			commitEnd(adapter, host, ret, value, skippedHydrationNodes),
+	if (following && isPromiseLike(value)) {
+		return resume(
+			value as Promise<ElementValue<TNode>>,
+			commitEnd<TNode, TScope>,
+			adapter,
+			host,
+			ret,
+			skippedHydrationNodes,
 		);
 	}
 
 	return commitEnd(
+		value as ElementValue<TNode>,
 		adapter,
 		host,
 		ret,
-		value as ElementValue<TNode>,
 		skippedHydrationNodes,
 	);
 }
 
 function commitEnd<TNode, TScope>(
+	value: ElementValue<TNode>,
 	adapter: RenderAdapter<TNode, TScope, any, any>,
 	host: Retainer<TNode, TScope>,
 	ret: Retainer<TNode, TScope>,
-	value: ElementValue<TNode>,
 	skippedHydrationNodes: Array<TNode> | undefined,
 ): ElementValue<TNode> {
 	const {el} = ret;
@@ -2537,8 +2563,6 @@ function commitChildren<
 
 		if (getFlag(child, IsScheduling) && child.ctx!.schedule) {
 			hasOld = true;
-			child.ctx!.schedule.onShow = () =>
-				prune(adapter, host, ctx, root, parent);
 			commitFallback(
 				adapter,
 				host,
@@ -2605,6 +2629,8 @@ function commitFallback<
 	child: Retainer<TNode, TScope>,
 	schedulePromises: Array<PromiseLike<unknown>> | undefined,
 ): void {
+	const schedule = child.ctx!.schedule!;
+	schedule.onShow = () => prune(adapter, host, ctx, root, parent);
 	const fallbacks: Array<Retainer<TNode, TScope>> = [];
 	for (let ret = parent.children; ret; ret = ret.fallback) {
 		if (
@@ -2617,7 +2643,7 @@ function commitFallback<
 		}
 	}
 
-	let promises: Array<PromiseLike<unknown>> = [child.ctx!.schedule!.promise];
+	let promises: Array<PromiseLike<unknown>> = [schedule.promise];
 	let isWaiting = !!schedulePromises;
 	let shown: Retainer<TNode, TScope> | undefined;
 	for (const ret of fallbacks) {
@@ -3037,27 +3063,32 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 					: childHydrationNodes,
 				following,
 			);
-	if (isPromiseLike(children)) {
-		return (children as Promise<Array<TNode>>).then((children) =>
-			commitHostEnd(adapter, ret, props, root, children),
+	if (following && isPromiseLike(children)) {
+		return resume(
+			children as Promise<Array<TNode>>,
+			commitHostEnd<TNode, TScope, TRoot>,
+			adapter,
+			ret,
+			props,
+			root,
 		);
 	}
 
 	return commitHostEnd(
+		children as Array<TNode> | undefined,
 		adapter,
 		ret,
 		props,
 		root,
-		children as Array<TNode> | undefined,
 	);
 }
 
 function commitHostEnd<TNode, TScope, TRoot extends TNode | undefined>(
+	children: Array<TNode> | undefined,
 	adapter: RenderAdapter<TNode, TScope, TRoot, unknown>,
 	ret: Retainer<TNode, TScope>,
 	props: Record<string, any>,
 	root: TRoot | undefined,
-	children: Array<TNode> | undefined,
 ): ElementValue<TNode> {
 	const tag = ret.el.tag as string | symbol;
 	const node = ret.value as TNode;
@@ -4855,20 +4886,24 @@ function commitComponentChildren<TNode>(
 		hydrationNodes,
 		following,
 	);
-	if (isPromiseLike(values)) {
-		return (values as Promise<Array<TNode>>).then((values) =>
-			commitComponentEnd(ctx, schedulePromises, old, values),
+	if (following && isPromiseLike(values)) {
+		return resume(
+			values as Promise<Array<TNode>>,
+			commitComponentEnd<TNode>,
+			ctx,
+			schedulePromises,
+			old,
 		);
 	}
 
-	return commitComponentEnd(ctx, schedulePromises, old, values as Array<TNode>);
+	return commitComponentEnd(values as Array<TNode>, ctx, schedulePromises, old);
 }
 
 function commitComponentEnd<TNode>(
+	values: Array<TNode>,
 	ctx: ContextState<TNode>,
 	schedulePromises: Array<PromiseLike<unknown>>,
 	old: ArrangedNodes<TNode> | undefined,
-	values: Array<TNode>,
 ): ElementValue<TNode> {
 	if (getFlag(ctx.ret, IsUnmounted)) {
 		return;
