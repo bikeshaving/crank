@@ -616,6 +616,57 @@ describe("races", () => {
 			expect(document.body.innerHTML).toBe("<main><p>new</p></main>");
 		});
 
+		test("same element while two renders are pending", async () => {
+			const resolves: Array<() => void> = [];
+			async function Component({text}: {text: string}) {
+				await new Promise<void>((resolve) => resolves.push(resolve));
+				return text;
+			}
+
+			const render = (el: Element) => renderer.render(el, document.body);
+			const tick = () => new Promise((resolve) => setTimeout(resolve));
+			render(
+				<p>
+					<Component text="1" />
+				</p>,
+			);
+			const el = (
+				<p>
+					<Component text="2" />
+				</p>
+			);
+			render(el);
+			resolves[0]();
+			await tick();
+			expect(document.body.innerHTML).toBe("<p>1</p>");
+			const p = render(el);
+			resolves[1]();
+			await p;
+			expect(document.body.innerHTML).toBe("<p>2</p>");
+		});
+		test("same element while the component has an enqueued run", async () => {
+			const resolves: Array<() => void> = [];
+			async function Component({text}: {text: string}) {
+				await new Promise<void>((resolve) => resolves.push(resolve));
+				return <p>{text}</p>;
+			}
+
+			const render = (el: Element) => renderer.render(el, document.body);
+			const tick = () => new Promise((resolve) => setTimeout(resolve));
+			const p1 = render(<Component text="1" />);
+			resolves[0]();
+			await p1;
+			render(<Component text="2" />);
+			const el = <Component text="3" />;
+			render(el);
+			const p2 = render(el);
+			resolves[1]();
+			await tick();
+			resolves[2]();
+			await p2;
+			await tick();
+			expect(document.body.innerHTML).toBe("<p>3</p>");
+		});
 		test("Copy element", async () => {
 			await renderer.render(
 				<main>

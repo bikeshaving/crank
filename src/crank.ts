@@ -463,7 +463,10 @@ const IsLeaving = 1 << 21;
 /** A flag for a retainer with linked children which are not in the latest version. */
 const HasOld = 1 << 22;
 
-/** A flag for a retainer which was diffed after it was last committed. */
+/**
+ * A flag for a retainer which is new, whose element or children have changed
+ * since it was last committed, or which contains such a retainer.
+ */
 const NeedsCommit = 1 << 23;
 
 function getFlag(ret: Retainer<unknown>, flag: number): boolean {
@@ -527,7 +530,7 @@ class Retainer<TNode, TScope = unknown> {
 	declare versions: Array<Version> | undefined;
 
 	constructor(el: Element, parent: Retainer<TNode, TScope> | undefined) {
-		this.f = 0;
+		this.f = NeedsCommit;
 		this.el = el;
 		this.ctx = undefined;
 		this.parent = parent;
@@ -891,6 +894,16 @@ export interface RenderAdapter<
 		isHydrating: boolean;
 		quietProps: Set<string> | undefined;
 	}): void;
+
+	/**
+	 * Checks whether a prop can change without being rendered, like the value of
+	 * an input.
+	 *
+	 * Elements are skipped if neither their props nor their children changed. They
+	 * are still patched if they have such a prop. If this method is left out,
+	 * elements are patched and arranged in every render.
+	 */
+	isLiveProp?(name: string): boolean;
 
 	/**
 	 * Arranges child nodes within their parent.
@@ -1464,10 +1477,63 @@ function replaceRetainer<TNode, TScope>(
 	ret.index = index;
 	if (result) {
 		result.el = child;
+		setFlag(result, NeedsCommit);
 		return result;
 	}
 
 	return new Retainer<TNode, TScope>(child, parent);
+}
+
+/** Checks whether an element can be skipped if its children do not change. */
+function isUnchanged<TNode>(
+	adapter: RenderAdapter<TNode, any, any, any>,
+	ret: Retainer<TNode>,
+	el: Element,
+): boolean {
+	if (el.tag === Fragment) {
+		return true;
+	} else if (
+		!adapter.isLiveProp ||
+		!ret.oldProps ||
+		typeof el.tag === "function" ||
+		el.tag === Portal ||
+		el.tag === Raw ||
+		el.tag === Text
+	) {
+		return false;
+	}
+
+	let size = 0;
+	for (const name in el.props) {
+		switch (name) {
+			case "key":
+			case "ref":
+			case "hydrate":
+			case "children":
+				break;
+			case "copy":
+				return false;
+			default: {
+				const value = el.props[name];
+				if (
+					value !== ret.oldProps[name] ||
+					// Objects might have been mutated.
+					(typeof value === "object" && value !== null) ||
+					adapter.isLiveProp(name)
+				) {
+					return false;
+				}
+
+				size++;
+			}
+		}
+	}
+
+	for (const _ in ret.oldProps) {
+		size--;
+	}
+
+	return size === 0;
 }
 
 /** Skips committing text which has not changed. */
@@ -1515,10 +1581,13 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			childCopied = true;
 		} else {
 			if (ret && ret.el.tag === child.tag) {
-				ret.el = child;
 				if (child.props.copy && typeof child.props.copy !== "string") {
 					childCopied = true;
+				} else if (!isUnchanged(adapter, ret, child)) {
+					setFlag(ret, NeedsCommit);
 				}
+
+				ret.el = child;
 			} else if (ret) {
 				ret = replaceRetainer(parent, ret, child, 0, []);
 				isDropping = true;
@@ -1526,7 +1595,10 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				ret = new Retainer<TNode, TScope>(child, parent);
 			}
 
-			if (childCopied && getFlag(ret, DidCommit)) {
+			if (
+				childCopied &&
+				(getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight))
+			) {
 				// pass
 			} else if (child.tag === Raw || child.tag === Text) {
 				// pass
@@ -1549,13 +1621,15 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 		if (typeof ret === "object") {
 			if (childCopied) {
-				// The element might be from a render which has not been committed.
-				setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 				diff = getInflightDiff(ret);
-			} else {
-				setFlag(ret, IsCopied, false);
+			}
+
+			if (diff) {
 				setFlag(ret, NeedsCommit);
 			}
+
+			// The element might be from a render which has not been committed.
+			setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 		}
 	} else if (typeof child === "string") {
 		if (typeof ret === "object" && ret.el.tag === Text) {
@@ -1579,6 +1653,10 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	}
 
 	const diff1 = isPromiseLike(diff) ? diff : undefined;
+	if (isDropping || (ret && getFlag(ret, NeedsCommit))) {
+		setFlag(parent, NeedsCommit);
+	}
+
 	if (diff1 || isDropping) {
 		const children = [ret];
 		linkChildren(parent, children, isDropping, !!diff1);
@@ -1621,6 +1699,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	let oi = 0;
 	let old = skipOld(parent.children);
 	let isDropping = false;
+	let isChanged = false;
 	for (let ni = 0, newLength = newChildren1.length; ni < newLength; ni++) {
 		while (old && old.index < oi) {
 			old = skipOld(old.fallback);
@@ -1709,10 +1788,13 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				childCopied = true;
 			} else {
 				if (ret && ret.el.tag === child.tag) {
-					ret.el = child;
 					if (child.props.copy && typeof child.props.copy !== "string") {
 						childCopied = true;
+					} else if (!isUnchanged(adapter, ret, child)) {
+						setFlag(ret, NeedsCommit);
 					}
+
+					ret.el = child;
 				} else if (ret) {
 					ret = replaceRetainer(parent, ret, child, ni, newRetained);
 					isDropping = true;
@@ -1720,7 +1802,10 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					ret = new Retainer<TNode, TScope>(child, parent);
 				}
 
-				if (childCopied && getFlag(ret, DidCommit)) {
+				if (
+					childCopied &&
+					(getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight))
+				) {
 					// pass
 				} else if (child.tag === Raw || child.tag === Text) {
 					// pass
@@ -1743,13 +1828,15 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 			if (typeof ret === "object") {
 				if (childCopied) {
-					// The element might be from a render which has not been committed.
-					setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 					diff = getInflightDiff(ret);
-				} else {
-					setFlag(ret, IsCopied, false);
+				}
+
+				if (diff) {
 					setFlag(ret, NeedsCommit);
 				}
+
+				// The element might be from a render which has not been committed.
+				setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 			}
 
 			if (isPromiseLike(diff)) {
@@ -1776,6 +1863,10 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			ret = undefined;
 		}
 
+		if (ret && (ret.index !== ni || getFlag(ret, NeedsCommit))) {
+			isChanged = true;
+		}
+
 		newRetained[ni] = ret;
 	}
 
@@ -1791,6 +1882,10 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	}
 
 	linkChildren(parent, newRetained, isDropping, !!diffs);
+	if (isChanged || isDropping || parent.versions || getFlag(parent, HasOld)) {
+		setFlag(parent, NeedsCommit);
+	}
+
 	return finishDiff(
 		parent,
 		newRetained,
@@ -1803,8 +1898,11 @@ function getInflightDiff(
 ): Promise<undefined> | undefined {
 	// It is not enough to check pendingDiff because pendingDiff is the diff for
 	// children, but not the diff of an async component retainer's current run.
-	// For the latter we check ctx.inflight.
-	if (ret.ctx && ret.ctx.inflight) {
+	// For the latter we check ctx.enqueued, which has the latest props, and
+	// ctx.inflight.
+	if (ret.ctx && ret.ctx.enqueued) {
+		return ret.ctx.enqueued[1];
+	} else if (ret.ctx && ret.ctx.inflight) {
 		return ret.ctx.inflight[1];
 	} else if (ret.pendingDiff) {
 		return ret.pendingDiff;
@@ -4023,6 +4121,7 @@ function commitComponent<TNode>(
 	}
 
 	setFlag(ctx.ret, DidCommit);
+	setFlag(ctx.ret, NeedsCommit, false);
 	// We always use getValue() instead of the unwrapping values because there
 	// are various ways in which the values could have been updated, especially
 	// if schedule callbacks call refresh() or async mounting is happening.

@@ -113,6 +113,22 @@ patch({node, props, oldProps}) {
 - `quietProps`: A set of props to suppress hydration warnings for because the
   user provided a hydrate with meta-prop syntax.
 
+#### `isLiveProp(name): boolean`
+Lets Crank skip elements which have not changed. Without this method, every
+element is patched and arranged in every render.
+
+With it, an element is skipped if it has the same props and children as in the
+last render. Return true for props which can change without being rendered, like
+the value of an input, so that elements which have them are always patched.
+
+```typescript
+isLiveProp(name) {
+  return name === "value";
+}
+```
+
+If no prop is like that, return false.
+
 #### `arrange(data): void`
 Organizes child nodes within their parent after child elements are rendered.
 The `remove` method handles node removal, so this method is primarily about

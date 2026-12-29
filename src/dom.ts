@@ -797,6 +797,10 @@ function patchSelectValue(
 	}
 }
 
+function isLiveProp(name: string): boolean {
+	return LIVE_PROPS.has(name) || name.startsWith("prop:");
+}
+
 export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 	scope({
 		scope: xmlns,
@@ -982,8 +986,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 				(typeof value !== "object" || value === null) &&
 				// Another prop might have set the same attribute.
 				!isUnsetting &&
-				!LIVE_PROPS.has(name) &&
-				!name.startsWith("prop:")
+				!isLiveProp(name)
 			) {
 				continue;
 			}
@@ -1002,6 +1005,8 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			);
 		}
 	},
+
+	isLiveProp,
 
 	arrange({
 		tag,

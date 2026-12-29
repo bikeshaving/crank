@@ -46,6 +46,9 @@
   compared. Other changes which are made to the DOM from outside, like an added
   class, now stay until the prop changes. Objects are always applied, because
   they might have been mutated.
+- **Elements which have not changed are skipped as a whole**
+  An element is only committed if its props changed or something in it did.
+  Custom renderers can opt in with the new `isLiveProp()` method.
 - **`arrange()` in custom renderers is passed `isArranged`**
   It is true if the children are already in place.
 

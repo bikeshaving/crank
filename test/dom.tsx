@@ -1,7 +1,7 @@
 import {describe, test, beforeEach, afterEach, expect} from "@b9g/libuild/test";
 /// <ref lib="dom" />
 import * as Sinon from "sinon";
-import {Copy, createElement, Fragment, Raw} from "../src/crank.js";
+import {Copy, createElement, Fragment, Raw, Renderer} from "../src/crank.js";
 import type {Context} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
 
@@ -575,6 +575,36 @@ describe("dom", () => {
 		expect(document.body.innerHTML).toBe("<div><i></i></div>");
 		renderer.render(<div>{child}</div>, document.body);
 		expect(document.body.innerHTML).toBe("<div><b></b></div>");
+	});
+
+	test("elements which have not changed are not committed", () => {
+		const root = {children: [] as Array<any>};
+		const patched: Array<string> = [];
+		const renderer1 = new Renderer<any, any>({
+			create: ({tag}) => ({tag}),
+			text: ({value}) => value,
+			isLiveProp: (name) => name === "live",
+			patch: ({tag, props}) => void patched.push(`${String(tag)} ${props.id}`),
+		});
+		const render = (id: number, text: string) => {
+			patched.length = 0;
+			renderer1.render(
+				<main id="0">
+					<a id={id}>text</a>
+					<b id="0">
+						<i id="0">{text}</i>
+					</b>
+					<u id="0">text</u>
+					<s id="0" live="1" />
+				</main>,
+				root,
+			);
+			return patched.join(", ");
+		};
+		render(0, "a");
+		expect(render(0, "a")).toBe("main 0, s 0");
+		expect(render(1, "a")).toBe("main 0, a 1, s 0");
+		expect(render(1, "b")).toBe("main 0, b 0, i 0, s 0");
 	});
 
 	test("refreshing a component leaves its siblings alone", () => {
