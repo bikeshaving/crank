@@ -2677,7 +2677,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 					tag,
 					tagName,
 					node: nextChild!,
-					props,
+					props: ret.el.props,
 					scope,
 					root,
 				});
@@ -3682,6 +3682,13 @@ function runComponent<TNode, TResult>(
 			throw err;
 		} finally {
 			setFlag(ctx, IsExecuting, false);
+		}
+
+		if (!isIteratorLike(returned)) {
+			// A function component starts over on each run, so an error from a
+			// previous run no longer applies. Without this, every run after one
+			// which failed rendered nothing.
+			setFlag(ctx, IsErrored, false);
 		}
 
 		if (isIteratorLike(returned)) {
