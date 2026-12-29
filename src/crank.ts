@@ -2585,6 +2585,22 @@ function unmountChildren<
 	ret: Retainer<TNode>,
 	isNested: boolean,
 ): Promise<unknown> | undefined {
+	if (isNested && !ret.lists && !ret.leaving) {
+		const children = ret.children;
+		if (Array.isArray(children)) {
+			for (let i = 0; i < children.length; i++) {
+				const child = children[i];
+				if (child) {
+					unmount(adapter, host, ctx, root, child, isNested);
+				}
+			}
+		} else if (children) {
+			unmount(adapter, host, ctx, root, children, isNested);
+		}
+
+		return;
+	}
+
 	const order = ret.leaving ? ret.leaving.order : wrap(getShownChildren(ret));
 	const children = new Set(order);
 	for (const list of ret.lists || [ret]) {
