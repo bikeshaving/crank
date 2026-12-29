@@ -433,8 +433,8 @@ const IsSchedulingFallback = 1 << 7;
 const IsUnmounted = 1 << 8;
 // TODO: Is this flag still necessary or can we use IsUnmounted?
 const IsErrored = 1 << 9;
-/** Set while pruning, on the children of the list which is shown. */
-const IsShown = 1 << 10;
+/** Set while the children of a retainer are linked, on the new children. */
+const IsNext = 1 << 10;
 // TODO: Maybe we can get rid of IsSyncGen and IsAsyncGen
 const IsSyncGen = 1 << 11;
 const IsAsyncGen = 1 << 12;
@@ -451,14 +451,20 @@ const IsSchedulingRefresh = 1 << 17;
  */
 const IsSupersededByRefresh = 1 << 18;
 
-/** Set while pruning, on the children of the lists which are pending. */
-const IsPending = 1 << 19;
+/** Set while the children of a retainer are linked, on the old children. */
+const IsPrevious = 1 << 19;
 
 /**
- * A flag for a retainer which is in no list, but is shown until the component
+ * A flag for a retainer which is not a child anymore, but is shown until the component
  * which replaced it has finished scheduling.
  */
 const IsHeld = 1 << 20;
+
+/** A flag for a child which is shown until its async cleanup has settled. */
+const IsLeaving = 1 << 21;
+
+/** A flag for a retainer which might have children which are leaving. */
+const HasLeaving = 1 << 22;
 
 function getFlag(ret: Retainer<unknown>, flag: number): boolean {
 	return !!(ret.f & flag);
@@ -482,10 +488,19 @@ class Retainer<TNode, TScope = unknown> {
 	declare f: number;
 	declare el: Element;
 	declare ctx: ContextState<TNode, TScope, any> | undefined;
-	declare children:
-		| Array<Retainer<TNode, TScope> | undefined>
-		| Retainer<TNode, TScope>
-		| undefined;
+	/**
+	 * The first child. The children which were replaced stay linked until they are
+	 * pruned, so use firstShown() and nextShown() to read them.
+	 */
+	declare children: Retainer<TNode, TScope> | undefined;
+	declare next: Retainer<TNode, TScope> | undefined;
+	/** The position among the children of the parent, counting empty ones. */
+	declare index: number;
+	/**
+	 * The versions of the parent's children in which this retainer was added,
+	 * removed, added again and so on. It is undefined if it is in all of them.
+	 */
+	declare history: Array<number> | undefined;
 	declare fallback: Retainer<TNode, TScope> | undefined;
 	// This is only assigned for host, text and raw elements.
 	declare value: ElementValue<TNode> | undefined;
@@ -498,44 +513,79 @@ class Retainer<TNode, TScope = unknown> {
 	declare onNextDiff: ((diff: unknown) => void) | undefined;
 	/**
 	 * Set while the children which are shown are not the latest children. The
-	 * first list is the one which was last committed, and the last list has the
-	 * same children as this retainer.
+	 * first version is the one which was last committed.
 	 */
-	declare lists: Array<ChildList<TNode, TScope>> | undefined;
-	/** Set while children are shown until their async cleanup callbacks settle. */
-	declare leaving: LeavingChildren<TNode, TScope> | undefined;
+	declare versions: Array<Version> | undefined;
 
 	constructor(el: Element) {
 		this.f = 0;
 		this.el = el;
 		this.ctx = undefined;
 		this.children = undefined;
+		this.next = undefined;
+		this.index = 0;
+		this.history = undefined;
 		this.fallback = undefined;
 		this.value = undefined;
 		this.oldProps = undefined;
 		this.pendingDiff = undefined;
 		this.onNextDiff = undefined;
-		this.lists = undefined;
-		this.leaving = undefined;
+		this.versions = undefined;
 	}
 }
 
-interface LeavingChildren<TNode, TScope> {
-	/** All of the children which are shown, with the ones which are leaving. */
-	order: Array<Retainer<TNode, TScope> | undefined>;
-	promises: Map<Retainer<TNode, TScope>, Promise<unknown>>;
-}
-
-interface ChildList<TNode, TScope> {
-	children: Retainer<TNode, TScope>["children"];
-	/** Whether the diff which created the list has settled. */
+interface Version {
+	id: number;
+	/** The number of children. */
+	size: number;
+	/** Whether the diff which created the version has settled. */
 	settled: boolean;
 }
 
-function getShownChildren<TNode, TScope>(
-	ret: Retainer<TNode, TScope>,
-): Retainer<TNode, TScope>["children"] {
-	return ret.lists ? ret.lists[0].children : ret.children;
+let versionId = 0;
+
+/** The promises of children which are leaving. */
+const leavingMap = new WeakMap<Retainer<any, any>, Promise<unknown>>();
+
+function isInVersion(ret: Retainer<unknown>, id: number): boolean {
+	const history = ret.history;
+	if (!history) {
+		return true;
+	}
+
+	let i = history.length;
+	while (i > 0 && history[i - 1] > id) {
+		i--;
+	}
+
+	return i % 2 === 1;
+}
+
+/** Skips the children which are not shown. */
+function skipHidden<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+	child: Retainer<TNode, TScope> | undefined,
+): Retainer<TNode, TScope> | undefined {
+	const id = parent.versions ? parent.versions[0].id : Infinity;
+	while (child && !getFlag(child, IsLeaving) && !isInVersion(child, id)) {
+		child = child.next;
+	}
+
+	return child;
+}
+
+/** Skips the children which are not in the latest version. */
+function skipOld<TNode, TScope>(
+	child: Retainer<TNode, TScope> | undefined,
+): Retainer<TNode, TScope> | undefined {
+	while (
+		child &&
+		(getFlag(child, IsLeaving) || !isInVersion(child, Infinity))
+	) {
+		child = child.next;
+	}
+
+	return child;
 }
 
 /**
@@ -575,13 +625,13 @@ function getChildValues<TNode>(
 	startIndex?: number,
 ): Array<TNode> {
 	const values: Array<TNode> = [];
-	const children = ret.leaving
-		? ret.leaving.order
-		: wrap(getShownChildren(ret));
 	let currentIndex = startIndex;
-	for (let i = 0; i < children.length; i++) {
-		const child = children[i];
-		if (child) {
+	for (
+		let child = skipHidden(ret, ret.children);
+		child;
+		child = skipHidden(ret, child.next)
+	) {
+		{
 			const value = getValue(child, true, currentIndex);
 			if (Array.isArray(value)) {
 				for (let j = 0; j < value.length; j++) {
@@ -1169,48 +1219,166 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 }
 
 /**
- * Marks a list as settled, along with newer lists which have the same children.
- * Retainers are updated in place, so there is no difference between them.
+ * Marks a version as settled, along with newer versions which have the same
+ * children. Retainers are updated in place, so there is no difference between
+ * them.
  */
-function settleList<TNode, TScope>(
+function settleVersion<TNode, TScope>(
 	parent: Retainer<TNode, TScope>,
-	list: ChildList<TNode, TScope>,
+	version: Version,
 ): void {
-	list.settled = true;
-	if (parent.lists) {
-		const children = wrap(list.children);
-		for (let i = parent.lists.indexOf(list) + 1; i < parent.lists.length; i++) {
-			const children1 = wrap(parent.lists[i].children);
-			if (
-				children1.length === children.length &&
-				children1.every((child, j) => child === children[j])
+	version.settled = true;
+	for (const version1 of parent.versions || []) {
+		if (version1.id > version.id && version1.size === version.size) {
+			let child = parent.children;
+			while (
+				child &&
+				(!isInVersion(child, version1.id) || isInVersion(child, version.id))
 			) {
-				parent.lists[i].settled = true;
+				child = child.next;
+			}
+
+			if (!child) {
+				version1.settled = true;
 			}
 		}
 	}
 }
 
 /**
- * Replaces the children of a retainer once they have been diffed. If the old
- * children are still needed, because the diff is pending or because some of them
- * were dropped, the lists are kept for the next commit.
+ * Links the new children of a retainer. Old children which are still needed,
+ * because the diff is pending or because they have not been unmounted, stay
+ * where they were.
  */
-function replaceChildren<TNode, TScope>(
+function linkChildren<TNode, TScope>(
 	parent: Retainer<TNode, TScope>,
-	children: Retainer<TNode, TScope>["children"],
+	children: Array<Retainer<TNode, TScope> | undefined>,
 	isDropping: boolean,
-	diff: Promise<undefined> | undefined,
-): Promise<undefined> | undefined {
-	let list: ChildList<TNode, TScope> | undefined;
-	if (diff || isDropping || parent.lists) {
-		list = {children, settled: !diff};
-		(parent.lists = parent.lists || [
-			{children: parent.children, settled: true},
-		]).push(list);
+	isMoving: boolean,
+	isPending: boolean,
+): Version | undefined {
+	const isVersioned = isPending || isDropping || !!parent.versions;
+	let previous: Retainer<TNode, TScope> | undefined;
+	const link = (child: Retainer<TNode, TScope>) => {
+		if (previous) {
+			previous.next = child;
+		} else {
+			parent.children = child;
+		}
+
+		previous = child;
+	};
+
+	if (!isVersioned && !isMoving && !getFlag(parent, HasLeaving)) {
+		for (let i = 0; i < children.length; i++) {
+			const child = children[i];
+			if (child) {
+				child.index = i;
+				link(child);
+			}
+		}
+
+		return;
 	}
 
-	parent.children = children;
+	let version: Version | undefined;
+	let size = 0;
+	let oldSize = 0;
+	const id = ++versionId;
+	for (const child of children) {
+		if (child) {
+			setFlag(child, IsNext);
+			size++;
+		}
+	}
+
+	// The old children in front of the first one which is still a child.
+	let leading = parent.children;
+	let leadingEnd: Retainer<TNode, TScope> | undefined;
+	let first: Retainer<TNode, TScope> | undefined;
+	for (let child = parent.children; child; child = child.next) {
+		setFlag(child, IsPrevious);
+		const isNext = getFlag(child, IsNext);
+		if (isNext) {
+			first = first || child;
+		} else if (!first) {
+			leadingEnd = child;
+		}
+
+		if (!getFlag(child, IsLeaving)) {
+			const isLatest = isInVersion(child, Infinity);
+			if (isLatest) {
+				oldSize++;
+			}
+
+			if (isLatest !== isNext) {
+				(child.history = child.history || [0]).push(id);
+			}
+		}
+	}
+
+	if (leadingEnd) {
+		leadingEnd.next = undefined;
+	} else {
+		leading = undefined;
+	}
+
+	for (let i = 0; i < children.length; i++) {
+		const child = children[i];
+		while (leading && (first ? first === child : leading.index <= i)) {
+			const next: Retainer<TNode, TScope> | undefined = leading.next;
+			link(leading);
+			leading = next;
+		}
+
+		if (child) {
+			let follower: Retainer<TNode, TScope> | undefined;
+			if (getFlag(child, IsPrevious)) {
+				follower = child.next;
+			} else {
+				child.history = isVersioned ? [id] : undefined;
+			}
+
+			child.index = i;
+			link(child);
+			while (follower && !getFlag(follower, IsNext)) {
+				const next: Retainer<TNode, TScope> | undefined = follower.next;
+				link(follower);
+				follower = next;
+			}
+		}
+	}
+
+	while (leading) {
+		link(leading);
+		leading = leading.next;
+	}
+
+	if (previous) {
+		previous.next = undefined;
+	} else {
+		parent.children = undefined;
+	}
+
+	for (let child = parent.children; child; child = child.next) {
+		setFlag(child, IsNext | IsPrevious, false);
+	}
+
+	if (isVersioned) {
+		version = {id, size, settled: !isPending};
+		(parent.versions = parent.versions || [
+			{id: 0, size: oldSize, settled: true},
+		]).push(version);
+	}
+
+	return version;
+}
+
+function finishDiff<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+	version: Version | undefined,
+	diff: Promise<undefined> | undefined,
+): Promise<undefined> | undefined {
 	if (!diff) {
 		setFlag(parent, DidDiff);
 		if (parent.onNextDiff) {
@@ -1226,7 +1394,7 @@ function replaceChildren<TNode, TScope>(
 	const diff1 = (parent.pendingDiff = safeRace([
 		diff.finally(() => {
 			setFlag(parent, DidDiff);
-			settleList(parent, list!);
+			settleVersion(parent, version!);
 		}),
 		new Promise<any>((resolve) => (onNextDiff = resolve)),
 	]));
@@ -1269,15 +1437,14 @@ function replaceRetainer<TNode, TScope>(
 			predecessor.fallback = candidate.fallback;
 			candidate.fallback = ret;
 		}
-	} else if (parent.lists) {
-		const latest = wrap(parent.children);
-		for (let i = parent.lists.length - 2; i >= 0 && !candidate; i--) {
-			const ret1 = wrap(parent.lists[i].children)[index];
+	} else {
+		for (let ret1 = parent.children; ret1; ret1 = ret1.next) {
 			if (
-				ret1 &&
+				ret1.index === index &&
 				ret1.el.tag === child.tag &&
 				ret1.el.props.key === child.props.key &&
-				!latest.includes(ret1) &&
+				!getFlag(ret1, IsLeaving) &&
+				!isInVersion(ret1, Infinity) &&
 				!(siblings && siblings.includes(ret1))
 			) {
 				candidate = ret1;
@@ -1305,7 +1472,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	newChildren: Children,
 ): Promise<undefined> | undefined {
 	let child = narrow(newChildren);
-	let ret = parent.children as Retainer<TNode, TScope> | undefined;
+	let ret = parent.children;
 	let isDropping = false;
 	let diff: Promise<undefined> | undefined;
 	if (typeof child === "object") {
@@ -1388,12 +1555,15 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		ret = undefined;
 	}
 
-	return replaceChildren(
-		parent,
-		ret,
-		isDropping,
-		isPromiseLike(diff) ? diff : undefined,
-	);
+	const diff1 = isPromiseLike(diff) ? diff : undefined;
+	let version: Version | undefined;
+	if (diff1 || isDropping) {
+		version = linkChildren(parent, [ret], isDropping, false, !!diff1);
+	} else {
+		parent.children = ret;
+	}
+
+	return finishDiff(parent, version, diff1);
 }
 
 function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
@@ -1411,24 +1581,29 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		(typeof newChildren !== "object" ||
 			newChildren === null ||
 			typeof (newChildren as any)[Symbol.iterator] !== "function") &&
-		!Array.isArray(parent.children)
+		!parent.versions &&
+		!getFlag(parent, HasLeaving) &&
+		(!parent.children || (!parent.children.next && parent.children.index === 0))
 	) {
 		return diffChild(adapter, root, host, ctx, scope, parent, newChildren);
 	}
 
-	const oldRetained = wrap(parent.children);
-	const newRetained: typeof oldRetained = [];
+	const newRetained: Array<Retainer<TNode, TScope> | undefined> = [];
 	const newChildren1 = arrayify(newChildren);
 	const diffs: Array<Promise<undefined> | undefined> = [];
 	let childrenByKey: Map<Key, Retainer<TNode, TScope>> | undefined;
 	let seenKeys: Set<Key> | undefined;
 	let isAsync = false;
 	let oi = 0;
-	let oldLength = oldRetained.length;
+	let old = skipOld(parent.children);
 	let isDropping = false;
+	let isMoving = false;
 	for (let ni = 0, newLength = newChildren1.length; ni < newLength; ni++) {
-		// length checks to prevent index out of bounds deoptimizations.
-		let ret = oi >= oldLength ? undefined : oldRetained[oi];
+		while (old && old.index < oi) {
+			old = skipOld(old.next);
+		}
+
+		let ret = old && old.index === oi ? old : undefined;
 		let child = narrow(newChildren1[ni]);
 		{
 			// aligning new children with old retainers
@@ -1468,11 +1643,16 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 				oi++;
 			} else {
-				childrenByKey = childrenByKey || createChildrenByKey(oldRetained, oi);
+				isMoving = true;
+				childrenByKey = childrenByKey || createChildrenByKey(old);
 				if (newKey === undefined) {
 					while (ret !== undefined && oldKey !== undefined) {
 						oi++;
-						ret = oldRetained[oi];
+						while (old && old.index < oi) {
+							old = skipOld(old.next);
+						}
+
+						ret = old && old.index === oi ? old : undefined;
 						oldKey = typeof ret === "object" ? ret.el.props.key : undefined;
 					}
 
@@ -1486,6 +1666,10 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					seenKeys!.add(newKey);
 				}
 			}
+		}
+
+		if (!ret && old) {
+			isMoving = true;
 		}
 
 		let diff: Promise<undefined> | undefined = undefined;
@@ -1569,15 +1753,9 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		newRetained[ni] = ret;
 	}
 
-	// cleanup remaining retainers
-	for (; oi < oldLength; oi++) {
-		const ret = oldRetained[oi];
-		if (
-			typeof ret === "object" &&
-			(typeof ret.el.props.key === "undefined" ||
-				!seenKeys ||
-				!seenKeys.has(ret.el.props.key))
-		) {
+	// check for remaining retainers
+	for (; old; old = skipOld(old.next)) {
+		if (old.index >= oi && (old.el.props.key === undefined || !childrenByKey)) {
 			isDropping = true;
 		}
 	}
@@ -1586,10 +1764,9 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		isDropping = true;
 	}
 
-	return replaceChildren(
+	return finishDiff(
 		parent,
-		unwrap(newRetained),
-		isDropping,
+		linkChildren(parent, newRetained, isDropping, isMoving, isAsync),
 		isAsync ? Promise.all(diffs).then(() => undefined) : undefined,
 	);
 }
@@ -1608,16 +1785,11 @@ function getInflightDiff(
 }
 
 function createChildrenByKey<TNode, TScope>(
-	children: Array<Retainer<TNode, TScope> | undefined>,
-	offset: number,
+	child: Retainer<TNode, TScope> | undefined,
 ): Map<Key, Retainer<TNode, TScope>> {
 	const childrenByKey = new Map<Key, Retainer<TNode, TScope>>();
-	for (let i = offset; i < children.length; i++) {
-		const child = children[i];
-		if (
-			typeof child === "object" &&
-			typeof child.el.props.key !== "undefined"
-		) {
+	for (; child; child = skipOld(child.next)) {
+		if (child.el.props.key !== undefined) {
 			childrenByKey.set(child.el.props.key, child);
 		}
 	}
@@ -1789,20 +1961,17 @@ function commitChildren<
 	hydrationNodes: Array<TNode> | undefined,
 ): Array<TNode> {
 	let values: Array<TNode> = [];
-	const dropped = dropLists(parent);
-	const shown = getShownChildren(parent);
-	const rawChildren = shown;
-	const isChildrenArray = Array.isArray(rawChildren);
-	const childrenLength =
-		rawChildren === undefined
-			? 0
-			: isChildrenArray
-				? (rawChildren as Array<any>).length
-				: 1;
-	for (let i = 0; i < childrenLength; i++) {
-		let child = isChildrenArray
-			? (rawChildren as Array<Retainer<TNode, TScope> | undefined>)[i]
-			: (rawChildren as Retainer<TNode, TScope> | undefined);
+	const oldVersion = dropVersions(parent);
+	for (
+		let shown = skipHidden(parent, parent.children);
+		shown;
+		shown = skipHidden(parent, shown.next)
+	) {
+		if (getFlag(shown, IsLeaving)) {
+			continue;
+		}
+
+		let child: Retainer<TNode, TScope> | undefined = shown;
 		let schedulePromises1: Array<unknown> | undefined;
 		let isSchedulingFallback = false;
 		let scheduling: Retainer<TNode, TScope> | undefined;
@@ -1924,12 +2093,11 @@ function commitChildren<
 		}
 	}
 
-	if (dropped) {
-		prune(adapter, host, ctx, root, parent, dropped);
+	if (oldVersion) {
+		prune(adapter, host, ctx, root, parent, oldVersion);
 	}
 
-	if (parent.leaving) {
-		orderLeaving(parent.leaving, wrap(shown));
+	if (getFlag(parent, HasLeaving)) {
 		values = getChildValues(parent);
 	}
 
@@ -1950,46 +2118,26 @@ function isFallback(
 }
 
 /**
- * Drops the lists which are older than the last list which has settled.
+ * Drops the versions which are older than the last version which has settled.
+ *
+ * @returns The version which was shown, if it was dropped.
  */
-function dropLists<TNode, TScope>(
-	parent: Retainer<TNode, TScope>,
-): Array<ChildList<TNode, TScope>> | undefined {
-	const lists = parent.lists;
-	if (lists) {
-		let i = lists.length - 1;
-		while (!lists[i].settled) {
+function dropVersions(parent: Retainer<unknown>): Version | undefined {
+	const versions = parent.versions;
+	if (versions) {
+		let i = versions.length - 1;
+		while (!versions[i].settled) {
 			i--;
 		}
 
-		const dropped = i > 0 ? lists.splice(0, i) : undefined;
-		if (lists.length === 1) {
-			parent.lists = undefined;
+		if (i > 0) {
+			return versions.splice(0, i)[0];
 		}
-
-		return dropped;
-	}
-}
-
-function flagChildren<TNode>(
-	children: Retainer<TNode>["children"],
-	flag: number,
-	value: boolean,
-): void {
-	if (Array.isArray(children)) {
-		for (let i = 0; i < children.length; i++) {
-			const child = children[i];
-			if (child) {
-				setFlag(child, flag, value);
-			}
-		}
-	} else if (children) {
-		setFlag(children, flag, value);
 	}
 }
 
 /**
- * Unmounts the children of dropped lists which are in none of the other lists.
+ * Unlinks and unmounts the children which are in none of the versions.
  */
 function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
@@ -1997,128 +2145,98 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
 	root: TRoot | undefined,
 	parent: Retainer<TNode, TScope>,
-	dropped: Array<ChildList<TNode, TScope>>,
+	oldVersion: Version,
 ): void {
-	const shown = getShownChildren(parent);
-	const lists = parent.lists;
-	flagChildren(shown, IsShown, true);
-	if (lists) {
-		for (let i = 1; i < lists.length; i++) {
-			flagChildren(lists[i].children, IsPending, true);
-		}
+	const [version, ...pending] = parent.versions!;
+	if (!pending.length) {
+		parent.versions = undefined;
 	}
 
-	const candidates = new Set<Retainer<TNode, TScope>>();
-	for (let i = 0; i < dropped.length; i++) {
-		for (const child of wrap(dropped[i].children)) {
-			if (child && !getFlag(child, IsShown)) {
-				candidates.add(child);
-			}
-		}
-	}
-
-	for (const child of wrap(shown)) {
-		if (child && getFlag(child, IsScheduling)) {
+	for (let child = parent.children; child; child = child.next) {
+		if (getFlag(child, IsScheduling) && isInVersion(child, version.id)) {
 			for (let ret = child.fallback; ret; ret = ret.fallback) {
-				if (candidates.delete(ret) && !getFlag(ret, IsPending)) {
-					setFlag(ret, IsHeld);
-				}
+				setFlag(ret, IsHeld);
 			}
 		}
 	}
 
-	const order = wrap(dropped[0].children);
-	for (const child of candidates) {
-		if (getFlag(child, IsPending)) {
-			detach(adapter, host, root, child);
-		} else {
-			leave(
-				parent,
-				child,
-				order,
-				unmount(adapter, host, ctx, root, child, false),
-			);
-		}
-	}
+	let previous: Retainer<TNode, TScope> | undefined;
+	let next: Retainer<TNode, TScope> | undefined;
+	for (let child = parent.children; child; child = next) {
+		next = child.next;
+		const wasShown = isInVersion(child, oldVersion.id);
+		if (
+			getFlag(child, IsLeaving) ||
+			isInVersion(child, version.id) ||
+			pending.some(({id}) => isInVersion(child, id))
+		) {
+			if (
+				wasShown &&
+				!getFlag(child, IsLeaving) &&
+				!getFlag(child, IsHeld) &&
+				!isInVersion(child, version.id)
+			) {
+				detach(adapter, host, root, child);
+			}
 
-	flagChildren(shown, IsShown, false);
-	if (lists) {
-		for (let i = 1; i < lists.length; i++) {
-			flagChildren(lists[i].children, IsPending, false);
+			setFlag(child, IsHeld, false);
+			if (!pending.length) {
+				child.history = undefined;
+			}
+
+			previous = child;
+			continue;
 		}
+
+		if (!getFlag(child, IsHeld)) {
+			const promise = unmount(adapter, host, ctx, root, child, false);
+			if (promise && wasShown) {
+				leave(parent, child, promise);
+				previous = child;
+				continue;
+			}
+		}
+
+		if (previous) {
+			previous.next = next;
+		} else {
+			parent.children = next;
+		}
+
+		child.next = undefined;
 	}
 }
 
 /**
  * Keeps showing a child until its async cleanup callbacks have settled.
- *
- * @param order - The children which have been shown so far.
  */
 function leave<TNode, TScope>(
 	parent: Retainer<TNode, TScope>,
 	child: Retainer<TNode, TScope>,
-	order: Array<Retainer<TNode, TScope> | undefined>,
-	promise: Promise<unknown> | undefined,
+	promise: Promise<unknown>,
 ): void {
-	if (promise && order.includes(child)) {
-		const leaving = (parent.leaving = parent.leaving || {
-			order,
-			promises: new Map(),
-		});
-		leaving.promises.set(child, promise);
-		promise.finally(() => {
-			leaving.promises.delete(child);
-			leaving.order = leaving.order.filter((child1) => child1 !== child);
-			if (!leaving.promises.size && parent.leaving === leaving) {
-				parent.leaving = undefined;
-			}
-		});
-	}
-}
-
-/**
- * Updates the order after the other children have changed. A child which is
- * leaving stays after the child which was in front of it, or else before the
- * child which was behind it. If none are left, it keeps its index.
- */
-function orderLeaving<TNode, TScope>(
-	leaving: LeavingChildren<TNode, TScope>,
-	children: Array<Retainer<TNode, TScope> | undefined>,
-): void {
-	const groups = new Map<unknown, Array<Retainer<TNode, TScope>>>();
-	for (const child of children) {
-		if (child) {
-			groups.set(child, [child]);
-		}
-	}
-
-	const order: Array<Retainer<TNode, TScope>> = [];
-	let leading: Array<[Retainer<TNode, TScope>, number]> = [];
-	let group: Array<Retainer<TNode, TScope>> | undefined;
-	leaving.order.forEach((child, i) => {
-		if (child && groups.has(child)) {
-			group = groups.get(child)!;
-			group.unshift(...leading.map(([child1]) => child1));
-			leading = [];
-		} else if (child && leaving.promises.has(child)) {
-			if (group) {
-				group.push(child);
+	setFlag(parent, HasLeaving);
+	setFlag(child, IsLeaving);
+	child.history = undefined;
+	leavingMap.set(child, promise);
+	promise.finally(() => {
+		setFlag(child, IsLeaving, false);
+		setFlag(parent, HasLeaving, false);
+		let previous: Retainer<TNode, TScope> | undefined;
+		for (let child1 = parent.children; child1; child1 = child1.next) {
+			if (child1 !== child) {
+				previous = child1;
+			} else if (previous) {
+				previous.next = child.next;
 			} else {
-				leading.push([child, i]);
+				parent.children = child.next;
+			}
+
+			if (getFlag(child1, IsLeaving)) {
+				setFlag(parent, HasLeaving);
 			}
 		}
 	});
-
-	children.forEach((child, i) => {
-		while (leading.length && leading[0][1] <= i) {
-			order.push(leading.shift()![0]);
-		}
-
-		if (child) {
-			order.push(...groups.get(child)!);
-		}
-	});
-	leaving.order = order.concat(leading.map(([child]) => child));
 }
 
 /**
@@ -2155,6 +2273,7 @@ function releaseFallback<
 	root: TRoot | undefined,
 	ret: Retainer<TNode>,
 	isNested: boolean,
+	isUnmounting: boolean,
 ): void {
 	const fallback = ret.fallback;
 	ret.fallback = undefined;
@@ -2162,13 +2281,13 @@ function releaseFallback<
 		if (getFlag(fallback, IsHeld)) {
 			setFlag(fallback, IsHeld, false);
 			// This releases the fallback of the fallback as well.
-			leave(
-				ret,
-				fallback,
-				[fallback, ...wrap(getShownChildren(ret))],
-				unmount(adapter, host, ctx, root, fallback, isNested),
-			);
-		} else if (getFlag(fallback, DidCommit) && !getFlag(fallback, IsShown)) {
+			const promise = unmount(adapter, host, ctx, root, fallback, isNested);
+			if (promise) {
+				fallback.next = ret.children;
+				ret.children = fallback;
+				leave(ret, fallback, promise);
+			}
+		} else if (getFlag(fallback, DidCommit) && !isUnmounting) {
 			detach(adapter, host, root, fallback);
 		}
 	}
@@ -2541,7 +2660,7 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		setFlag(ret, IsUnmounted);
 	}
 
-	releaseFallback(adapter, host, ctx, root, ret, isNested);
+	releaseFallback(adapter, host, ctx, root, ret, isNested, true);
 	if (typeof ret.el.tag === "function") {
 		return unmountComponent(ret.ctx!, isNested);
 	} else if (ret.el.tag === Fragment) {
@@ -2585,49 +2704,43 @@ function unmountChildren<
 	ret: Retainer<TNode>,
 	isNested: boolean,
 ): Promise<unknown> | undefined {
-	if (isNested && !ret.lists && !ret.leaving) {
-		const children = ret.children;
-		if (Array.isArray(children)) {
-			for (let i = 0; i < children.length; i++) {
-				const child = children[i];
-				if (child) {
-					unmount(adapter, host, ctx, root, child, isNested);
+	let promises: Array<Promise<unknown>> | undefined;
+	let next: Retainer<TNode> | undefined;
+	for (let child = ret.children; child; child = next) {
+		next = child.next;
+		if (getFlag(child, IsLeaving) && !isNested) {
+			(promises = promises || []).push(leavingMap.get(child)!);
+			continue;
+		}
+
+		const isShown = skipHidden(ret, child) === child;
+		const promise = unmount(adapter, host, ctx, root, child, isNested);
+		if (promise && isShown) {
+			leave(ret, child, promise);
+			(promises = promises || []).push(promise);
+		}
+	}
+
+	ret.versions = undefined;
+	if (promises) {
+		let previous: Retainer<TNode> | undefined;
+		for (let child = ret.children; child; child = child.next) {
+			if (getFlag(child, IsLeaving)) {
+				if (previous) {
+					previous.next = child;
+				} else {
+					ret.children = child;
 				}
+
+				previous = child;
 			}
-		} else if (children) {
-			unmount(adapter, host, ctx, root, children, isNested);
 		}
 
-		return;
-	}
-
-	const order = ret.leaving ? ret.leaving.order : wrap(getShownChildren(ret));
-	const children = new Set(order);
-	for (const list of ret.lists || [ret]) {
-		for (const child of wrap(list.children)) {
-			children.add(child);
+		if (previous) {
+			previous.next = undefined;
 		}
-	}
 
-	ret.lists = undefined;
-	for (const child of children) {
-		if (
-			child &&
-			(isNested || !ret.leaving || !ret.leaving.promises.has(child))
-		) {
-			leave(
-				ret,
-				child,
-				order,
-				unmount(adapter, host, ctx, root, child, isNested),
-			);
-		}
-	}
-
-	if (ret.leaving && !isNested) {
-		ret.children = undefined;
-		orderLeaving(ret.leaving, []);
-		return Promise.all(ret.leaving.promises.values());
+		return Promise.all(promises);
 	}
 }
 
@@ -3833,6 +3946,7 @@ function commitComponent<TNode>(
 					ctx.root,
 					ctx.ret,
 					false,
+					false,
 				);
 			});
 
@@ -3864,6 +3978,7 @@ function commitComponent<TNode>(
 			ctx.parent,
 			ctx.root,
 			ctx.ret,
+			false,
 			false,
 		);
 		setFlag(ctx.ret, IsUpdating, false);
@@ -3900,10 +4015,12 @@ function isRetainerActive<TNode>(
 			((typeof current.el.tag === "string" && current.el.tag !== Fragment) ||
 				current.el.tag === Portal);
 		if (!isHostBoundary) {
-			for (const child of wrap(getShownChildren(current))) {
-				if (child) {
-					stack.push(child);
-				}
+			for (
+				let child = skipHidden(current, current.children);
+				child;
+				child = skipHidden(current, child.next)
+			) {
+				stack.push(child);
 			}
 		}
 
