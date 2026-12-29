@@ -1264,12 +1264,11 @@ function linkChildren<TNode, TScope>(
 	parent: Retainer<TNode, TScope>,
 	children: Array<Retainer<TNode, TScope> | undefined>,
 	isDropping: boolean,
-	isMoving: boolean,
 	isPending: boolean,
 ): Version | undefined {
 	const isVersioned = isPending || isDropping || !!parent.versions;
 	let previous: Retainer<TNode, TScope> | undefined;
-	if (!isVersioned && !isMoving && !getFlag(parent, HasOld)) {
+	if (!isVersioned && !getFlag(parent, HasOld)) {
 		for (let i = 0; i < children.length; i++) {
 			const child = children[i];
 			if (child) {
@@ -1282,6 +1281,12 @@ function linkChildren<TNode, TScope>(
 
 				previous = child;
 			}
+		}
+
+		if (previous) {
+			previous.fallback = undefined;
+		} else {
+			parent.children = undefined;
 		}
 
 		return;
@@ -1557,7 +1562,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	const diff1 = isPromiseLike(diff) ? diff : undefined;
 	let version: Version | undefined;
 	if (diff1 || isDropping) {
-		version = linkChildren(parent, [ret], isDropping, false, !!diff1);
+		version = linkChildren(parent, [ret], isDropping, !!diff1);
 	} else {
 		parent.children = ret;
 	}
@@ -1591,14 +1596,12 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 	const newRetained: Array<Retainer<TNode, TScope> | undefined> = [];
 	const newChildren1 = arrayify(newChildren);
-	const diffs: Array<Promise<undefined> | undefined> = [];
+	let diffs: Array<Promise<undefined>> | undefined;
 	let childrenByKey: Map<Key, Retainer<TNode, TScope>> | undefined;
 	let seenKeys: Set<Key> | undefined;
-	let isAsync = false;
 	let oi = 0;
 	let old = skipOld(parent.children);
 	let isDropping = false;
-	let isMoving = false;
 	for (let ni = 0, newLength = newChildren1.length; ni < newLength; ni++) {
 		while (old && old.index < oi) {
 			old = skipOld(old.fallback);
@@ -1644,7 +1647,6 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 				oi++;
 			} else {
-				isMoving = true;
 				childrenByKey = childrenByKey || createChildrenByKey(old);
 				if (newKey === undefined) {
 					while (ret !== undefined && oldKey !== undefined) {
@@ -1671,8 +1673,6 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 		if (ret && ret === old) {
 			old = skipOld(old.fallback);
-		} else if (!ret && old) {
-			isMoving = true;
 		}
 
 		let diff: Promise<undefined> | undefined = undefined;
@@ -1734,7 +1734,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			}
 
 			if (isPromiseLike(diff)) {
-				isAsync = true;
+				(diffs = diffs || []).push(diff);
 			}
 		} else if (typeof child === "string") {
 			if (typeof ret === "object" && ret.el.tag === Text) {
@@ -1754,7 +1754,6 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			ret = undefined;
 		}
 
-		diffs[ni] = diff;
 		newRetained[ni] = ret;
 	}
 
@@ -1771,8 +1770,8 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 	return finishDiff(
 		parent,
-		linkChildren(parent, newRetained, isDropping, isMoving, isAsync),
-		isAsync ? Promise.all(diffs).then(() => undefined) : undefined,
+		linkChildren(parent, newRetained, isDropping, !!diffs),
+		diffs ? Promise.all(diffs).then(() => undefined) : undefined,
 	);
 }
 
