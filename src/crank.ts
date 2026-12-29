@@ -1133,22 +1133,6 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 }
 
 /**
- * Records the children which a diff removed.
- *
- * @returns The record to call bury() with when the diff settles.
- */
-function addRemoved<TNode, TScope>(
-	parent: Retainer<TNode, TScope>,
-	graveyard: Array<Retainer<TNode, TScope>> | undefined,
-): Array<Retainer<TNode, TScope>> | undefined {
-	if (graveyard || parent.removals) {
-		const removed = graveyard || [];
-		(parent.removals = parent.removals || []).push(removed);
-		return removed;
-	}
-}
-
-/**
  * Moves what a diff and the diffs before it removed to the graveyard, so that
  * the next commit unmounts it. Does nothing if a later diff already has.
  */
@@ -1287,12 +1271,16 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		ret = undefined;
 	}
 
-	const removed = addRemoved(parent, graveyard);
+	if (graveyard || parent.removals) {
+		graveyard = graveyard || [];
+		(parent.removals = parent.removals || []).push(graveyard);
+	}
+
 	parent.children = ret;
 	if (isPromiseLike(diff)) {
 		const diff1 = diff.finally(() => {
 			setFlag(parent, DidDiff);
-			bury(parent, removed);
+			bury(parent, graveyard);
 		});
 
 		let onNextDiffs!: Function;
@@ -1309,7 +1297,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		return diff2;
 	} else {
 		setFlag(parent, DidDiff);
-		bury(parent, removed);
+		bury(parent, graveyard);
 
 		if (parent.onNextDiff) {
 			parent.onNextDiff(diff);
@@ -1547,14 +1535,18 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	}
 
-	const removed = addRemoved(parent, graveyard);
+	if (graveyard || parent.removals) {
+		graveyard = graveyard || [];
+		(parent.removals = parent.removals || []).push(graveyard);
+	}
+
 	parent.children = unwrap(newRetained);
 	if (isAsync) {
 		const diffs1 = Promise.all(diffs)
 			.then(() => undefined)
 			.finally(() => {
 				setFlag(parent, DidDiff);
-				bury(parent, removed);
+				bury(parent, graveyard);
 			});
 
 		let onNextDiffs!: Function;
@@ -1571,7 +1563,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		return diffs2;
 	} else {
 		setFlag(parent, DidDiff);
-		bury(parent, removed);
+		bury(parent, graveyard);
 
 		if (parent.onNextDiff) {
 			parent.onNextDiff(diffs);
