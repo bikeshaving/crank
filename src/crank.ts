@@ -1470,6 +1470,16 @@ function replaceRetainer<TNode, TScope>(
 	return new Retainer<TNode, TScope>(child, parent);
 }
 
+/** Skips committing text which has not changed. */
+function diffText(ret: Retainer<unknown>, value: string): void {
+	if (ret.el.props.value !== value) {
+		ret.el.props.value = value;
+		setFlag(ret, NeedsCommit);
+	}
+
+	setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
+}
+
 function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
 	root: TRoot | undefined,
@@ -1549,7 +1559,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	} else if (typeof child === "string") {
 		if (typeof ret === "object" && ret.el.tag === Text) {
-			ret.el.props.value = child;
+			diffText(ret, child);
 		} else {
 			if (typeof ret === "object") {
 				isDropping = true;
@@ -1747,7 +1757,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			}
 		} else if (typeof child === "string") {
 			if (typeof ret === "object" && ret.el.tag === Text) {
-				ret.el.props.value = child;
+				diffText(ret, child);
 			} else {
 				if (typeof ret === "object") {
 					isDropping = true;
@@ -2373,6 +2383,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	}
 
 	const tag = ret.el.tag as string | symbol;
+	const tagName = getTagName(tag);
 	const props = stripSpecialProps(ret.el.props);
 	const oldProps = ret.oldProps;
 	let node = ret.value as TNode;
@@ -2420,7 +2431,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			if (ret.el.props.hydrate && typeof ret.el.props.hydrate !== "string") {
 				childHydrationNodes = adapter.adopt({
 					tag,
-					tagName: getTagName(tag),
+					tagName,
 					node,
 					props,
 					scope,
@@ -2456,7 +2467,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 				}
 				childHydrationNodes = adapter.adopt({
 					tag,
-					tagName: getTagName(tag),
+					tagName,
 					node: nextChild!,
 					props,
 					scope,
@@ -2483,7 +2494,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			if (!node) {
 				node = adapter.create({
 					tag,
-					tagName: getTagName(tag),
+					tagName,
 					props,
 					scope,
 					root,
@@ -2496,7 +2507,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	if (tag !== Portal) {
 		adapter.patch({
 			tag,
-			tagName: getTagName(tag),
+			tagName,
 			node,
 			props,
 			oldProps,
@@ -2527,7 +2538,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 		const isArranged = tag !== Portal && checkArranged(ret, children);
 		adapter.arrange({
 			tag,
-			tagName: getTagName(tag),
+			tagName,
 			node: node,
 			props,
 			children,

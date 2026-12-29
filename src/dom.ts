@@ -942,7 +942,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		quietProps: Set<string> | undefined;
 		isHydrating: boolean;
 	}): void {
-		if (node.nodeType !== ELEMENT_NODE) {
+		if (!oldProps && node.nodeType !== ELEMENT_NODE) {
 			throw new TypeError(`Cannot patch node: ${String(node)}`);
 		}
 
@@ -1026,8 +1026,8 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		}
 
 		if (
-			!hasInnerHTML(props) &&
-			(!isArranged || (oldProps && hasInnerHTML(oldProps)))
+			(!isArranged || (oldProps && hasInnerHTML(oldProps))) &&
+			!hasInnerHTML(props)
 		) {
 			let oldChild = node.firstChild;
 			for (let i = 0; i < children.length; i++) {
