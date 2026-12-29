@@ -159,6 +159,20 @@ function arrangeSelect(select: HTMLSelectElement): void {
 	}
 }
 
+/** Updates the choice of a select when it or one of its options was arranged. */
+function arrangeSelected(tag: string | symbol, node: Node): void {
+	if (tag === "select") {
+		arrangeSelect(node as HTMLSelectElement);
+	} else if (tag === "option") {
+		// The option might be the one which its select is waiting for.
+		const select = (node as Element).closest("select");
+		const pending = select && selectValues.get(select);
+		if (pending && pending.isTried) {
+			arrangeSelect(select);
+		}
+	}
+}
+
 function emitHydrationWarning(
 	propName: string,
 	quietProps: Set<string> | undefined,
@@ -1054,16 +1068,33 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			}
 		}
 
-		if (tag === "select") {
-			arrangeSelect(node as HTMLSelectElement);
-		} else if (tag === "option") {
-			// The option might be the one which its select is waiting for.
-			const select = (node as Element).closest("select");
-			const pending = select && selectValues.get(select);
-			if (pending && pending.isTried) {
-				arrangeSelect(select);
+		arrangeSelected(tag, node);
+	},
+	insert({
+		tag,
+		node,
+		props,
+		children,
+		previous,
+	}: {
+		tag: string | symbol;
+		node: Node;
+		props: Record<string, any>;
+		children: Array<Node>;
+		previous: Node | undefined;
+	}): void {
+		if (!hasInnerHTML(props)) {
+			let next = previous ? previous.nextSibling : node.firstChild;
+			for (const child of children) {
+				if (child === next) {
+					next = next.nextSibling;
+				} else {
+					node.insertBefore(child, next);
+				}
 			}
 		}
+
+		arrangeSelected(tag, node);
 	},
 
 	remove({

@@ -2,7 +2,7 @@ import {describe, test, beforeEach, afterEach, expect} from "@b9g/libuild/test";
 /// <ref lib="dom" />
 import * as Sinon from "sinon";
 import {Copy, createElement, Fragment, Raw, Renderer} from "../src/crank.js";
-import type {Context} from "../src/crank.js";
+import type {Children, Context} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
 
 describe("dom", () => {
@@ -605,6 +605,87 @@ describe("dom", () => {
 		expect(render(0, "a")).toBe("s 0");
 		expect(render(1, "a")).toBe("a 1, s 0");
 		expect(render(1, "b")).toBe("s 0");
+	});
+
+	test("a component which refreshes with a new node is inserted", () => {
+		let ctx!: Context;
+		let tag = "b";
+		function* Component(this: Context): Generator<Children> {
+			ctx = this;
+			for ({} of this) {
+				yield createElement(tag, null, tag);
+			}
+		}
+
+		renderer.render(
+			<div>
+				<i>1</i>
+				<Fragment>
+					<Component />
+				</Fragment>
+				{null}
+				<Fragment>
+					<i>2</i>
+				</Fragment>
+				<i>3</i>
+			</div>,
+			document.body,
+		);
+		const insertBefore = Sinon.spy(Node.prototype, "insertBefore");
+		try {
+			tag = "u";
+			ctx.refresh();
+			expect(document.body.innerHTML).toBe(
+				"<div><i>1</i><u>u</u><i>2</i><i>3</i></div>",
+			);
+			tag = "s";
+			ctx.refresh();
+			expect(document.body.innerHTML).toBe(
+				"<div><i>1</i><s>s</s><i>2</i><i>3</i></div>",
+			);
+			expect(insertBefore.callCount).toBe(4);
+		} finally {
+			insertBefore.restore();
+		}
+	});
+
+	test("custom renderers can insert the nodes of a refreshed component", () => {
+		let ctx!: Context;
+		let tags = ["b"];
+		function* Component(this: Context): Generator<Children> {
+			ctx = this;
+			for ({} of this) {
+				yield tags.map((tag) => createElement(tag, {key: tag}));
+			}
+		}
+
+		const calls: Array<string> = [];
+		const renderer1 = new Renderer<any, any>({
+			create: ({tag}) => String(tag),
+			arrange: ({node, children}) =>
+				void calls.push(`arrange ${node}: ${children.join()}`),
+			insert: ({node, children, previous}) =>
+				void calls.push(`insert ${node}: ${children.join()} after ${previous}`),
+		});
+		const render = (el: Children) => {
+			renderer1.render(<main>{el}</main>, {});
+			calls.length = 0;
+		};
+		render([<i key="i" />, <Component key="c" />, <u key="u" />]);
+		tags = ["s", "b"];
+		ctx.refresh();
+		expect(calls.filter((call) => call.includes("main"))).toEqual([
+			"insert main: s,b after i",
+		]);
+		calls.length = 0;
+		ctx.refresh();
+		expect(calls.filter((call) => call.includes("main"))).toEqual([]);
+
+		tags = ["b"];
+		render([<Component key="c" />, <u key="u" />]);
+		tags = ["b", "a"];
+		ctx.refresh();
+		expect(calls[calls.length - 1]).toBe("insert main: b,a after undefined");
 	});
 
 	test("refreshing a component leaves its siblings alone", () => {

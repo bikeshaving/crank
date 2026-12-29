@@ -49,6 +49,9 @@
 - **Elements which have not changed are skipped as a whole**
   An element is only committed if its props changed or something in it did.
   Custom renderers can opt in with the new `isLiveProp()` method.
+- **A component which refreshes with new nodes does not go through its siblings**
+  The nodes are inserted next to the ones before them. Custom renderers can do
+  this too with the new `insert()` method.
 - **`arrange()` in custom renderers is passed `isArranged`**
   It is true if the children are already in place.
 

@@ -150,6 +150,23 @@ arrange({node, children}) {
 When a component refreshes and its nodes stay the same, `arrange` is not called
 for its parent.
 
+#### `insert(data): void`
+Optional. Inserts the nodes of a component which refreshed, so that `arrange`
+does not have to go through all of its siblings. `children` has only the nodes
+of the component, and `previous` is the node before them, or `undefined` if they
+come first. Some of them might already be in place.
+
+```typescript
+insert({node, children, previous}) {
+  let index = previous ? node.children.indexOf(previous) + 1 : 0;
+  for (const child of children) {
+    node.insertAt(child, index++);
+  }
+}
+```
+
+Without this method, `arrange` is called with all children.
+
 #### `remove(data): void`
 Removes a node when an element is unmounted.
 

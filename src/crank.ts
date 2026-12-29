@@ -590,7 +590,6 @@ function skipOld<TNode, TScope>(
 function getValue<TNode>(
 	ret: Retainer<TNode>,
 	isNested = false,
-	index?: number,
 ): ElementValue<TNode> {
 	if (getFlag(ret, IsScheduling) && isNested) {
 		// Another child is shown in place of this one.
@@ -598,16 +597,12 @@ function getValue<TNode>(
 	} else if (ret.el.tag === Portal) {
 		return;
 	} else if (ret.el.tag === Fragment || typeof ret.el.tag === "function") {
-		if (index != null && ret.ctx) {
-			ret.ctx.index = index;
-		}
-
 		const child = ret.children;
 		if (child && !child.fallback && isShown(child)) {
-			return getValue(child, true, index);
+			return getValue(child, true);
 		}
 
-		return unwrap(getChildValues(ret, index));
+		return unwrap(getChildValues(ret));
 	}
 
 	return ret.value;
@@ -617,34 +612,23 @@ function getValue<TNode>(
  * Walks an element's children to find its child values.
  *
  * @param ret - The retainer whose child values we are reading.
- * @param startIndex - Starting index to thread through for context index updates.
  *
  * @returns An array of nodes.
  */
-function getChildValues<TNode>(
-	ret: Retainer<TNode>,
-	startIndex?: number,
-): Array<TNode> {
+function getChildValues<TNode>(ret: Retainer<TNode>): Array<TNode> {
 	const values: Array<TNode> = [];
-	let currentIndex = startIndex;
 	for (let child = ret.children; child; child = child.fallback) {
 		if (!isShown(child)) {
 			continue;
 		}
 
-		const value = getValue(child, true, currentIndex);
+		const value = getValue(child, true);
 		if (Array.isArray(value)) {
 			for (let j = 0; j < value.length; j++) {
 				values.push(value[j]);
 			}
-			if (currentIndex != null) {
-				currentIndex += value.length;
-			}
 		} else if (value) {
 			values.push(value);
-			if (currentIndex != null) {
-				currentIndex++;
-			}
 		}
 	}
 
@@ -949,6 +933,23 @@ export interface RenderAdapter<
 	}): void;
 
 	/**
+	 * Inserts the nodes of a component which refreshed after the previous node, or
+	 * at the start if there is none. Some of them might already be in place.
+	 *
+	 * If this method is left out, arrange() is called with all children.
+	 */
+	insert?(data: {
+		tag: string | symbol;
+		tagName: string;
+		node: TNode;
+		props: Record<string, any>;
+		children: Array<TNode>;
+		previous: TNode | undefined;
+		scope: TScope | undefined;
+		root: TRoot | undefined;
+	}): void;
+
+	/**
 	 * Removes a node from its parent.
 	 *
 	 * Called when an element is being unmounted. Should clean up the node
@@ -1194,7 +1195,6 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				ret.ctx,
 				ret.scope,
 				root,
-				0,
 				schedulePromises,
 				undefined,
 			);
@@ -1224,7 +1224,6 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		ret.ctx,
 		ret.scope,
 		root,
-		0,
 		schedulePromises,
 		undefined,
 	);
@@ -1968,7 +1967,6 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
 	scope: TScope | undefined,
 	root: TRoot | undefined,
-	index: number,
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes: Array<TNode> | undefined,
 ): ElementValue<TNode> {
@@ -2011,7 +2009,6 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	}
 
 	if (typeof tag === "function") {
-		ret.ctx!.index = index;
 		value = commitComponent(ret.ctx!, schedulePromises, hydrationNodes);
 	} else {
 		if (tag === Fragment) {
@@ -2022,7 +2019,6 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				scope,
 				root,
 				ret,
-				index,
 				schedulePromises,
 				hydrationNodes,
 			);
@@ -2084,7 +2080,6 @@ function commitChildren<
 	scope: TScope | undefined,
 	root: TRoot | undefined,
 	parent: Retainer<TNode, TScope>,
-	index: number,
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes: Array<TNode> | undefined,
 ): Array<TNode> {
@@ -2107,7 +2102,6 @@ function commitChildren<
 				ctx,
 				scope,
 				root,
-				index,
 				schedulePromises,
 				hydrationNodes,
 			);
@@ -2125,7 +2119,6 @@ function commitChildren<
 				root,
 				parent,
 				child,
-				index,
 				wasScheduling ? schedulePromises : undefined,
 			);
 		}
@@ -2134,10 +2127,8 @@ function commitChildren<
 			for (let j = 0; j < value.length; j++) {
 				values.push(value[j]);
 			}
-			index += value.length;
 		} else if (value) {
 			values.push(value);
-			index++;
 		}
 	}
 
@@ -2181,7 +2172,6 @@ function commitFallback<
 	root: TRoot | undefined,
 	parent: Retainer<TNode, TScope>,
 	child: Retainer<TNode, TScope>,
-	index: number,
 	schedulePromises: Array<PromiseLike<unknown>> | undefined,
 ): void {
 	const fallbacks: Array<Retainer<TNode, TScope>> = [];
@@ -2229,7 +2219,6 @@ function commitFallback<
 							root,
 							parent,
 							child,
-							index,
 							undefined,
 						);
 						propagateComponent(child.ctx!);
@@ -2245,7 +2234,7 @@ function commitFallback<
 	}
 
 	if (shown) {
-		commit(adapter, host, shown, ctx, scope, root, index, [], undefined);
+		commit(adapter, host, shown, ctx, scope, root, [], undefined);
 		for (const ret of fallbacks) {
 			if (ret !== shown && getFlag(ret, IsHeld)) {
 				setFlag(ret, IsHeld, false);
@@ -2629,7 +2618,6 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			scope,
 			tag === Portal ? (node as TRoot) : root,
 			ret,
-			0,
 			schedulePromises,
 			hydrationMetaProp && !hydrationMetaProp.includes("children")
 				? undefined
@@ -2979,10 +2967,6 @@ class ContextState<
 	// props are requested.
 	declare onPropsRequested: (() => unknown) | undefined;
 
-	// The last known index of the component's children, relative to its nearest
-	// ancestor host or portal.
-	declare index: number;
-
 	declare schedule: ScheduleController | undefined;
 
 	constructor(
@@ -3011,7 +2995,6 @@ class ContextState<
 		this.onPropsRequested = undefined;
 
 		this.pull = undefined;
-		this.index = 0;
 		this.schedule = undefined;
 	}
 }
@@ -3188,9 +3171,9 @@ export class Context<
 				setFlag(ctx.ret, IsSupersededByRefresh);
 			}
 
-			const oldValues =
+			const old =
 				getFlag(ctx.ret, DidCommit) && !getFlag(ctx.ret, IsScheduling)
-					? getChildValues(ctx.ret)
+					? {values: getChildValues(ctx.ret), siblings: ctx.host.arranged}
 					: undefined;
 			diff = enqueueComponent(ctx);
 			if (isPromiseLike(diff)) {
@@ -3237,7 +3220,7 @@ export class Context<
 
 			markStart(commitLabel);
 			const result = ctx.adapter.read(
-				commitComponent(ctx, schedulePromises, undefined, oldValues),
+				commitComponent(ctx, schedulePromises, undefined, old),
 			);
 			measureMark(commitLabel);
 			if (schedulePromises.length) {
@@ -4042,7 +4025,7 @@ function commitComponent<TNode>(
 	ctx: ContextState<TNode>,
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes?: Array<TNode> | undefined,
-	oldValues?: Array<TNode> | undefined,
+	old?: ArrangedNodes<TNode> | undefined,
 ): ElementValue<TNode> {
 	if (ctx.schedule) {
 		ctx.schedule.promise.then(() => {
@@ -4059,7 +4042,6 @@ function commitComponent<TNode>(
 		ctx.scope,
 		ctx.root,
 		ctx.ret,
-		ctx.index,
 		schedulePromises,
 		hydrationNodes,
 	);
@@ -4118,7 +4100,7 @@ function commitComponent<TNode>(
 
 	if (!getFlag(ctx.ret, IsScheduling)) {
 		if (!getFlag(ctx.ret, IsUpdating)) {
-			propagateComponent(ctx, oldValues);
+			propagateComponent(ctx, old);
 		}
 
 		setFlag(ctx.ret, IsUpdating, false);
@@ -4150,23 +4132,109 @@ function isRetainerActive<TNode>(
 	return true;
 }
 
+/** The nodes which were arranged before a component refreshed. */
+interface ArrangedNodes<TNode> {
+	/** The nodes of the component. */
+	values: Array<TNode>;
+	/** All nodes of its host. */
+	siblings: ElementValue<TNode>;
+}
+
+/** Finds the first node of a retainer. */
+function getFirstNode<TNode>(ret: Retainer<TNode>): TNode | undefined {
+	const tag = ret.el.tag;
+	if (tag === Portal || getFlag(ret, IsScheduling)) {
+		return;
+	} else if (tag !== Fragment && typeof tag !== "function") {
+		return Array.isArray(ret.value) ? ret.value[0] : ret.value;
+	}
+
+	for (let child = ret.children; child; child = child.fallback) {
+		const node = isShown(child) ? getFirstNode(child) : undefined;
+		if (node) {
+			return node;
+		}
+	}
+}
+
+/** Finds the node which comes after the nodes of a retainer in its host. */
+function getNextNode<TNode>(
+	ret: Retainer<TNode>,
+	host: Retainer<TNode>,
+): TNode | undefined {
+	for (let ret1 = ret; ret1 !== host; ret1 = ret1.parent!) {
+		for (let next = ret1.fallback; next; next = next.fallback) {
+			const node = isShown(next) ? getFirstNode(next) : undefined;
+			if (node) {
+				return node;
+			}
+		}
+	}
+}
+
+/**
+ * Inserts the nodes of a component which refreshed without going through its
+ * siblings.
+ *
+ * @returns Whether it was possible. The siblings must be where they were.
+ */
+function insertValues<TNode>(
+	ctx: ContextState<TNode>,
+	values: Array<TNode>,
+	old: ArrangedNodes<TNode>,
+): boolean {
+	const {adapter, host} = ctx;
+	const {values: oldValues, siblings} = old;
+	if (
+		!adapter.insert ||
+		!Array.isArray(siblings) ||
+		// Removing nodes clears this.
+		(host.arranged && host.arranged !== siblings)
+	) {
+		return false;
+	}
+
+	const next = getNextNode(ctx.ret, host);
+	const end = next ? siblings.indexOf(next) : siblings.length;
+	const start = end - oldValues.length;
+	if (
+		start < 0 ||
+		oldValues.some((value, i) => value !== siblings[start + i])
+	) {
+		return false;
+	}
+
+	adapter.insert({
+		tag: host.el.tag as string | symbol,
+		tagName: getTagName(host.el.tag),
+		node: host.value as TNode,
+		props: host.el.props,
+		children: values,
+		previous: siblings[start - 1],
+		scope: host.scope,
+		root: ctx.root,
+	});
+	host.arranged = siblings.slice(0, start).concat(values, siblings.slice(end));
+	return true;
+}
+
 /**
  * Propagates component changes up to ancestors when rendering starts from a
  * component via refresh() or multiple for await...of renders. This handles
  * event listeners and DOM arrangement that would normally happen during
  * top-down rendering.
  *
- * @param oldValues - The nodes of the component which are already arranged.
+ * @param old - The nodes which were arranged before the component refreshed.
  */
 function propagateComponent<TNode>(
 	ctx: ContextState<TNode>,
-	oldValues?: Array<TNode> | undefined,
+	old?: ArrangedNodes<TNode> | undefined,
 ): void {
-	const values = getChildValues(ctx.ret, ctx.index);
+	const values = getChildValues(ctx.ret);
 	if (
-		oldValues &&
-		values.length === oldValues.length &&
-		values.every((value, i) => value === oldValues[i])
+		old &&
+		values.length === old.values.length &&
+		values.every((value, i) => value === old.values[i])
 	) {
 		if (isRetainerActive(ctx.ret, ctx.host) && getFlag(ctx.host, DidCommit)) {
 			flush(ctx.adapter, ctx.root, ctx);
@@ -4194,8 +4262,13 @@ function propagateComponent<TNode>(
 		return;
 	}
 
+	if (old && insertValues(ctx, values, old)) {
+		flush(ctx.adapter, ctx.root, ctx);
+		return;
+	}
+
 	const props = stripSpecialProps(host.el.props);
-	const hostChildren = getChildValues(host, 0);
+	const hostChildren = getChildValues(host);
 
 	ctx.adapter.arrange({
 		tag: host.el.tag as string | symbol,
