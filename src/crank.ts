@@ -365,6 +365,9 @@ const IsSupersededByRefresh = 1 << 18;
  */
 const IsUncommittedClone = 1 << 19;
 
+/** A flag for a retainer which was diffed after it was last committed. */
+const NeedsCommit = 1 << 20;
+
 function getFlag(ret: Retainer<unknown>, flag: number): boolean {
 	return !!(ret.f & flag);
 }
@@ -1247,10 +1250,12 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 		if (typeof ret === "object") {
 			if (childCopied) {
-				setFlag(ret, IsCopied);
+				// The element might be from a render which has not been committed.
+				setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 				diff = getInflightDiff(ret);
 			} else {
 				setFlag(ret, IsCopied, false);
+				setFlag(ret, NeedsCommit);
 			}
 		}
 	} else if (typeof child === "string") {
@@ -1483,10 +1488,12 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 			if (typeof ret === "object") {
 				if (childCopied) {
-					setFlag(ret, IsCopied);
+					// The element might be from a render which has not been committed.
+					setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 					diff = getInflightDiff(ret);
 				} else {
 					setFlag(ret, IsCopied, false);
+					setFlag(ret, NeedsCommit);
 				}
 			}
 
@@ -1739,6 +1746,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		);
 	}
 
+	setFlag(ret, NeedsCommit, false);
 	if (!getFlag(ret, DidCommit)) {
 		setFlag(ret, DidCommit);
 		if (
