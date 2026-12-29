@@ -1838,18 +1838,20 @@ function commitChildren<
 	let values: Array<TNode> = [];
 	let isScheduling = false;
 	const oldVersion = dropVersions(parent);
+	const id = parent.versions ? parent.versions[0].id : Infinity;
 	for (
 		let child = skipHidden(parent, parent.children);
 		child;
 		child = skipHidden(parent, child.next)
 	) {
-		if (getFlag(child, IsLeaving) || getFlag(child, IsHeld)) {
+		if (getFlag(child, IsLeaving) || !isInVersion(child, id)) {
 			continue;
 		}
 
 		const wasScheduling = getFlag(child, IsScheduling);
 		let value: ElementValue<TNode>;
-		if (!wasScheduling) {
+		// This commits a component which is mounting when it is done scheduling.
+		if (!wasScheduling || child.ctx!.schedule) {
 			value = commit(
 				adapter,
 				host,
