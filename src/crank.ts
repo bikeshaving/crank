@@ -2438,7 +2438,8 @@ function followChildren<
 			diff,
 			child,
 		);
-	for (; child; child = child.fallback) {
+	// When the diff has settled, there is nothing left to follow.
+	for (; child && isDiffing(parent); child = child.fallback) {
 		if (child.mask >= 0) {
 			continue;
 		}
@@ -2468,8 +2469,9 @@ function followChildren<
 		}
 	}
 
-	// The children are only shown when the diff has settled. They have been
-	// committed, so all that is left is to collect their nodes.
+	// The children are only shown when the diff has settled. What is left is to
+	// commit the ones which were not reached, and to collect the nodes.
+	const next = child;
 	return diff.then(
 		() =>
 			parent.pendingDiff === diff
@@ -2484,6 +2486,7 @@ function followChildren<
 						hydrationNodes,
 						false,
 						true,
+						next,
 					)
 				: abandon(),
 		abandon,
@@ -2496,6 +2499,7 @@ function followChildren<
  * @param following - See commit().
  * @param isCommitted - Whether the children have been committed by a commit
  * which followed the diff, so that their nodes only have to be collected.
+ * @param next - The first child which that commit did not reach.
  */
 function commitChildren<
 	TNode,
@@ -2513,6 +2517,7 @@ function commitChildren<
 	hydrationNodes: Array<TNode> | undefined,
 	following = false,
 	isCommitted = false,
+	next?: Retainer<TNode, TScope> | undefined,
 ): Promise<Array<TNode>> | Array<TNode> {
 	if (following && isDiffing(parent)) {
 		return followChildren(
@@ -2542,10 +2547,19 @@ function commitChildren<
 			continue;
 		}
 
+		if (child === next) {
+			isCommitted = false;
+		}
+
 		const wasScheduling = getFlag(child, IsScheduling);
 		let value: ElementValue<TNode>;
-		if (isCommitted && getFlag(child, DidCommit)) {
-			// If a component has rendered again since, it commits itself.
+		if (
+			isCommitted &&
+			getFlag(child, DidCommit) &&
+			!(child.ctx && getFlag(child, NeedsCommit) && !isPending(child.ctx))
+		) {
+			// If a component is rendering again, it commits itself. If it was
+			// scheduling when the commit reached it, it still has to be committed.
 			value = getValue(child, true);
 		} else if (!wasScheduling || child.ctx!.schedule) {
 			// This commits a component which is mounting when it is done scheduling.

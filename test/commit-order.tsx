@@ -187,4 +187,72 @@ describe("commit order", () => {
 		await Promise.all([p1, p2]);
 		expect(document.body.innerHTML).toBe("<div><h1>two</h1></div>");
 	});
+
+	test("an async component refreshes itself while the first render waits", async () => {
+		let ctx!: Context;
+		let i = 0;
+		async function Async(this: Context): Promise<Children> {
+			ctx = this;
+			const i1 = i++;
+			await delay(i1 ? 100 : 1);
+			return <span>{i1}</span>;
+		}
+
+		const p = renderer.render(
+			<div>
+				<Delay ms={50}>
+					<b>slow</b>
+				</Delay>
+				<Async />
+			</div>,
+			document.body,
+		);
+
+		await delay(20);
+		const p1 = ctx.refresh();
+		// The render does not wait for the refresh.
+		await p;
+		expect(document.body.innerHTML).toBe(
+			"<div><b>slow</b><span>0</span></div>",
+		);
+		await p1;
+		expect(document.body.innerHTML).toBe(
+			"<div><b>slow</b><span>1</span></div>",
+		);
+	});
+
+	test("a component is updated and schedules before the first commit", async () => {
+		function* Component(
+			this: Context,
+			{i, ms}: {i: number; ms: number},
+		): Generator<Children> {
+			for ({i, ms} of this) {
+				if (i > 0) {
+					this.schedule(() => delay(20));
+				}
+
+				yield (
+					<b>
+						{i}
+						{ms > 0 && <Delay ms={ms}>slow</Delay>}
+					</b>
+				);
+			}
+		}
+
+		const render = (i: number, ms: number) =>
+			renderer.render(
+				<div>
+					<Delay ms={20}>a</Delay>
+					<Component i={i} ms={ms} />
+				</div>,
+				document.body,
+			);
+
+		const p1 = render(0, 0);
+		await delay(16);
+		const p2 = render(1, 32);
+		await Promise.all([p1, p2]);
+		expect(document.body.innerHTML).toBe("<div>a<b>1slow</b></div>");
+	});
 });
