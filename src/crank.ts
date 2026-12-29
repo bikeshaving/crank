@@ -422,66 +422,73 @@ function narrow(value: Children): NarrowedChild {
 export type ElementValue<TNode> = Array<TNode> | TNode | undefined;
 
 /*** RETAINER FLAGS ***/
+
+/*** RETAINER FLAGS ***/
 const DidDiff = 1 << 0;
 const DidCommit = 1 << 1;
-const IsUpdating = 1 << 3;
-const IsExecuting = 1 << 4;
-const IsRefreshing = 1 << 5;
-const IsScheduling = 1 << 6;
-const IsSchedulingFallback = 1 << 7;
-const IsUnmounted = 1 << 8;
-// TODO: Is this flag still necessary or can we use IsUnmounted?
-const IsErrored = 1 << 9;
+const IsScheduling = 1 << 2;
+const IsSchedulingFallback = 1 << 3;
+const IsUnmounted = 1 << 4;
+
 /** Set while children are matched, on old children which have moved. */
-const IsNext = 1 << 10;
+const IsNext = 1 << 5;
+
+/**
+ * A flag for a child which is shown though it is not in the shown version,
+ * because its replacement is scheduling or its async cleanup has not settled.
+ */
+const IsHeld = 1 << 6;
+
+/**
+ * A flag for a retainer which is new, whose element or children have changed
+ * since it was last committed, or which contains such a retainer.
+ */
+const NeedsCommit = 1 << 7;
+
+/** A flag for a retainer whose props might have changed since its last commit. */
+const NeedsPatch = 1 << 8;
+
+/**
+ * A flag for a host whose child nodes might have been added, moved or removed
+ * since they were last arranged.
+ */
+const NeedsArrange = 1 << 9;
+
+/** A flag for a retainer whose element was matched but not diffed yet. */
+const NeedsDiff = 1 << 10;
+
+/*** COMPONENT FLAGS ***/
+const IsUpdating = 1 << 0;
+const IsExecuting = 1 << 1;
+const IsRefreshing = 1 << 2;
+
+// TODO: Is this flag still necessary or can we use IsUnmounted?
+const IsErrored = 1 << 3;
+
 /** Set if the iterator of a component is an async generator. */
-const IsAsyncGen = 1 << 12;
-const IsInForOfLoop = 1 << 13;
-const IsInForAwaitOfLoop = 1 << 14;
-const NeedsToYield = 1 << 15;
-const PropsAvailable = 1 << 16;
-const IsSchedulingRefresh = 1 << 17;
+const IsAsyncGen = 1 << 4;
+const IsInForOfLoop = 1 << 5;
+const IsInForAwaitOfLoop = 1 << 6;
+const NeedsToYield = 1 << 7;
+const PropsAvailable = 1 << 8;
+const IsSchedulingRefresh = 1 << 9;
 
 /**
  * A flag which indicates that refresh() was called while a run of the
  * component was already in flight, meaning the in-flight run's yielded
  * children are stale before they have committed.
  */
-const IsSupersededByRefresh = 1 << 18;
+const IsSupersededByRefresh = 1 << 10;
 
-/**
- * A flag for a child which is shown though it is not in the shown version,
- * because its replacement is scheduling or its async cleanup has not settled.
- */
-const IsHeld = 1 << 20;
-
-/**
- * A flag for a retainer which is new, whose element or children have changed
- * since it was last committed, or which contains such a retainer.
- */
-const NeedsCommit = 1 << 23;
-
-/** A flag for a retainer whose props might have changed since its last commit. */
-const NeedsPatch = 1 << 24;
-
-/**
- * A flag for a host whose child nodes might have been added, moved or removed
- * since they were last arranged.
- */
-const NeedsArrange = 1 << 25;
-
-/** A flag for a retainer whose element was matched but not diffed yet. */
-const NeedsDiff = 1 << 26;
-
-function getFlag(ret: Retainer<unknown>, flag: number): boolean {
-	return !!(ret.f & flag);
+function getFlag(target: {f: number}, flag: number): boolean {
+	return !!(target.f & flag);
 }
 
-function setFlag(ret: Retainer<unknown>, flag: number, value = true): void {
+function setFlag(target: {f: number}, flag: number, value = true): void {
 	if (value) {
-		ret.f |= flag;
+		target.f |= flag;
 	} else {
-		ret.f &= ~flag;
+		target.f &= ~flag;
 	}
 }
 
@@ -3043,6 +3050,9 @@ class ContextState<
 	/** The value of the scope at the point of element's creation. */
 	declare scope: TScope | undefined;
 
+	/** A bitmask. See COMPONENT FLAGS above. */
+	declare f: number;
+
 	/** The internal node associated with this context. */
 	declare ret: Retainer<TNode>;
 
@@ -3082,6 +3092,7 @@ class ContextState<
 		scope: TScope | undefined,
 		ret: Retainer<TNode>,
 	) {
+		this.f = 0;
 		this.adapter = adapter;
 		this.root = root;
 		this.host = host;
@@ -3156,7 +3167,7 @@ export class Context<
 	}
 
 	get isExecuting(): boolean {
-		return getFlag(this[_ContextState].ret, IsExecuting);
+		return getFlag(this[_ContextState], IsExecuting);
 	}
 
 	get isUnmounted(): boolean {
@@ -3165,21 +3176,21 @@ export class Context<
 
 	*[Symbol.iterator](): Generator<ComponentPropsOrProps<T>, undefined> {
 		const ctx = this[_ContextState];
-		setFlag(ctx.ret, IsInForOfLoop);
+		setFlag(ctx, IsInForOfLoop);
 		try {
-			while (!getFlag(ctx.ret, IsUnmounted) && !getFlag(ctx.ret, IsErrored)) {
-				if (getFlag(ctx.ret, NeedsToYield)) {
+			while (!getFlag(ctx.ret, IsUnmounted) && !getFlag(ctx, IsErrored)) {
+				if (getFlag(ctx, NeedsToYield)) {
 					throw new Error(
 						`<${getTagName(ctx.ret.el.tag)}> context iterated twice without a yield`,
 					);
 				} else {
-					setFlag(ctx.ret, NeedsToYield);
+					setFlag(ctx, NeedsToYield);
 				}
 
 				yield ctx.ret.el.props as ComponentPropsOrProps<T>;
 			}
 		} finally {
-			setFlag(ctx.ret, IsInForOfLoop, false);
+			setFlag(ctx, IsInForOfLoop, false);
 		}
 	}
 
@@ -3188,26 +3199,26 @@ export class Context<
 		undefined
 	> {
 		const ctx = this[_ContextState];
-		setFlag(ctx.ret, IsInForAwaitOfLoop);
+		setFlag(ctx, IsInForAwaitOfLoop);
 		try {
-			while (!getFlag(ctx.ret, IsUnmounted) && !getFlag(ctx.ret, IsErrored)) {
-				if (getFlag(ctx.ret, NeedsToYield)) {
+			while (!getFlag(ctx.ret, IsUnmounted) && !getFlag(ctx, IsErrored)) {
+				if (getFlag(ctx, NeedsToYield)) {
 					throw new Error(
 						`<${getTagName(ctx.ret.el.tag)}> context iterated twice without a yield`,
 					);
 				} else {
-					setFlag(ctx.ret, NeedsToYield);
+					setFlag(ctx, NeedsToYield);
 				}
 
-				if (getFlag(ctx.ret, PropsAvailable)) {
-					setFlag(ctx.ret, PropsAvailable, false);
+				if (getFlag(ctx, PropsAvailable)) {
+					setFlag(ctx, PropsAvailable, false);
 					yield ctx.ret.el.props;
 				} else {
 					const props = await new Promise<ComponentPropsOrProps<T>>(
 						(resolve) =>
 							(ctx.onPropsProvided = resolve as (props: unknown) => unknown),
 					);
-					if (getFlag(ctx.ret, IsUnmounted) || getFlag(ctx.ret, IsErrored)) {
+					if (getFlag(ctx.ret, IsUnmounted) || getFlag(ctx, IsErrored)) {
 						break;
 					}
 
@@ -3220,7 +3231,7 @@ export class Context<
 				}
 			}
 		} finally {
-			setFlag(ctx.ret, IsInForAwaitOfLoop, false);
+			setFlag(ctx, IsInForAwaitOfLoop, false);
 			if (ctx.onPropsRequested) {
 				ctx.onPropsRequested();
 				ctx.onPropsRequested = undefined;
@@ -3242,7 +3253,7 @@ export class Context<
 				`Component <${getTagName(ctx.ret.el.tag)}> is unmounted. Check the isUnmounted property if necessary.`,
 			);
 			return ctx.adapter.read(getValue(ctx.ret));
-		} else if (getFlag(ctx.ret, IsExecuting)) {
+		} else if (getFlag(ctx, IsExecuting)) {
 			console.error(
 				`Component <${getTagName(ctx.ret.el.tag)}> is already executing Check the isExecuting property if necessary.`,
 			);
@@ -3262,18 +3273,18 @@ export class Context<
 		}
 
 		if (getFlag(ctx.ret, IsScheduling)) {
-			setFlag(ctx.ret, IsSchedulingRefresh);
+			setFlag(ctx, IsSchedulingRefresh);
 		}
 
 		const commitLabel = "commit (" + getTagName(ctx.ret.el.tag) + ")";
 		let diff: Promise<undefined> | undefined;
 		const schedulePromises: Array<PromiseLike<unknown>> = [];
 		try {
-			setFlag(ctx.ret, IsRefreshing);
+			setFlag(ctx, IsRefreshing);
 			if (ctx.inflight) {
 				// This refresh supersedes the in-flight run: the component itself has
 				// declared that whatever that run yields is already stale.
-				setFlag(ctx.ret, IsSupersededByRefresh);
+				setFlag(ctx, IsSupersededByRefresh);
 			}
 
 			const old =
@@ -3323,7 +3334,7 @@ export class Context<
 
 						return ctx.adapter.read(getValue(ctx.ret));
 					})
-					.finally(() => setFlag(ctx.ret, IsRefreshing, false));
+					.finally(() => setFlag(ctx, IsRefreshing, false));
 			}
 
 			markStart(commitLabel);
@@ -3362,7 +3373,7 @@ export class Context<
 			return ctx.adapter.read(getValue(ctx.ret));
 		} finally {
 			if (!isPromiseLike(diff)) {
-				setFlag(ctx.ret, IsRefreshing, false);
+				setFlag(ctx, IsRefreshing, false);
 			}
 		}
 	}
@@ -3508,7 +3519,7 @@ function diffComponent<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	let ctx: ContextState<TNode>;
 	if (ret.ctx) {
 		ctx = ret.ctx;
-		if (getFlag(ctx.ret, IsExecuting)) {
+		if (getFlag(ctx, IsExecuting)) {
 			console.error(
 				`Component <${getTagName(ctx.ret.el.tag)}> is already executing`,
 			);
@@ -3522,7 +3533,7 @@ function diffComponent<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		ctx = ret.ctx = new ContextState(adapter, root, host, parent, scope, ret);
 	}
 
-	setFlag(ctx.ret, IsUpdating);
+	setFlag(ctx, IsUpdating);
 	return enqueueComponent(ctx);
 }
 
@@ -3531,7 +3542,7 @@ function diffComponentChildren<TNode, TResult>(
 	children: Children,
 	isYield: boolean,
 ): Promise<undefined> | undefined {
-	if (getFlag(ctx.ret, IsUnmounted) || getFlag(ctx.ret, IsErrored)) {
+	if (getFlag(ctx.ret, IsUnmounted) || getFlag(ctx, IsErrored)) {
 		return;
 	} else if (children === undefined) {
 		console.error(
@@ -3546,7 +3557,7 @@ function diffComponentChildren<TNode, TResult>(
 
 		// We set the isExecuting flag in case a child component dispatches an event
 		// which bubbles to this component and causes a synchronous refresh().
-		setFlag(ctx.ret, IsExecuting);
+		setFlag(ctx, IsExecuting);
 		diff = diffChildren(
 			ctx.adapter,
 			ctx.root,
@@ -3562,7 +3573,7 @@ function diffComponentChildren<TNode, TResult>(
 	} catch (err) {
 		diff = handleChildError(ctx, err);
 	} finally {
-		setFlag(ctx.ret, IsExecuting, false);
+		setFlag(ctx, IsExecuting, false);
 	}
 
 	return diff;
@@ -3642,19 +3653,19 @@ function runComponent<TNode, TResult>(
 	const tagName = getTagName(ret.el.tag);
 	// Each run starts unsuperseded; the flag describes the run in flight, and a
 	// rejected diff would otherwise leave it set for the next run.
-	setFlag(ctx.ret, IsSupersededByRefresh, false);
+	setFlag(ctx, IsSupersededByRefresh, false);
 	if (initial) {
-		setFlag(ctx.ret, IsExecuting);
+		setFlag(ctx, IsExecuting);
 		clearEventListeners(ctx.ctx);
 		let returned: ReturnType<Component>;
 		try {
 			markStart(tagName);
 			returned = (ret.el.tag as Component).call(ctx.ctx, ret.el.props, ctx.ctx);
 		} catch (err) {
-			setFlag(ctx.ret, IsErrored);
+			setFlag(ctx, IsErrored);
 			throw err;
 		} finally {
-			setFlag(ctx.ret, IsExecuting, false);
+			setFlag(ctx, IsExecuting, false);
 		}
 
 		if (isIteratorLike(returned)) {
@@ -3680,7 +3691,7 @@ function runComponent<TNode, TResult>(
 					(returned) =>
 						diffComponentChildren<TNode, TResult>(ctx, returned, false),
 					(err) => {
-						setFlag(ctx.ret, IsErrored);
+						setFlag(ctx, IsErrored);
 						throw err;
 					},
 				),
@@ -3691,35 +3702,35 @@ function runComponent<TNode, TResult>(
 	let iteration!: Promise<ChildrenIteratorResult> | ChildrenIteratorResult;
 	if (initial) {
 		try {
-			setFlag(ctx.ret, IsExecuting);
+			setFlag(ctx, IsExecuting);
 			markStart(tagName);
 			iteration = ctx.iterator!.next();
 		} catch (err) {
-			setFlag(ctx.ret, IsErrored);
+			setFlag(ctx, IsErrored);
 			throw err;
 		} finally {
-			setFlag(ctx.ret, IsExecuting, false);
+			setFlag(ctx, IsExecuting, false);
 		}
 
 		if (isPromiseLike(iteration)) {
-			setFlag(ctx.ret, IsAsyncGen);
+			setFlag(ctx, IsAsyncGen);
 		}
 	}
 
-	if (!getFlag(ctx.ret, IsAsyncGen)) {
+	if (!getFlag(ctx, IsAsyncGen)) {
 		// sync generator component
 		if (!initial) {
 			try {
-				setFlag(ctx.ret, IsExecuting);
+				setFlag(ctx, IsExecuting);
 				const oldResult = ctx.adapter.read(getValue(ctx.ret));
 				markStart(tagName);
 				iteration = ctx.iterator!.next(oldResult);
 				measureMark(tagName);
 			} catch (err) {
-				setFlag(ctx.ret, IsErrored);
+				setFlag(ctx, IsErrored);
 				throw err;
 			} finally {
-				setFlag(ctx.ret, IsExecuting, false);
+				setFlag(ctx, IsExecuting, false);
 			}
 		} else {
 			measureMark(tagName);
@@ -3730,18 +3741,18 @@ function runComponent<TNode, TResult>(
 		}
 
 		if (
-			getFlag(ctx.ret, IsInForOfLoop) &&
-			!getFlag(ctx.ret, NeedsToYield) &&
+			getFlag(ctx, IsInForOfLoop) &&
+			!getFlag(ctx, NeedsToYield) &&
 			!getFlag(ctx.ret, IsUnmounted) &&
-			!getFlag(ctx.ret, IsSchedulingRefresh)
+			!getFlag(ctx, IsSchedulingRefresh)
 		) {
 			console.error(
 				`Component <${getTagName(ctx.ret.el.tag)}> yielded/returned more than once in for...of loop`,
 			);
 		}
 
-		setFlag(ctx.ret, NeedsToYield, false);
-		setFlag(ctx.ret, IsSchedulingRefresh, false);
+		setFlag(ctx, NeedsToYield, false);
+		setFlag(ctx, IsSchedulingRefresh, false);
 		if (iteration.done) {
 			ctx.iterator = undefined;
 		}
@@ -3754,7 +3765,7 @@ function runComponent<TNode, TResult>(
 		const block = isPromiseLike(diff) ? diff.catch(NOOP) : undefined;
 		return [block, diff];
 	} else {
-		if (getFlag(ctx.ret, IsInForAwaitOfLoop)) {
+		if (getFlag(ctx, IsInForAwaitOfLoop)) {
 			// initializes the async generator loop
 			measureMark(tagName);
 			pullComponent(ctx, iteration);
@@ -3766,15 +3777,15 @@ function runComponent<TNode, TResult>(
 			resumePropsAsyncIterator(ctx);
 			if (!initial) {
 				try {
-					setFlag(ctx.ret, IsExecuting);
+					setFlag(ctx, IsExecuting);
 					const oldResult = ctx.adapter.read(getValue(ctx.ret));
 					markStart(tagName);
 					iteration = ctx.iterator!.next(oldResult);
 				} catch (err) {
-					setFlag(ctx.ret, IsErrored);
+					setFlag(ctx, IsErrored);
 					throw err;
 				} finally {
-					setFlag(ctx.ret, IsExecuting, false);
+					setFlag(ctx, IsExecuting, false);
 				}
 			}
 
@@ -3793,15 +3804,15 @@ function runComponent<TNode, TResult>(
 			let childDiff: Promise<undefined> | undefined;
 			const diff = iteration.then(
 				(iteration): Promise<undefined> | undefined => {
-					if (getFlag(ctx.ret, IsInForAwaitOfLoop)) {
+					if (getFlag(ctx, IsInForAwaitOfLoop)) {
 						// We have entered a for await...of loop, so we start pulling
 						pullComponent(ctx, iteration);
 					} else {
 						if (
-							getFlag(ctx.ret, IsInForOfLoop) &&
-							!getFlag(ctx.ret, NeedsToYield) &&
+							getFlag(ctx, IsInForOfLoop) &&
+							!getFlag(ctx, NeedsToYield) &&
 							!getFlag(ctx.ret, IsUnmounted) &&
-							!getFlag(ctx.ret, IsSchedulingRefresh)
+							!getFlag(ctx, IsSchedulingRefresh)
 						) {
 							console.error(
 								`Component <${getTagName(ctx.ret.el.tag)}> yielded/returned more than once in for...of loop`,
@@ -3809,14 +3820,14 @@ function runComponent<TNode, TResult>(
 						}
 					}
 
-					setFlag(ctx.ret, NeedsToYield, false);
-					setFlag(ctx.ret, IsSchedulingRefresh, false);
+					setFlag(ctx, NeedsToYield, false);
+					setFlag(ctx, IsSchedulingRefresh, false);
 					if (iteration.done) {
-						setFlag(ctx.ret, IsAsyncGen, false);
+						setFlag(ctx, IsAsyncGen, false);
 						ctx.iterator = undefined;
 					}
 
-					if (getFlag(ctx.ret, IsSupersededByRefresh) && !iteration.done) {
+					if (getFlag(ctx, IsSupersededByRefresh) && !iteration.done) {
 						// The component refreshed itself while this iteration was still
 						// pending, so the yielded children are stale before they have
 						// committed. Skip diffing them and resolve with the enqueued
@@ -3832,7 +3843,7 @@ function runComponent<TNode, TResult>(
 						// re-render requested while a run is in flight coalesces into
 						// the enqueued run, but the in-flight run still commits its own
 						// children (see the "for...of enqueues" test).
-						setFlag(ctx.ret, IsSupersededByRefresh, false);
+						setFlag(ctx, IsSupersededByRefresh, false);
 						return ctx.enqueued ? ctx.enqueued[1] : undefined;
 					}
 
@@ -3844,7 +3855,7 @@ function runComponent<TNode, TResult>(
 					));
 				},
 				(err) => {
-					setFlag(ctx.ret, IsErrored);
+					setFlag(ctx, IsErrored);
 					throw err;
 				},
 			);
@@ -3875,10 +3886,10 @@ function resumePropsAsyncIterator(
 	if (ctx.onPropsProvided) {
 		ctx.onPropsProvided(ctx.ret.el.props);
 		ctx.onPropsProvided = undefined;
-		setFlag(ctx.ret, PropsAvailable, false);
+		setFlag(ctx, PropsAvailable, false);
 	} else {
-		setFlag(ctx.ret, PropsAvailable);
-		if (getFlag(ctx.ret, IsInForAwaitOfLoop)) {
+		setFlag(ctx, PropsAvailable);
+		if (getFlag(ctx, IsInForAwaitOfLoop)) {
 			return new Promise<undefined>(
 				(resolve) => (ctx.onPropsRequested = resolve as () => unknown),
 			);
@@ -3931,9 +3942,7 @@ async function pullComponent<TNode, TResult>(
 				Promise<undefined> | undefined
 			>((resolve) => (onDiff = resolve)).then(
 				(): undefined => {
-					if (
-						!(getFlag(ctx.ret, IsUpdating) || getFlag(ctx.ret, IsRefreshing))
-					) {
+					if (!(getFlag(ctx, IsUpdating) || getFlag(ctx, IsRefreshing))) {
 						commitComponent(ctx, []);
 					}
 				},
@@ -3949,9 +3958,9 @@ async function pullComponent<TNode, TResult>(
 					}
 
 					if (
-						!(getFlag(ctx.ret, IsUpdating) || getFlag(ctx.ret, IsRefreshing)) ||
+						!(getFlag(ctx, IsUpdating) || getFlag(ctx, IsRefreshing)) ||
 						// TODO: is this flag necessary?
-						!getFlag(ctx.ret, NeedsToYield)
+						!getFlag(ctx, NeedsToYield)
 					) {
 						return propagateError(ctx, err, []);
 					}
@@ -3966,8 +3975,8 @@ async function pullComponent<TNode, TResult>(
 				iteration = await iterationP;
 			} catch (err) {
 				done = true;
-				setFlag(ctx.ret, IsErrored);
-				setFlag(ctx.ret, NeedsToYield, false);
+				setFlag(ctx, IsErrored);
+				setFlag(ctx, NeedsToYield, false);
 				onDiff(Promise.reject(err));
 				break;
 			}
@@ -4015,26 +4024,26 @@ async function pullComponent<TNode, TResult>(
 
 			if (childError != null) {
 				try {
-					setFlag(ctx.ret, IsExecuting);
+					setFlag(ctx, IsExecuting);
 					if (typeof ctx.iterator!.throw !== "function") {
 						throw childError;
 					}
 					iteration = await ctx.iterator!.throw(childError);
 				} catch (err) {
 					done = true;
-					setFlag(ctx.ret, IsErrored);
-					setFlag(ctx.ret, NeedsToYield, false);
+					setFlag(ctx, IsErrored);
+					setFlag(ctx, NeedsToYield, false);
 					onDiff(Promise.reject(err));
 					break;
 				} finally {
 					childError = undefined;
-					setFlag(ctx.ret, IsExecuting, false);
+					setFlag(ctx, IsExecuting, false);
 				}
 			}
 
 			// this makes sure we pause before entering a loop if we yield before it
-			if (!getFlag(ctx.ret, IsInForAwaitOfLoop)) {
-				setFlag(ctx.ret, PropsAvailable, false);
+			if (!getFlag(ctx, IsInForAwaitOfLoop)) {
+				setFlag(ctx, PropsAvailable, false);
 			}
 
 			done = !!iteration.done;
@@ -4047,9 +4056,9 @@ async function pullComponent<TNode, TResult>(
 					// skip the diffing of children as it is handled elsewhere.
 					diff = undefined;
 				} else if (
-					!getFlag(ctx.ret, NeedsToYield) &&
-					getFlag(ctx.ret, PropsAvailable) &&
-					getFlag(ctx.ret, IsInForAwaitOfLoop)
+					!getFlag(ctx, NeedsToYield) &&
+					getFlag(ctx, PropsAvailable) &&
+					getFlag(ctx, IsInForAwaitOfLoop)
 				) {
 					// logic to skip yielded children in a stale for await of iteration.
 					diff = undefined;
@@ -4065,7 +4074,7 @@ async function pullComponent<TNode, TResult>(
 			} finally {
 				lastDiff = diff;
 				onDiff(diff);
-				setFlag(ctx.ret, NeedsToYield, false);
+				setFlag(ctx, NeedsToYield, false);
 			}
 
 			if (getFlag(ctx.ret, IsUnmounted)) {
@@ -4073,18 +4082,18 @@ async function pullComponent<TNode, TResult>(
 				while (
 					(!iteration || !iteration.done) &&
 					ctx.iterator &&
-					getFlag(ctx.ret, IsInForAwaitOfLoop)
+					getFlag(ctx, IsInForAwaitOfLoop)
 				) {
 					try {
-						setFlag(ctx.ret, IsExecuting);
+						setFlag(ctx, IsExecuting);
 						iteration = await ctx.iterator.next(oldResult);
 					} catch (err) {
-						setFlag(ctx.ret, IsErrored);
+						setFlag(ctx, IsErrored);
 						// we throw the error here to cause an unhandled rejection because
 						// the promise returned from pullComponent is never awaited
 						throw err;
 					} finally {
-						setFlag(ctx.ret, IsExecuting, false);
+						setFlag(ctx, IsExecuting, false);
 					}
 				}
 
@@ -4094,35 +4103,35 @@ async function pullComponent<TNode, TResult>(
 					typeof ctx.iterator.return === "function"
 				) {
 					try {
-						setFlag(ctx.ret, IsExecuting);
+						setFlag(ctx, IsExecuting);
 						await ctx.iterator.return();
 					} catch (err) {
-						setFlag(ctx.ret, IsErrored);
+						setFlag(ctx, IsErrored);
 						throw err;
 					} finally {
-						setFlag(ctx.ret, IsExecuting, false);
+						setFlag(ctx, IsExecuting, false);
 					}
 				}
 
 				break;
-			} else if (!getFlag(ctx.ret, IsInForAwaitOfLoop)) {
+			} else if (!getFlag(ctx, IsInForAwaitOfLoop)) {
 				// we have exited the for...await of, so updates will be handled by the
 				// regular runComponent/enqueueComponent logic.
 				break;
 			} else if (!iteration.done) {
 				try {
-					setFlag(ctx.ret, IsExecuting);
+					setFlag(ctx, IsExecuting);
 					iterationP = ctx.iterator!.next(
 						oldResult,
 					) as Promise<ChildrenIteratorResult>;
 				} finally {
-					setFlag(ctx.ret, IsExecuting, false);
+					setFlag(ctx, IsExecuting, false);
 				}
 			}
 		}
 	} finally {
 		if (done) {
-			setFlag(ctx.ret, IsAsyncGen, false);
+			setFlag(ctx, IsAsyncGen, false);
 			ctx.iterator = undefined;
 		}
 
@@ -4210,11 +4219,11 @@ function commitComponent<TNode>(
 	}
 
 	if (!getFlag(ctx.ret, IsScheduling)) {
-		if (!getFlag(ctx.ret, IsUpdating)) {
+		if (!getFlag(ctx, IsUpdating)) {
 			propagateComponent(ctx, old);
 		}
 
-		setFlag(ctx.ret, IsUpdating, false);
+		setFlag(ctx, IsUpdating, false);
 	}
 
 	setFlag(ctx.ret, DidCommit);
@@ -4467,29 +4476,29 @@ async function returnComponent(ctx: ContextState): Promise<undefined> {
 		}
 
 		let iteration: ChildrenIteratorResult | undefined;
-		if (getFlag(ctx.ret, IsInForOfLoop)) {
+		if (getFlag(ctx, IsInForOfLoop)) {
 			try {
-				setFlag(ctx.ret, IsExecuting);
+				setFlag(ctx, IsExecuting);
 				const oldResult = ctx.adapter.read(getValue(ctx.ret));
 				const iterationP = ctx.iterator!.next(oldResult);
 				if (isPromiseLike(iterationP)) {
-					if (!getFlag(ctx.ret, IsAsyncGen)) {
+					if (!getFlag(ctx, IsAsyncGen)) {
 						throw new Error("Mixed generator component");
 					}
 
 					iteration = await iterationP;
 				} else {
-					if (getFlag(ctx.ret, IsAsyncGen)) {
+					if (getFlag(ctx, IsAsyncGen)) {
 						throw new Error("Mixed generator component");
 					}
 
 					iteration = iterationP;
 				}
 			} catch (err) {
-				setFlag(ctx.ret, IsErrored);
+				setFlag(ctx, IsErrored);
 				throw err;
 			} finally {
-				setFlag(ctx.ret, IsExecuting, false);
+				setFlag(ctx, IsExecuting, false);
 			}
 		}
 
@@ -4499,26 +4508,26 @@ async function returnComponent(ctx: ContextState): Promise<undefined> {
 			typeof ctx.iterator.return === "function"
 		) {
 			try {
-				setFlag(ctx.ret, IsExecuting);
+				setFlag(ctx, IsExecuting);
 				const iterationP = ctx.iterator.return();
 				if (isPromiseLike(iterationP)) {
-					if (!getFlag(ctx.ret, IsAsyncGen)) {
+					if (!getFlag(ctx, IsAsyncGen)) {
 						throw new Error("Mixed generator component");
 					}
 
 					iteration = await iterationP;
 				} else {
-					if (getFlag(ctx.ret, IsAsyncGen)) {
+					if (getFlag(ctx, IsAsyncGen)) {
 						throw new Error("Mixed generator component");
 					}
 
 					iteration = iterationP;
 				}
 			} catch (err) {
-				setFlag(ctx.ret, IsErrored);
+				setFlag(ctx, IsErrored);
 				throw err;
 			} finally {
-				setFlag(ctx.ret, IsExecuting, false);
+				setFlag(ctx, IsExecuting, false);
 			}
 		}
 	}
@@ -4546,20 +4555,20 @@ function handleChildError<TNode>(
 	resumePropsAsyncIterator(ctx);
 	let iteration: ChildrenIteratorResult | Promise<ChildrenIteratorResult>;
 	try {
-		setFlag(ctx.ret, IsExecuting);
+		setFlag(ctx, IsExecuting);
 		iteration = ctx.iterator.throw(err);
 	} catch (err) {
-		setFlag(ctx.ret, IsErrored);
+		setFlag(ctx, IsErrored);
 		throw err;
 	} finally {
-		setFlag(ctx.ret, IsExecuting, false);
+		setFlag(ctx, IsExecuting, false);
 	}
 
 	if (isPromiseLike(iteration)) {
 		return iteration.then(
 			(iteration) => {
 				if (iteration.done) {
-					setFlag(ctx.ret, IsAsyncGen, false);
+					setFlag(ctx, IsAsyncGen, false);
 					ctx.iterator = undefined;
 				}
 
@@ -4570,14 +4579,14 @@ function handleChildError<TNode>(
 				);
 			},
 			(err) => {
-				setFlag(ctx.ret, IsErrored);
+				setFlag(ctx, IsErrored);
 				throw err;
 			},
 		);
 	}
 
 	if (iteration.done) {
-		setFlag(ctx.ret, IsAsyncGen, false);
+		setFlag(ctx, IsAsyncGen, false);
 		ctx.iterator = undefined;
 	}
 
