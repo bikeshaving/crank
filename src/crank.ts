@@ -542,6 +542,7 @@ class Retainer<TNode, TScope = unknown> {
 		this.index = 0;
 		this.mask = -1;
 		this.value = undefined;
+		this.scope = undefined;
 		this.arranged = undefined;
 		this.oldProps = undefined;
 		this.pendingDiff = undefined;
