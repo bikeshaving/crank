@@ -424,7 +424,6 @@ export type ElementValue<TNode> = Array<TNode> | TNode | undefined;
 /*** RETAINER FLAGS ***/
 const DidDiff = 1 << 0;
 const DidCommit = 1 << 1;
-const IsCopied = 1 << 2;
 const IsUpdating = 1 << 3;
 const IsExecuting = 1 << 4;
 const IsRefreshing = 1 << 5;
@@ -435,8 +434,7 @@ const IsUnmounted = 1 << 8;
 const IsErrored = 1 << 9;
 /** Set while children are matched, on old children which have moved. */
 const IsNext = 1 << 10;
-// TODO: Maybe we can get rid of IsSyncGen and IsAsyncGen
-const IsSyncGen = 1 << 11;
+/** Set if the iterator of a component is an async generator. */
 const IsAsyncGen = 1 << 12;
 const IsInForOfLoop = 1 << 13;
 const IsInForAwaitOfLoop = 1 << 14;
@@ -451,14 +449,11 @@ const IsSchedulingRefresh = 1 << 17;
  */
 const IsSupersededByRefresh = 1 << 18;
 
-/** A flag for an old child which is shown in place of a scheduling one. */
+/**
+ * A flag for a child which is shown though it is not in the shown version,
+ * because its replacement is scheduling or its async cleanup has not settled.
+ */
 const IsHeld = 1 << 20;
-
-/** A flag for a child which is shown until its async cleanup has settled. */
-const IsLeaving = 1 << 21;
-
-/** A flag for a retainer with linked children which are not in the latest version. */
-const HasOld = 1 << 22;
 
 /**
  * A flag for a retainer which is new, whose element or children have changed
@@ -559,12 +554,12 @@ interface Version {
 	settled: boolean;
 }
 
-/** The promises of children which are leaving. */
+/** The promises of children which are shown until their cleanup has settled. */
 const leavingMap = new WeakMap<Retainer<any, any>, Promise<unknown>>();
 
 /** Checks whether a child is shown, though it might not be a latest child. */
 function isShown(child: Retainer<unknown>): boolean {
-	return !!(child.mask & 1 || child.f & (IsLeaving | IsHeld));
+	return !!(child.mask & 1 || child.f & IsHeld);
 }
 
 /** Checks whether a child has replaced another, or the other way around. */
@@ -1326,7 +1321,7 @@ function removeVersion(
 	let previous: Retainer<unknown> | undefined;
 	for (let child = parent.children; child; child = child.fallback) {
 		child.mask = child.mask & latest ? child.mask | bits : child.mask & ~bits;
-		if (child.mask || getFlag(child, IsLeaving | IsHeld)) {
+		if (child.mask || getFlag(child, IsHeld)) {
 			previous = child;
 		} else if (previous) {
 			previous.fallback = child.fallback;
@@ -1389,7 +1384,7 @@ function replaceRetainer<TNode, TScope>(
 		if (
 			ret1 !== ret &&
 			isSamePlace(ret1, ret) &&
-			!getFlag(ret1, IsLeaving) &&
+			!leavingMap.has(ret1) &&
 			ret1.mask >= 0
 		) {
 			ret1.index = index;
@@ -1475,8 +1470,6 @@ function diffText(ret: Retainer<unknown>, value: string): void {
 		ret.el.props.value = value;
 		setFlag(ret, NeedsCommit);
 	}
-
-	setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 }
 
 /**
@@ -1508,10 +1501,6 @@ function matchChild<TNode, TScope>(
 		child.tag === Copy ||
 		(ret && ret.el === child && getFlag(ret, DidCommit))
 	) {
-		if (ret) {
-			setFlag(ret, IsCopied);
-		}
-
 		return ret;
 	}
 
@@ -1530,12 +1519,11 @@ function matchChild<TNode, TScope>(
 		ret.el = child;
 	}
 
-	if (!isCopied) {
-		ret.f = (ret.f & ~IsCopied) | NeedsDiff;
-	} else if (getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight)) {
-		setFlag(ret, IsCopied);
-	} else {
-		setFlag(ret, IsCopied | NeedsDiff);
+	if (
+		!isCopied ||
+		!(getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight))
+	) {
+		setFlag(ret, NeedsDiff);
 	}
 
 	return ret;
@@ -1550,11 +1538,10 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	scope: TScope | undefined,
 	ret: Retainer<TNode, TScope>,
 ): Promise<undefined> | undefined {
-	const {f} = ret;
 	const {tag} = ret.el;
 	let diff: Promise<undefined> | undefined;
 	if (tag !== Text && tag !== Raw) {
-		if (f & NeedsDiff) {
+		if (getFlag(ret, NeedsDiff)) {
 			ret.f &= ~NeedsDiff;
 			if (tag === Fragment) {
 				diff = diffChildren(
@@ -1571,9 +1558,8 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			} else {
 				diff = diffHost(adapter, root as TRoot, ctx, scope, ret);
 			}
-		}
-
-		if (f & IsCopied) {
+		} else {
+			// The child is copied, but it might still be rendering.
 			diff = getInflightDiff(ret);
 		}
 
@@ -1582,8 +1568,6 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	}
 
-	// The element might be from a render which has not been committed.
-	setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 	return diff;
 }
 
@@ -1631,7 +1615,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		version = addVersion(parent);
 	}
 
-	if (isChanged || version || getFlag(parent, HasOld)) {
+	if (isChanged || version) {
 		setFlag(parent, NeedsCommit);
 	}
 
@@ -1647,6 +1631,8 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				if (getFlag(child, NeedsCommit)) {
 					setFlag(parent, NeedsCommit);
 				}
+			} else {
+				setFlag(parent, NeedsCommit);
 			}
 		}
 	} catch (err) {
@@ -2097,7 +2083,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes: Array<TNode> | undefined,
 ): ElementValue<TNode> {
-	if (getFlag(ret, IsCopied) && getFlag(ret, DidCommit)) {
+	if (getFlag(ret, DidCommit) && !getFlag(ret, NeedsCommit)) {
 		return getValue(ret);
 	}
 
@@ -2180,7 +2166,11 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		);
 	}
 
-	setFlag(ret, NeedsCommit | NeedsPatch, false);
+	setFlag(ret, NeedsPatch, false);
+	if (tag === Text || tag === Raw) {
+		setFlag(ret, NeedsCommit, false);
+	}
+
 	if (!getFlag(ret, DidCommit)) {
 		setFlag(ret, DidCommit);
 		setFlag(host, NeedsArrange);
@@ -2213,10 +2203,15 @@ function commitChildren<
 	hydrationNodes: Array<TNode> | undefined,
 ): Array<TNode> {
 	let values: Array<TNode> = [];
-	let isScheduling = false;
+	// A newer diff, or a child which is not done, might still have to be
+	// committed.
+	let needsCommit = !!parent.pendingDiff;
+	// Whether the children which are shown might not be the shown version.
+	let hasOld = false;
 	const isDropped = dropVersions(parent);
 	for (let child = parent.children; child; child = child.fallback) {
 		if (!(child.mask & 1)) {
+			hasOld = true;
 			continue;
 		}
 
@@ -2237,7 +2232,7 @@ function commitChildren<
 		}
 
 		if (getFlag(child, IsScheduling) && child.ctx!.schedule) {
-			isScheduling = true;
+			hasOld = true;
 			child.ctx!.schedule.onShow = () =>
 				prune(adapter, host, ctx, root, parent);
 			commitFallback(
@@ -2252,6 +2247,7 @@ function commitChildren<
 			);
 		}
 
+		needsCommit = needsCommit || getFlag(child, NeedsCommit);
 		if (Array.isArray(value)) {
 			for (let j = 0; j < value.length; j++) {
 				values.push(value[j]);
@@ -2261,12 +2257,13 @@ function commitChildren<
 		}
 	}
 
+	setFlag(parent, NeedsCommit, needsCommit);
 	if (isDropped) {
 		setFlag(host, NeedsArrange);
 		prune(adapter, host, ctx, root, parent);
 	}
 
-	if (isScheduling || getFlag(parent, HasOld)) {
+	if (hasOld) {
 		values = getChildValues(parent);
 	}
 
@@ -2309,7 +2306,7 @@ function commitFallback<
 		if (
 			ret !== child &&
 			isSamePlace(ret, child) &&
-			!getFlag(ret, IsLeaving) &&
+			!leavingMap.has(ret) &&
 			!(ret.mask & 1)
 		) {
 			fallbacks.unshift(ret);
@@ -2433,7 +2430,6 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	}
 
-	setFlag(parent, HasOld, false);
 	let previous: Retainer<TNode, TScope> | undefined;
 	let next: Retainer<TNode, TScope> | undefined;
 	for (let child = parent.children; child; child = next) {
@@ -2445,7 +2441,7 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 
 		if (
-			!getFlag(child, IsLeaving) &&
+			!leavingMap.has(child) &&
 			!scheduling.some((child1) => isSamePlace(child, child1))
 		) {
 			const wasShown = getFlag(child, IsHeld);
@@ -2472,7 +2468,6 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			}
 		}
 
-		setFlag(parent, HasOld);
 		previous = child;
 	}
 }
@@ -2489,12 +2484,12 @@ function leave<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	child: Retainer<TNode, TScope>,
 	promise: Promise<unknown>,
 ): void {
-	setFlag(parent, HasOld);
-	setFlag(child, IsLeaving);
+	setFlag(child, IsHeld);
 	child.mask = 0;
 	leavingMap.set(child, promise);
 	promise.finally(() => {
-		setFlag(child, IsLeaving, false);
+		leavingMap.delete(child);
+		setFlag(child, IsHeld, false);
 		prune(adapter, host, ctx, root, parent);
 	});
 }
@@ -2584,10 +2579,6 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes: Array<TNode> | undefined,
 ): ElementValue<TNode> {
-	if (getFlag(ret, IsCopied) && getFlag(ret, DidCommit)) {
-		return getValue(ret);
-	}
-
 	const tag = ret.el.tag as string | symbol;
 	const tagName = getTagName(tag);
 	const oldProps = ret.oldProps;
@@ -2952,7 +2943,7 @@ function unmountChildren<
 	let next: Retainer<TNode> | undefined;
 	for (let child = ret.children; child; child = next) {
 		next = child.fallback;
-		if (getFlag(child, IsLeaving) && !isNested) {
+		if (leavingMap.has(child) && !isNested) {
 			(promises = promises || []).push(leavingMap.get(child)!);
 			continue;
 		}
@@ -2968,7 +2959,7 @@ function unmountChildren<
 	if (promises) {
 		let previous: Retainer<TNode> | undefined;
 		for (let child = ret.children; child; child = child.fallback) {
-			if (getFlag(child, IsLeaving)) {
+			if (leavingMap.has(child)) {
 				if (previous) {
 					previous.fallback = child;
 				} else {
@@ -3712,12 +3703,10 @@ function runComponent<TNode, TResult>(
 
 		if (isPromiseLike(iteration)) {
 			setFlag(ctx.ret, IsAsyncGen);
-		} else {
-			setFlag(ctx.ret, IsSyncGen);
 		}
 	}
 
-	if (getFlag(ctx.ret, IsSyncGen)) {
+	if (!getFlag(ctx.ret, IsAsyncGen)) {
 		// sync generator component
 		if (!initial) {
 			try {
@@ -3754,7 +3743,6 @@ function runComponent<TNode, TResult>(
 		setFlag(ctx.ret, NeedsToYield, false);
 		setFlag(ctx.ret, IsSchedulingRefresh, false);
 		if (iteration.done) {
-			setFlag(ctx.ret, IsSyncGen, false);
 			ctx.iterator = undefined;
 		}
 
@@ -4230,7 +4218,10 @@ function commitComponent<TNode>(
 	}
 
 	setFlag(ctx.ret, DidCommit);
-	setFlag(ctx.ret, NeedsCommit, false);
+	if (ctx.schedule || getInflightDiff(ctx.ret)) {
+		setFlag(ctx.ret, NeedsCommit);
+	}
+
 	// We always use getValue() instead of the unwrapping values because there
 	// are various ways in which the values could have been updated, especially
 	// if schedule callbacks call refresh() or async mounting is happening.
@@ -4488,7 +4479,7 @@ async function returnComponent(ctx: ContextState): Promise<undefined> {
 
 					iteration = await iterationP;
 				} else {
-					if (!getFlag(ctx.ret, IsSyncGen)) {
+					if (getFlag(ctx.ret, IsAsyncGen)) {
 						throw new Error("Mixed generator component");
 					}
 
@@ -4517,7 +4508,7 @@ async function returnComponent(ctx: ContextState): Promise<undefined> {
 
 					iteration = await iterationP;
 				} else {
-					if (!getFlag(ctx.ret, IsSyncGen)) {
+					if (getFlag(ctx.ret, IsAsyncGen)) {
 						throw new Error("Mixed generator component");
 					}
 
@@ -4568,7 +4559,6 @@ function handleChildError<TNode>(
 		return iteration.then(
 			(iteration) => {
 				if (iteration.done) {
-					setFlag(ctx.ret, IsSyncGen, false);
 					setFlag(ctx.ret, IsAsyncGen, false);
 					ctx.iterator = undefined;
 				}
@@ -4587,7 +4577,6 @@ function handleChildError<TNode>(
 	}
 
 	if (iteration.done) {
-		setFlag(ctx.ret, IsSyncGen, false);
 		setFlag(ctx.ret, IsAsyncGen, false);
 		ctx.iterator = undefined;
 	}

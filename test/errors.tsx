@@ -927,4 +927,31 @@ describe("errors", () => {
 			expect(nodes1.every((node, i) => node === nodes[i])).toBe(true);
 		}
 	});
+
+	test("a generator which threw keeps its children when it is rendered again", () => {
+		let isThrowing = false;
+		function* Component(this: Context) {
+			for ({} of this) {
+				if (isThrowing) {
+					throw new Error("throwing");
+				}
+
+				yield <span>Hello</span>;
+			}
+		}
+
+		const render = () =>
+			renderer.render(
+				<div>
+					<Component />
+				</div>,
+				document.body,
+			);
+		render();
+		isThrowing = true;
+		expect(render).toThrow("throwing");
+		isThrowing = false;
+		render();
+		expect(document.body.innerHTML).toBe("<div><span>Hello</span></div>");
+	});
 });
