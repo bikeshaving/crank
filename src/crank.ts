@@ -1886,6 +1886,9 @@ function commitChildren<
 			// If the child is scheduling, it is a component retainer so ctx will be
 			// defined.
 			if (getFlag(child, IsScheduling) && child.ctx!.schedule) {
+				// The children might have changed since the component was committed, so
+				// this commits it again when it is done scheduling.
+				commitComponent(child.ctx!, []);
 				(schedulePromises1 = schedulePromises1 || []).push(
 					child.ctx!.schedule.promise,
 				);

@@ -46,6 +46,9 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **Components which mount with an async `schedule` callback show their latest
+  children.** If the children changed or finished rendering while the callback
+  was pending, they did not appear until the next render.
 - **Keyed components with an async `cleanup` callback are removed when it
   settles.** Their elements stayed in the document if another keyed child came
   after them.
