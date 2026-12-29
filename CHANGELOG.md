@@ -46,6 +46,9 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **Elements which are reused while a render is pending are updated.** When a
+  component got new children and refreshed before they had finished rendering,
+  the old children stayed in the document. It also happened with `<Copy />`.
 - **Components which mount with an async `schedule` callback show their latest
   children.** If the children changed or finished rendering while the callback
   was pending, they did not appear until the next render.
