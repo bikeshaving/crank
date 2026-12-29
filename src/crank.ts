@@ -490,7 +490,7 @@ class Retainer<TNode, TScope = unknown> {
 	declare ctx: ContextState<TNode, TScope, any> | undefined;
 	/**
 	 * The first child. The children which were replaced stay linked until they are
-	 * pruned, so use firstShown() and nextShown() to read them.
+	 * pruned, so check isShown() or skipOld() when reading them.
 	 */
 	declare children: Retainer<TNode, TScope> | undefined;
 	/**
@@ -502,7 +502,8 @@ class Retainer<TNode, TScope = unknown> {
 	declare index: number;
 	/**
 	 * The versions of the parent's children in which this retainer was added,
-	 * removed, added again and so on. It is undefined if it is in all of them.
+	 * removed, added again and so on. It is undefined if it is in all of them,
+	 * and empty if the retainer is leaving.
 	 */
 	declare history: Array<number> | undefined;
 	// This is only assigned for host, text and raw elements.
@@ -563,31 +564,14 @@ function isInVersion(ret: Retainer<unknown>, id: number): boolean {
 	return i % 2 === 1;
 }
 
-/** Checks whether a retainer has linked children which might be hidden. */
-function hasHidden(ret: Retainer<unknown>): boolean {
-	return ret.versions !== undefined || getFlag(ret, HasOld);
-}
-
-/** Skips the children which are not shown. */
-function skipHidden<TNode, TScope>(
-	parent: Retainer<TNode, TScope>,
-	child: Retainer<TNode, TScope> | undefined,
-): Retainer<TNode, TScope> | undefined {
-	if (!hasHidden(parent)) {
-		return child;
-	}
-
-	const id = parent.versions ? parent.versions[0].id : Infinity;
-	while (
-		child &&
-		!getFlag(child, IsLeaving) &&
-		!getFlag(child, IsHeld) &&
-		!isInVersion(child, id)
-	) {
-		child = child.fallback;
-	}
-
-	return child;
+/** Checks whether a child is shown, though it might not be a latest child. */
+function isShown(parent: Retainer<unknown>, child: Retainer<unknown>): boolean {
+	return (
+		!child.history ||
+		getFlag(child, IsLeaving) ||
+		getFlag(child, IsHeld) ||
+		isInVersion(child, parent.versions ? parent.versions[0].id : Infinity)
+	);
 }
 
 /** Checks whether a child has replaced another, or the other way around. */
@@ -600,17 +584,9 @@ function isSamePlace(ret: Retainer<unknown>, ret1: Retainer<unknown>): boolean {
 
 /** Skips the children which are not in the latest version. */
 function skipOld<TNode, TScope>(
-	parent: Retainer<TNode, TScope>,
 	child: Retainer<TNode, TScope> | undefined,
 ): Retainer<TNode, TScope> | undefined {
-	if (!hasHidden(parent)) {
-		return child;
-	}
-
-	while (
-		child &&
-		(getFlag(child, IsLeaving) || !isInVersion(child, Infinity))
-	) {
+	while (child && !isInVersion(child, Infinity)) {
 		child = child.fallback;
 	}
 
@@ -638,7 +614,7 @@ function getValue<TNode>(
 		}
 
 		const child = ret.children;
-		if (child && !child.fallback && !hasHidden(ret)) {
+		if (child && !child.fallback && !child.history) {
 			return getValue(child, true, index);
 		}
 
@@ -662,11 +638,11 @@ function getChildValues<TNode>(
 ): Array<TNode> {
 	const values: Array<TNode> = [];
 	let currentIndex = startIndex;
-	for (
-		let child = skipHidden(ret, ret.children);
-		child;
-		child = skipHidden(ret, child.fallback)
-	) {
+	for (let child = ret.children; child; child = child.fallback) {
+		if (!isShown(ret, child)) {
+			continue;
+		}
+
 		const value = getValue(child, true, currentIndex);
 		if (Array.isArray(value)) {
 			for (let j = 0; j < value.length; j++) {
@@ -1293,6 +1269,24 @@ function linkChildren<TNode, TScope>(
 ): Version | undefined {
 	const isVersioned = isPending || isDropping || !!parent.versions;
 	let previous: Retainer<TNode, TScope> | undefined;
+	if (!isVersioned && !isMoving && !getFlag(parent, HasOld)) {
+		for (let i = 0; i < children.length; i++) {
+			const child = children[i];
+			if (child) {
+				child.index = i;
+				if (previous) {
+					previous.fallback = child;
+				} else {
+					parent.children = child;
+				}
+
+				previous = child;
+			}
+		}
+
+		return;
+	}
+
 	const link = (child: Retainer<TNode, TScope>) => {
 		if (previous) {
 			previous.fallback = child;
@@ -1302,18 +1296,6 @@ function linkChildren<TNode, TScope>(
 
 		previous = child;
 	};
-
-	if (!isVersioned && !isMoving && !getFlag(parent, HasOld)) {
-		for (let i = 0; i < children.length; i++) {
-			const child = children[i];
-			if (child) {
-				child.index = i;
-				link(child);
-			}
-		}
-
-		return;
-	}
 
 	let version: Version | undefined;
 	let size = 0;
@@ -1339,15 +1321,13 @@ function linkChildren<TNode, TScope>(
 			leadingEnd = child;
 		}
 
-		if (!getFlag(child, IsLeaving)) {
-			const isLatest = isInVersion(child, Infinity);
-			if (isLatest) {
-				oldSize++;
-			}
+		const isLatest = isInVersion(child, Infinity);
+		if (isLatest) {
+			oldSize++;
+		}
 
-			if (isLatest !== isNext) {
-				(child.history = child.history || [0]).push(id);
-			}
+		if (isLatest !== isNext) {
+			(child.history = child.history || [0]).push(id);
 		}
 	}
 
@@ -1600,9 +1580,11 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		(typeof newChildren !== "object" ||
 			newChildren === null ||
 			typeof (newChildren as any)[Symbol.iterator] !== "function") &&
-		!hasHidden(parent) &&
+		!parent.versions &&
 		(!parent.children ||
-			(!parent.children.fallback && parent.children.index === 0))
+			(!parent.children.fallback &&
+				!parent.children.history &&
+				parent.children.index === 0))
 	) {
 		return diffChild(adapter, root, host, ctx, scope, parent, newChildren);
 	}
@@ -1614,12 +1596,12 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	let seenKeys: Set<Key> | undefined;
 	let isAsync = false;
 	let oi = 0;
-	let old = skipOld(parent, parent.children);
+	let old = skipOld(parent.children);
 	let isDropping = false;
 	let isMoving = false;
 	for (let ni = 0, newLength = newChildren1.length; ni < newLength; ni++) {
 		while (old && old.index < oi) {
-			old = skipOld(parent, old.fallback);
+			old = skipOld(old.fallback);
 		}
 
 		let ret = old && old.index === oi ? old : undefined;
@@ -1663,12 +1645,12 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				oi++;
 			} else {
 				isMoving = true;
-				childrenByKey = childrenByKey || createChildrenByKey(parent, old);
+				childrenByKey = childrenByKey || createChildrenByKey(old);
 				if (newKey === undefined) {
 					while (ret !== undefined && oldKey !== undefined) {
 						oi++;
 						while (old && old.index < oi) {
-							old = skipOld(parent, old.fallback);
+							old = skipOld(old.fallback);
 						}
 
 						ret = old && old.index === oi ? old : undefined;
@@ -1688,7 +1670,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 
 		if (ret && ret === old) {
-			old = skipOld(parent, old.fallback);
+			old = skipOld(old.fallback);
 		} else if (!ret && old) {
 			isMoving = true;
 		}
@@ -1777,7 +1759,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	}
 
 	// check for remaining retainers
-	for (; old; old = skipOld(parent, old.fallback)) {
+	for (; old; old = skipOld(old.fallback)) {
 		if (old.index >= oi && (old.el.props.key === undefined || !childrenByKey)) {
 			isDropping = true;
 		}
@@ -1808,11 +1790,10 @@ function getInflightDiff(
 }
 
 function createChildrenByKey<TNode, TScope>(
-	parent: Retainer<TNode, TScope>,
 	child: Retainer<TNode, TScope> | undefined,
 ): Map<Key, Retainer<TNode, TScope>> {
 	const childrenByKey = new Map<Key, Retainer<TNode, TScope>>();
-	for (; child; child = skipOld(parent, child.fallback)) {
+	for (; child; child = skipOld(child.fallback)) {
 		if (child.el.props.key !== undefined) {
 			childrenByKey.set(child.el.props.key, child);
 		}
@@ -1987,12 +1968,8 @@ function commitChildren<
 	let isScheduling = false;
 	const oldVersion = dropVersions(parent);
 	const id = parent.versions ? parent.versions[0].id : Infinity;
-	for (
-		let child = skipHidden(parent, parent.children);
-		child;
-		child = skipHidden(parent, child.fallback)
-	) {
-		if (getFlag(child, IsLeaving) || !isInVersion(child, id)) {
+	for (let child = parent.children; child; child = child.fallback) {
+		if (!isInVersion(child, id)) {
 			continue;
 		}
 
@@ -2120,7 +2097,7 @@ function commitFallback<
 					if (
 						getFlag(child, IsScheduling) &&
 						!getFlag(child, IsUnmounted) &&
-						skipHidden(parent, child) === child
+						isShown(parent, child)
 					) {
 						commitFallback(
 							adapter,
@@ -2205,91 +2182,80 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	}
 
+	const isNeeded = (child: Retainer<TNode, TScope>): boolean => {
+		const wasShown =
+			getFlag(child, IsHeld) ||
+			(!!oldVersion && isInVersion(child, oldVersion.id));
+		const isFallback = scheduling.some((child1) => isSamePlace(child, child1));
+		if (!isFallback) {
+			setFlag(child, IsHeld, false);
+		}
+
+		if (isFallback || versions.some(({id}) => isInVersion(child, id))) {
+			if (wasShown && !getFlag(child, IsHeld)) {
+				detach(adapter, host, root, child);
+			}
+
+			return true;
+		}
+
+		const promise = unmount(adapter, host, ctx, root, child, false);
+		if (promise && wasShown) {
+			leave(adapter, host, ctx, root, parent, child, promise);
+			return true;
+		}
+
+		return false;
+	};
+
 	setFlag(parent, HasOld, false);
 	let previous: Retainer<TNode, TScope> | undefined;
 	let next: Retainer<TNode, TScope> | undefined;
 	for (let child = parent.children; child; child = next) {
 		next = child.fallback;
-		const wasShown =
-			getFlag(child, IsHeld) ||
-			(!!oldVersion && isInVersion(child, oldVersion.id));
-		const isShown = isInVersion(child, id);
-		const isFallback =
-			!isShown && scheduling.some((child1) => isSamePlace(child, child1));
-		if (!isFallback) {
-			setFlag(child, IsHeld, false);
-		}
-
-		let isNeeded = getFlag(child, IsLeaving) || isShown;
-		if (
-			!isNeeded &&
-			(isFallback || versions.some(({id}) => isInVersion(child, id)))
-		) {
-			isNeeded = true;
-			if (wasShown && !getFlag(child, IsHeld)) {
-				detach(adapter, host, root, child);
-			}
-		}
-
-		if (!isNeeded) {
-			const promise = unmount(adapter, host, ctx, root, child, false);
-			if (promise && wasShown) {
-				leave(parent, child, promise);
-				isNeeded = true;
-			}
-		}
-
-		if (isNeeded) {
-			if (!parent.versions && isShown) {
-				child.history = undefined;
-			}
-
-			if (!isShown || getFlag(child, IsLeaving)) {
+		if (child.history) {
+			if (isInVersion(child, id)) {
+				setFlag(child, IsHeld, false);
+				if (!parent.versions) {
+					child.history = undefined;
+				}
+			} else if (getFlag(child, IsLeaving) || isNeeded(child)) {
 				setFlag(parent, HasOld);
-			}
-
-			previous = child;
-		} else {
-			if (previous) {
-				previous.fallback = next;
 			} else {
-				parent.children = next;
-			}
+				if (previous) {
+					previous.fallback = next;
+				} else {
+					parent.children = next;
+				}
 
-			child.fallback = undefined;
+				child.fallback = undefined;
+				continue;
+			}
 		}
+
+		previous = child;
 	}
 }
 
 /**
  * Keeps showing a child until its async cleanup callbacks have settled.
  */
-function leave<TNode, TScope>(
+function leave<TNode, TScope, TRoot extends TNode | undefined, TResult>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
+	host: Retainer<TNode, TScope>,
+	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
+	root: TRoot | undefined,
 	parent: Retainer<TNode, TScope>,
 	child: Retainer<TNode, TScope>,
 	promise: Promise<unknown>,
 ): void {
 	setFlag(parent, HasOld);
 	setFlag(child, IsLeaving);
-	child.history = undefined;
+	child.history = [];
 	leavingMap.set(child, promise);
 	promise.finally(() => {
 		setFlag(child, IsLeaving, false);
-		setFlag(parent, HasOld, false);
-		let previous: Retainer<TNode, TScope> | undefined;
-		for (let child1 = parent.children; child1; child1 = child1.fallback) {
-			if (child1 !== child) {
-				previous = child1;
-			} else if (previous) {
-				previous.fallback = child.fallback;
-			} else {
-				parent.children = child.fallback;
-			}
-
-			if (getFlag(child1, IsLeaving) || !isInVersion(child1, Infinity)) {
-				setFlag(parent, HasOld);
-			}
-		}
+		prune(adapter, host, ctx, root, parent, undefined);
 	});
 }
 
@@ -2731,10 +2697,9 @@ function unmountChildren<
 			continue;
 		}
 
-		const isShown = skipHidden(ret, child) === child;
 		const promise = unmount(adapter, host, ctx, root, child, isNested);
-		if (promise && isShown) {
-			leave(ret, child, promise);
+		if (promise && isShown(ret, child)) {
+			leave(adapter, host, ctx, root, ret, child, promise);
 			(promises = promises || []).push(promise);
 		}
 	}
@@ -4025,12 +3990,10 @@ function isRetainerActive<TNode>(
 			((typeof current.el.tag === "string" && current.el.tag !== Fragment) ||
 				current.el.tag === Portal);
 		if (!isHostBoundary) {
-			for (
-				let child = skipHidden(current, current.children);
-				child;
-				child = skipHidden(current, child.fallback)
-			) {
-				stack.push(child);
+			for (let child = current.children; child; child = child.fallback) {
+				if (isShown(current, child)) {
+					stack.push(child);
+				}
 			}
 		}
 	}

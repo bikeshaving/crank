@@ -1078,6 +1078,36 @@ describe("schedule", () => {
 		);
 	});
 
+	test("async mount with async children replacing async component", async () => {
+		renderer.render(
+			<div>
+				<AsyncComponent>Async Component</AsyncComponent>
+			</div>,
+			document.body,
+		);
+		renderer.render(
+			<div>
+				<AsyncMountingComponent key="mounting">
+					<AsyncComponent>
+						<span>Scheduling Component</span>
+					</AsyncComponent>
+				</AsyncMountingComponent>
+			</div>,
+			document.body,
+		);
+
+		AsyncComponent.resolves[0]();
+		await new Promise((resolve) => setTimeout(resolve));
+		AsyncComponent.resolves[1]();
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(AsyncMountingComponent.resolves.length).toBe(1);
+		AsyncMountingComponent.resolves[0]();
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(document.body.innerHTML).toBe(
+			"<div><span>Scheduling Component</span></div>",
+		);
+	});
+
 	test("async mount replacing multiple async fallbacks", async () => {
 		const result1 = renderer.render(
 			<div>

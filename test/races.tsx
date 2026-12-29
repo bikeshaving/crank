@@ -1,7 +1,7 @@
 import {describe, test, beforeEach, afterEach, expect} from "@b9g/libuild/test";
 import * as Sinon from "sinon";
 
-import {createElement, Child, Context, Element} from "../src/crank.js";
+import {Copy, createElement, Child, Context, Element} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
 
 describe("races", () => {
@@ -586,5 +586,86 @@ describe("races", () => {
 			document.body,
 		);
 		expect(document.body.innerHTML).toBe("<main><p></p></main>");
+	});
+
+	describe("elements which are reused while a render is pending", () => {
+		async function Slow({ms}: {ms: number}): Promise<null> {
+			await new Promise((resolve) => setTimeout(resolve, ms));
+			return null;
+		}
+
+		test("same element", async () => {
+			await renderer.render(
+				<main>
+					<p>old</p>
+					<Slow ms={0} />
+				</main>,
+				document.body,
+			);
+			const el = <p>new</p>;
+			const render = () =>
+				renderer.render(
+					<main>
+						{el}
+						<Slow ms={20} />
+					</main>,
+					document.body,
+				);
+			render();
+			await render();
+			expect(document.body.innerHTML).toBe("<main><p>new</p></main>");
+		});
+
+		test("Copy element", async () => {
+			await renderer.render(
+				<main>
+					<p>old</p>
+					<Slow ms={0} />
+				</main>,
+				document.body,
+			);
+			renderer.render(
+				<main>
+					<p>new</p>
+					<Slow ms={20} />
+				</main>,
+				document.body,
+			);
+			await renderer.render(
+				<main>
+					<Copy />
+					<Slow ms={20} />
+				</main>,
+				document.body,
+			);
+			expect(document.body.innerHTML).toBe("<main><p>new</p></main>");
+		});
+
+		test("children of a component which refreshes", async () => {
+			let ctx!: Context;
+			function* Component(this: Context, {children}: {children: any}) {
+				ctx = this;
+				for ({children} of this) {
+					yield (
+						<main>
+							{children}
+							<Slow ms={20} />
+						</main>
+					);
+				}
+			}
+
+			const render = (text: string) =>
+				renderer.render(
+					<Component>
+						<p>{text}</p>
+					</Component>,
+					document.body,
+				);
+			await render("old");
+			render("new");
+			await ctx.refresh();
+			expect(document.body.innerHTML).toBe("<main><p>new</p></main>");
+		});
 	});
 });
