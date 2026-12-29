@@ -469,6 +469,9 @@ const HasOld = 1 << 22;
  */
 const NeedsCommit = 1 << 23;
 
+/** A flag for a retainer whose props might have changed since its last commit. */
+const NeedsPatch = 1 << 24;
+
 function getFlag(ret: Retainer<unknown>, flag: number): boolean {
 	return !!(ret.f & flag);
 }
@@ -530,7 +533,7 @@ class Retainer<TNode, TScope = unknown> {
 	declare versions: Array<Version> | undefined;
 
 	constructor(el: Element, parent: Retainer<TNode, TScope> | undefined) {
-		this.f = NeedsCommit;
+		this.f = NeedsCommit | NeedsPatch;
 		this.el = el;
 		this.ctx = undefined;
 		this.parent = parent;
@@ -1477,7 +1480,7 @@ function replaceRetainer<TNode, TScope>(
 	ret.index = index;
 	if (result) {
 		result.el = child;
-		setFlag(result, NeedsCommit);
+		setFlag(result, NeedsCommit | NeedsPatch);
 		return result;
 	}
 
@@ -1584,7 +1587,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				if (child.props.copy && typeof child.props.copy !== "string") {
 					childCopied = true;
 				} else if (!isUnchanged(adapter, ret, child)) {
-					setFlag(ret, NeedsCommit);
+					setFlag(ret, NeedsCommit | NeedsPatch);
 				}
 
 				ret.el = child;
@@ -1791,7 +1794,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					if (child.props.copy && typeof child.props.copy !== "string") {
 						childCopied = true;
 					} else if (!isUnchanged(adapter, ret, child)) {
-						setFlag(ret, NeedsCommit);
+						setFlag(ret, NeedsCommit | NeedsPatch);
 					}
 
 					ret.el = child;
@@ -2053,7 +2056,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		);
 	}
 
-	setFlag(ret, NeedsCommit, false);
+	setFlag(ret, NeedsCommit | NeedsPatch, false);
 	if (!getFlag(ret, DidCommit)) {
 		setFlag(ret, DidCommit);
 		if (
@@ -2482,13 +2485,14 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 
 	const tag = ret.el.tag as string | symbol;
 	const tagName = getTagName(tag);
-	const props = stripSpecialProps(ret.el.props);
 	const oldProps = ret.oldProps;
+	const isPatching = !oldProps || getFlag(ret, NeedsPatch);
+	const props = isPatching ? stripSpecialProps(ret.el.props) : oldProps;
 	let node = ret.value as TNode;
 
 	let copyProps: Set<string> | undefined;
 	let copyChildren = false;
-	if (oldProps) {
+	if (oldProps && isPatching) {
 		for (const propName in props) {
 			if (props[propName] === Copy) {
 				// The Copy tag can be used to skip the patching of a prop.
@@ -2602,7 +2606,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 		}
 	}
 
-	if (tag !== Portal) {
+	if (tag !== Portal && isPatching) {
 		adapter.patch({
 			tag,
 			tagName,

@@ -577,7 +577,7 @@ describe("dom", () => {
 		expect(document.body.innerHTML).toBe("<div><b></b></div>");
 	});
 
-	test("elements which have not changed are not committed", () => {
+	test("elements whose props have not changed are not patched", () => {
 		const root = {children: [] as Array<any>};
 		const patched: Array<string> = [];
 		const renderer1 = new Renderer<any, any>({
@@ -602,9 +602,9 @@ describe("dom", () => {
 			return patched.join(", ");
 		};
 		render(0, "a");
-		expect(render(0, "a")).toBe("main 0, s 0");
-		expect(render(1, "a")).toBe("main 0, a 1, s 0");
-		expect(render(1, "b")).toBe("main 0, b 0, i 0, s 0");
+		expect(render(0, "a")).toBe("s 0");
+		expect(render(1, "a")).toBe("a 1, s 0");
+		expect(render(1, "b")).toBe("s 0");
 	});
 
 	test("refreshing a component leaves its siblings alone", () => {
