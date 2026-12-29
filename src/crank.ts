@@ -1290,10 +1290,31 @@ function addVersion(parent: Retainer<unknown>): Version {
 	return version;
 }
 
+/** Old children which are linked in another order. */
+interface MovedChildren {
+	/** The child which was in front of them. */
+	previous: Retainer<any, any> | undefined;
+	children: Array<Retainer<any, any>>;
+	indexes: Array<number>;
+}
+
 /**
  * Goes back to the children before the latest version, whose diff has thrown.
  */
-function removeVersion(parent: Retainer<unknown>): void {
+function removeVersion(
+	parent: Retainer<unknown>,
+	moved: MovedChildren | undefined,
+): void {
+	if (moved) {
+		let {previous} = moved;
+		moved.children.forEach((child, i) => {
+			child.index = moved.indexes[i];
+			linkAfter(parent, previous, child);
+			previous = child;
+		});
+		previous!.fallback = undefined;
+	}
+
 	const versions = parent.versions!;
 	versions.pop();
 	const latest = 1 << (versions.length - 1);
@@ -1580,6 +1601,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	// No component runs while children are matched, so nothing sees the chain
 	// before it is complete.
 	let isChanged: boolean;
+	let moved: MovedChildren | undefined;
 	if (
 		!Array.isArray(newChildren) &&
 		(typeof newChildren !== "object" ||
@@ -1599,7 +1621,9 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			return finishDiff(parent, undefined, diff);
 		}
 	} else {
-		isChanged = matchChildren(adapter, host, parent, arrayify(newChildren));
+		const result = matchChildren(adapter, host, parent, arrayify(newChildren));
+		isChanged = !!result;
+		moved = typeof result === "object" ? result : undefined;
 	}
 
 	let version: Version | undefined;
@@ -1633,7 +1657,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			parent.versions &&
 			parent.versions[parent.versions.length - 1] === version
 		) {
-			removeVersion(parent);
+			removeVersion(parent, moved);
 		}
 
 		throw err;
@@ -1704,14 +1728,15 @@ function matchOnlyChild<TNode, TScope>(
  * Matches the new children of a retainer with its old ones and links them. Old
  * children which are dropped stay where they were until they are pruned.
  *
- * @returns Whether children were added or dropped.
+ * @returns Whether children were added or dropped, or the ones which might have
+ * moved.
  */
 function matchChildren<TNode, TScope>(
 	adapter: RenderAdapter<TNode, TScope, any, any>,
 	host: Retainer<TNode, TScope>,
 	parent: Retainer<TNode, TScope>,
 	newChildren: ReadonlyArray<unknown>,
-): boolean {
+): MovedChildren | boolean {
 	// The bits of the new version and the ones above it.
 	const bits = parent.versions
 		? -1 << Math.min(parent.versions.length, 31)
@@ -1827,7 +1852,8 @@ function linkAfter<TNode, TScope>(
  *
  * @param previous - The last child which was linked.
  *
- * @returns Whether children were added or dropped.
+ * @returns Whether children were added or dropped, or the ones which might have
+ * moved.
  */
 function matchKeys<TNode, TScope>(
 	adapter: RenderAdapter<TNode, TScope, any, any>,
@@ -1837,7 +1863,7 @@ function matchKeys<TNode, TScope>(
 	start: number,
 	previous: Retainer<TNode, TScope> | undefined,
 	bits: number,
-): boolean {
+): MovedChildren | boolean {
 	const seenKeys = new Set<Key>();
 	let isLinked = false;
 	let old = parent.children;
@@ -1870,7 +1896,7 @@ function matchKeys<TNode, TScope>(
 		}
 	}
 
-	let restStart = previous;
+	const moved = {previous, children: rest.slice(), indexes: indexes.slice()};
 	linkAfter(parent, previous, undefined);
 	let isChanged = false;
 	let ri = 0;
@@ -1913,19 +1939,15 @@ function matchKeys<TNode, TScope>(
 			}
 		}
 
+		// If the old child is replaced, linkRest() drops it.
 		const ret = matchChild(adapter, parent, matched, child, i, rest);
-		if (ret !== matched) {
-			isChanged = true;
-			if (matched) {
-				matched.mask &= ~bits;
-			}
-		}
-
+		isChanged = isChanged || ret !== matched;
 		if (!ret) {
 			continue;
 		}
 
-		if (ret.index !== i) {
+		const {index} = ret;
+		if (index !== i) {
 			ret.index = i;
 			setFlag(host, NeedsArrange);
 			setFlag(parent, NeedsCommit);
@@ -1941,7 +1963,12 @@ function matchKeys<TNode, TScope>(
 			if (ri1 === -1) {
 				const previous1 = unlink(parent, ret);
 				previous = previous === ret ? previous1 : previous;
-				restStart = restStart === ret ? previous1 : restStart;
+				if (moved.previous === ret) {
+					moved.previous = previous1;
+				}
+
+				moved.children.push(ret);
+				moved.indexes.push(index);
 			} else {
 				indexes[ri1] = -1;
 				setFlag(ret, IsNext);
@@ -1953,7 +1980,9 @@ function matchKeys<TNode, TScope>(
 		previous = ret;
 	}
 
-	return linkRest(parent, restStart, rest, indexes, bits) || isChanged;
+	isChanged =
+		linkRest(parent, moved.previous, rest, indexes, bits) || isChanged;
+	return rest.length ? moved : isChanged;
 }
 
 /**

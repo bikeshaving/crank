@@ -67,6 +67,10 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **Children keep their state when a sibling throws.** The next render matches
+  the children which were there before the failed one.
+- **An unkeyed child is no longer recreated when a keyed child before it is
+  replaced by another element with the same key.**
 - **A component can render the list it is in again.** The later render wins, as
   it does when async renders overlap. Before, the two were mixed: children could
   go missing, or stay mounted after they were removed.

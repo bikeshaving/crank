@@ -1105,4 +1105,28 @@ describe("keys", () => {
 		expect(nodes1[0] === b && nodes1[1] === text).toBe(true);
 		expect(nodes1[2] === nodes[3]).toBe(true);
 	});
+
+	test("an unkeyed child is kept when a keyed child before it is replaced", () => {
+		renderer.render(
+			<div>
+				<b key="1" />
+				<i key="2" />
+				<span />
+			</div>,
+			document.body,
+		);
+		const span = document.body.firstChild!.lastChild;
+		renderer.render(
+			<div>
+				<i key="3" />
+				<b key="2" />
+				<span />
+			</div>,
+			document.body,
+		);
+		expect(document.body.innerHTML).toBe(
+			"<div><i></i><b></b><span></span></div>",
+		);
+		expect(document.body.firstChild!.lastChild === span).toBe(true);
+	});
 });
