@@ -1069,12 +1069,16 @@ describe("keys", () => {
 			[0, 1, 2],
 			[2, 1, 0],
 			[0, 1, 2, 3],
+			[0, 2],
+			[1, 0],
+			[0],
 		]) {
 			render([0, 1, 2]);
 			rerender = () => render(nested);
 			render([0, 1, 2]);
+			// The nested render is the later one.
 			expect(document.body.innerHTML).toBe(
-				"<div><b></b><i>1</i><i>2</i></div>",
+				`<div>${nested.map((id) => (id ? `<i>${id}</i>` : "<b></b>")).join("")}</div>`,
 			);
 		}
 

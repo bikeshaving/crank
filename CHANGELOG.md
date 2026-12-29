@@ -67,6 +67,9 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **A component can render the list it is in again.** The later render wins, as
+  it does when async renders overlap. Before, the two were mixed: children could
+  go missing, or stay mounted after they were removed.
 - **Elements which are reused while a render is pending are updated.** When a
   component got new children and refreshed before they had finished rendering,
   the old children stayed in the document. It also happened with `<Copy />`.

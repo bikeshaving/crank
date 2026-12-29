@@ -433,7 +433,7 @@ const IsSchedulingFallback = 1 << 7;
 const IsUnmounted = 1 << 8;
 // TODO: Is this flag still necessary or can we use IsUnmounted?
 const IsErrored = 1 << 9;
-/** Set while the children of a retainer are linked, on the new children. */
+/** Set while children are matched, on old children which have moved. */
 const IsNext = 1 << 10;
 // TODO: Maybe we can get rid of IsSyncGen and IsAsyncGen
 const IsSyncGen = 1 << 11;
@@ -450,9 +450,6 @@ const IsSchedulingRefresh = 1 << 17;
  * children are stale before they have committed.
  */
 const IsSupersededByRefresh = 1 << 18;
-
-/** Set while the children of a retainer are linked, on the old children. */
-const IsPrevious = 1 << 19;
 
 /** A flag for an old child which is shown in place of a scheduling one. */
 const IsHeld = 1 << 20;
@@ -477,6 +474,9 @@ const NeedsPatch = 1 << 24;
  * since they were last arranged.
  */
 const NeedsArrange = 1 << 25;
+
+/** A flag for a retainer whose element was matched but not diffed yet. */
+const NeedsDiff = 1 << 26;
 
 function getFlag(ret: Retainer<unknown>, flag: number): boolean {
 	return !!(ret.f & flag);
@@ -503,7 +503,7 @@ class Retainer<TNode, TScope = unknown> {
 	declare parent: Retainer<TNode, TScope> | undefined;
 	/**
 	 * The first child. The children which were replaced stay linked until they are
-	 * pruned, so check isShown() or skipOld() when reading them.
+	 * pruned, so check isShown() or the mask when reading them.
 	 */
 	declare children: Retainer<TNode, TScope> | undefined;
 	/**
@@ -573,17 +573,6 @@ function isSamePlace(ret: Retainer<unknown>, ret1: Retainer<unknown>): boolean {
 	return (
 		key === ret1.el.props.key && (key !== undefined || ret.index === ret1.index)
 	);
-}
-
-/** Skips the children which are not in the latest version. */
-function skipOld<TNode, TScope>(
-	child: Retainer<TNode, TScope> | undefined,
-): Retainer<TNode, TScope> | undefined {
-	while (child && child.mask >= 0) {
-		child = child.fallback;
-	}
-
-	return child;
 }
 
 /**
@@ -1287,140 +1276,48 @@ function settleVersions<TNode, TScope>(
 }
 
 /**
- * Links the new children of a retainer. Old children which are still needed,
- * because the diff is pending or because they have not been unmounted, stay
- * where they were.
+ * Adds a version for the latest children of a retainer.
  */
-function linkChildren<TNode, TScope>(
-	parent: Retainer<TNode, TScope>,
-	children: Array<Retainer<TNode, TScope> | undefined>,
-	isDropping: boolean,
-	isPending: boolean,
-): void {
-	const isVersioned = isPending || isDropping || !!parent.versions;
-	let previous: Retainer<TNode, TScope> | undefined;
-	if (!isVersioned && !getFlag(parent, HasOld)) {
-		for (let i = 0; i < children.length; i++) {
-			const child = children[i];
-			if (child) {
-				child.index = i;
-				if (previous) {
-					previous.fallback = child;
-				} else {
-					parent.children = child;
-				}
-
-				previous = child;
-			}
-		}
-
-		if (previous) {
-			previous.fallback = undefined;
-		} else {
-			parent.children = undefined;
-		}
-
-		return;
+function addVersion(parent: Retainer<unknown>): Version {
+	const versions = (parent.versions = parent.versions || [{settled: true}]);
+	if (versions.length === 32) {
+		// There are no more bits, so this takes the place of the latest version.
+		versions.pop();
 	}
 
-	const link = (child: Retainer<TNode, TScope>) => {
-		if (previous) {
-			previous.fallback = child;
-		} else {
-			parent.children = child;
-		}
+	const version = {settled: false};
+	versions.push(version);
+	return version;
+}
 
-		previous = child;
-	};
-
-	// The bits of the new version and the ones above it.
-	let bits = -1;
-	if (isVersioned) {
-		const versions = (parent.versions = parent.versions || [{settled: true}]);
-		if (versions.length === 32) {
-			// There are no more bits, so this takes the place of the latest version.
-			versions.pop();
-		}
-
-		bits <<= versions.length;
-		versions.push({settled: !isPending});
+/**
+ * Goes back to the children before the latest version, whose diff has thrown.
+ */
+function removeVersion(parent: Retainer<unknown>): void {
+	const versions = parent.versions!;
+	versions.pop();
+	const latest = 1 << (versions.length - 1);
+	const bits = -1 << versions.length;
+	if (versions.length === 1) {
+		parent.versions = undefined;
 	}
 
-	for (const child of children) {
-		if (child) {
-			setFlag(child, IsNext);
-		}
-	}
-
-	// The old children in front of the first one which is still a child.
-	let leading = parent.children;
-	let leadingEnd: Retainer<TNode, TScope> | undefined;
-	let first: Retainer<TNode, TScope> | undefined;
+	let previous: Retainer<unknown> | undefined;
 	for (let child = parent.children; child; child = child.fallback) {
-		setFlag(child, IsPrevious);
-		const isNext = getFlag(child, IsNext);
-		if (isNext) {
-			first = first || child;
-		} else if (!first) {
-			leadingEnd = child;
+		child.mask = child.mask & latest ? child.mask | bits : child.mask & ~bits;
+		if (child.mask || getFlag(child, IsLeaving | IsHeld)) {
+			previous = child;
+		} else if (previous) {
+			previous.fallback = child.fallback;
+		} else {
+			parent.children = child.fallback;
 		}
-
-		if (isVersioned) {
-			child.mask = isNext ? child.mask | bits : child.mask & ~bits;
-		}
-	}
-
-	if (leadingEnd) {
-		leadingEnd.fallback = undefined;
-	} else {
-		leading = undefined;
-	}
-
-	for (let i = 0; i < children.length; i++) {
-		const child = children[i];
-		while (leading && (first ? first === child : leading.index <= i)) {
-			const next: Retainer<TNode, TScope> | undefined = leading.fallback;
-			link(leading);
-			leading = next;
-		}
-
-		if (child) {
-			let follower: Retainer<TNode, TScope> | undefined;
-			if (getFlag(child, IsPrevious)) {
-				follower = child.fallback;
-			} else {
-				child.mask = bits;
-			}
-
-			child.index = i;
-			link(child);
-			while (follower && !getFlag(follower, IsNext)) {
-				const next: Retainer<TNode, TScope> | undefined = follower.fallback;
-				link(follower);
-				follower = next;
-			}
-		}
-	}
-
-	while (leading) {
-		link(leading);
-		leading = leading.fallback;
-	}
-
-	if (previous) {
-		previous.fallback = undefined;
-	} else {
-		parent.children = undefined;
-	}
-
-	for (let child = parent.children; child; child = child.fallback) {
-		setFlag(child, IsNext | IsPrevious, false);
 	}
 }
 
 function finishDiff<TNode, TScope>(
 	parent: Retainer<TNode, TScope>,
-	children: Array<Retainer<TNode, TScope> | undefined>,
+	children: Array<Retainer<TNode, TScope>> | undefined,
 	diff: Promise<undefined> | undefined,
 ): Promise<undefined> | undefined {
 	if (!diff) {
@@ -1438,7 +1335,9 @@ function finishDiff<TNode, TScope>(
 	const diff1 = (parent.pendingDiff = safeRace([
 		diff.finally(() => {
 			setFlag(parent, DidDiff);
-			settleVersions(parent, children);
+			if (children) {
+				settleVersions(parent, children);
+			}
 		}),
 		new Promise<any>((resolve) => (onNextDiff = resolve)),
 	]));
@@ -1462,22 +1361,29 @@ function replaceRetainer<TNode, TScope>(
 	ret: Retainer<TNode, TScope>,
 	child: Element,
 	index: number,
-	siblings: Array<Retainer<TNode, TScope> | undefined>,
+	rest: Array<Retainer<TNode, TScope>> | undefined,
 ): Retainer<TNode, TScope> {
 	let result: Retainer<TNode, TScope> | undefined;
-	for (let ret1 = parent.children; ret1; ret1 = ret1.fallback) {
+	const replace = (ret1: Retainer<TNode, TScope>) => {
 		if (
 			ret1 !== ret &&
 			isSamePlace(ret1, ret) &&
 			!getFlag(ret1, IsLeaving) &&
-			ret1.mask >= 0 &&
-			!siblings.includes(ret1)
+			ret1.mask >= 0
 		) {
 			ret1.index = index;
 			if (ret1.el.tag === child.tag) {
 				result = ret1;
 			}
 		}
+	};
+
+	for (let ret1 = parent.children; ret1; ret1 = ret1.fallback) {
+		replace(ret1);
+	}
+
+	if (rest) {
+		rest.forEach(replace);
 	}
 
 	ret.index = index;
@@ -1552,63 +1458,84 @@ function diffText(ret: Retainer<unknown>, value: string): void {
 	setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
 }
 
+/**
+ * Finds or creates the retainer for a new child.
+ *
+ * @param ret - The old retainer in its place.
+ */
+function matchChild<TNode, TScope>(
+	adapter: RenderAdapter<TNode, TScope, any, any>,
+	parent: Retainer<TNode, TScope>,
+	ret: Retainer<TNode, TScope> | undefined,
+	child: Element | string | undefined,
+	index: number,
+	rest: Array<Retainer<TNode, TScope>> | undefined,
+): Retainer<TNode, TScope> | undefined {
+	if (typeof child === "string") {
+		if (ret && ret.el.tag === Text) {
+			diffText(ret, child);
+			return ret;
+		}
+
+		return new Retainer<TNode, TScope>(
+			createElement(Text, {value: child}),
+			parent,
+		);
+	} else if (!child) {
+		return;
+	} else if (
+		child.tag === Copy ||
+		(ret && ret.el === child && getFlag(ret, DidCommit))
+	) {
+		if (ret) {
+			setFlag(ret, IsCopied);
+		}
+
+		return ret;
+	}
+
+	let isCopied = false;
+	if (!ret) {
+		ret = new Retainer<TNode, TScope>(child, parent);
+	} else if (ret.el.tag !== child.tag) {
+		ret = replaceRetainer(parent, ret, child, index, rest);
+	} else {
+		if (child.props.copy && typeof child.props.copy !== "string") {
+			isCopied = true;
+		} else if (!isUnchanged(adapter, ret, child)) {
+			setFlag(ret, NeedsCommit | NeedsPatch);
+		}
+
+		ret.el = child;
+	}
+
+	if (!isCopied) {
+		ret.f = (ret.f & ~IsCopied) | NeedsDiff;
+	} else if (getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight)) {
+		setFlag(ret, IsCopied);
+	} else {
+		setFlag(ret, IsCopied | NeedsDiff);
+	}
+
+	return ret;
+}
+
+/** Diffs a child after it has been matched. */
 function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
 	root: TRoot | undefined,
 	host: Retainer<TNode, TScope>,
 	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
 	scope: TScope | undefined,
-	parent: Retainer<TNode, TScope>,
-	newChildren: Children,
+	ret: Retainer<TNode, TScope>,
 ): Promise<undefined> | undefined {
-	let child = narrow(newChildren);
-	let ret = parent.children;
-	let isDropping = false;
+	const {f} = ret;
+	const {tag} = ret.el;
 	let diff: Promise<undefined> | undefined;
-	if (typeof child === "object") {
-		let childCopied = false;
-		// Check key match
-		const oldKey = typeof ret === "object" ? ret.el.props.key : undefined;
-		const newKey = child.props.key;
-		if (oldKey !== newKey) {
-			if (typeof ret === "object") {
-				isDropping = true;
-			}
-			ret = undefined;
-		}
-
-		if (child.tag === Copy) {
-			childCopied = true;
-		} else if (
-			typeof ret === "object" &&
-			ret.el === child &&
-			getFlag(ret, DidCommit)
-		) {
-			childCopied = true;
-		} else {
-			if (ret && ret.el.tag === child.tag) {
-				if (child.props.copy && typeof child.props.copy !== "string") {
-					childCopied = true;
-				} else if (!isUnchanged(adapter, ret, child)) {
-					setFlag(ret, NeedsCommit | NeedsPatch);
-				}
-
-				ret.el = child;
-			} else if (ret) {
-				ret = replaceRetainer(parent, ret, child, 0, []);
-				isDropping = true;
-			} else {
-				ret = new Retainer<TNode, TScope>(child, parent);
-			}
-
-			if (
-				childCopied &&
-				(getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight))
-			) {
-				// pass
-			} else if (child.tag === Raw || child.tag === Text) {
-				// pass
-			} else if (child.tag === Fragment) {
+	if (tag !== Text && tag !== Raw) {
+		if (f & NeedsDiff) {
+			ret.f &= ~NeedsDiff;
+			if (tag === Fragment) {
 				diff = diffChildren(
 					adapter,
 					root,
@@ -1618,59 +1545,25 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					ret,
 					ret.el.props.children as Children,
 				);
-			} else if (typeof child.tag === "function") {
+			} else if (typeof tag === "function") {
 				diff = diffComponent(adapter, root, host, ctx, scope, ret);
 			} else {
-				diff = diffHost(adapter, root, ctx, scope, ret);
+				diff = diffHost(adapter, root as TRoot, ctx, scope, ret);
 			}
 		}
 
-		if (typeof ret === "object") {
-			if (childCopied) {
-				diff = getInflightDiff(ret);
-			}
-
-			if (diff) {
-				setFlag(ret, NeedsCommit);
-			}
-
-			// The element might be from a render which has not been committed.
-			setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
-		}
-	} else if (typeof child === "string") {
-		if (typeof ret === "object" && ret.el.tag === Text) {
-			diffText(ret, child);
-		} else {
-			if (typeof ret === "object") {
-				isDropping = true;
-			}
-
-			ret = new Retainer<TNode, TScope>(
-				createElement(Text, {value: child}),
-				parent,
-			);
-		}
-	} else {
-		if (typeof ret === "object") {
-			isDropping = true;
+		if (f & IsCopied) {
+			diff = getInflightDiff(ret);
 		}
 
-		ret = undefined;
+		if (diff) {
+			ret.f |= NeedsCommit;
+		}
 	}
 
-	const diff1 = isPromiseLike(diff) ? diff : undefined;
-	if (isDropping || (ret && getFlag(ret, NeedsCommit))) {
-		setFlag(parent, NeedsCommit);
-	}
-
-	if (diff1 || isDropping) {
-		const children = [ret];
-		linkChildren(parent, children, isDropping, !!diff1);
-		return finishDiff(parent, children, diff1);
-	}
-
-	parent.children = ret;
-	return finishDiff(parent, [], undefined);
+	// The element might be from a render which has not been committed.
+	setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
+	return diff;
 }
 
 function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
@@ -1682,224 +1575,435 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	parent: Retainer<TNode, TScope>,
 	newChildren: Children,
 ): Promise<undefined> | undefined {
-	// Fast path for the common single non-keyed child case
+	const old = parent.children;
+	const isInitial = !old;
+	// No component runs while children are matched, so nothing sees the chain
+	// before it is complete.
+	let isChanged: boolean;
 	if (
 		!Array.isArray(newChildren) &&
 		(typeof newChildren !== "object" ||
 			newChildren === null ||
 			typeof (newChildren as any)[Symbol.iterator] !== "function") &&
 		!parent.versions &&
-		(!parent.children ||
-			(!parent.children.fallback &&
-				parent.children.mask === -1 &&
-				parent.children.index === 0))
+		(!old || (!old.fallback && old.mask === -1 && old.index === 0))
 	) {
-		return diffChild(adapter, root, host, ctx, scope, parent, newChildren);
+		// Fast path for the common single child case
+		isChanged = matchOnlyChild(adapter, parent, newChildren);
+		if (old && !isChanged) {
+			const diff = diffChild(adapter, root, host, ctx, scope, old);
+			if (getFlag(old, NeedsCommit)) {
+				setFlag(parent, NeedsCommit);
+			}
+
+			return finishDiff(parent, undefined, diff);
+		}
+	} else {
+		isChanged = matchChildren(adapter, host, parent, arrayify(newChildren));
 	}
 
-	const newRetained: Array<Retainer<TNode, TScope> | undefined> = [];
-	const newChildren1 = arrayify(newChildren);
-	let diffs: Array<Promise<undefined>> | undefined;
-	let childrenByKey: Map<Key, Retainer<TNode, TScope>> | undefined;
-	let seenKeys: Set<Key> | undefined;
-	let oi = 0;
-	let old = skipOld(parent.children);
-	let isDropping = false;
-	let isChanged = false;
-	for (let ni = 0, newLength = newChildren1.length; ni < newLength; ni++) {
-		while (old && old.index < oi) {
-			old = skipOld(old.fallback);
-		}
-
-		let ret = old && old.index === oi ? old : undefined;
-		let child = narrow(newChildren1[ni]);
-		{
-			// aligning new children with old retainers
-			let oldKey = typeof ret === "object" ? ret.el.props.key : undefined;
-			let newKey = typeof child === "object" ? child.props.key : undefined;
-			if (newKey !== undefined && newKey !== oldKey && !seenKeys) {
-				// Old keys are unique, so there can be no duplicates before the first
-				// key which does not match in place.
-				seenKeys = new Set();
-				for (let i = 0; i < ni; i++) {
-					const key = newRetained[i]?.el.props.key;
-					if (key !== undefined) {
-						seenKeys.add(key);
-					}
-				}
-			}
-
-			if (newKey !== undefined && seenKeys && seenKeys.has(newKey)) {
-				console.error(
-					`Duplicate key found in <${getTagName(parent.el.tag)}>`,
-					newKey,
-				);
-				child = cloneElement(child as Element);
-				newKey = child.props.key = undefined;
-			}
-
-			if (oldKey === newKey) {
-				if (newKey !== undefined) {
-					if (childrenByKey !== undefined) {
-						childrenByKey.delete(newKey);
-					}
-
-					if (seenKeys !== undefined) {
-						seenKeys.add(newKey);
-					}
-				}
-
-				oi++;
-			} else {
-				childrenByKey = childrenByKey || createChildrenByKey(old);
-				if (newKey === undefined) {
-					while (ret !== undefined && oldKey !== undefined) {
-						oi++;
-						while (old && old.index < oi) {
-							old = skipOld(old.fallback);
-						}
-
-						ret = old && old.index === oi ? old : undefined;
-						oldKey = typeof ret === "object" ? ret.el.props.key : undefined;
-					}
-
-					oi++;
-				} else {
-					ret = childrenByKey.get(newKey);
-					if (ret !== undefined) {
-						childrenByKey.delete(newKey);
-					}
-
-					seenKeys!.add(newKey);
-				}
-			}
-		}
-
-		if (ret && ret === old) {
-			old = skipOld(old.fallback);
-		}
-
-		let diff: Promise<undefined> | undefined = undefined;
-		if (typeof child === "object") {
-			let childCopied = false;
-			if (child.tag === Copy) {
-				childCopied = true;
-			} else if (
-				typeof ret === "object" &&
-				ret.el === child &&
-				getFlag(ret, DidCommit)
-			) {
-				// If the child is the same as the retained element, we skip
-				// re-rendering.
-				childCopied = true;
-			} else {
-				if (ret && ret.el.tag === child.tag) {
-					if (child.props.copy && typeof child.props.copy !== "string") {
-						childCopied = true;
-					} else if (!isUnchanged(adapter, ret, child)) {
-						setFlag(ret, NeedsCommit | NeedsPatch);
-					}
-
-					ret.el = child;
-				} else if (ret) {
-					ret = replaceRetainer(parent, ret, child, ni, newRetained);
-					isDropping = true;
-				} else {
-					ret = new Retainer<TNode, TScope>(child, parent);
-				}
-
-				if (
-					childCopied &&
-					(getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight))
-				) {
-					// pass
-				} else if (child.tag === Raw || child.tag === Text) {
-					// pass
-				} else if (child.tag === Fragment) {
-					diff = diffChildren(
-						adapter,
-						root,
-						host,
-						ctx,
-						scope,
-						ret,
-						ret.el.props.children as Children,
-					);
-				} else if (typeof child.tag === "function") {
-					diff = diffComponent(adapter, root, host, ctx, scope, ret);
-				} else {
-					diff = diffHost(adapter, root, ctx, scope, ret);
-				}
-			}
-
-			if (typeof ret === "object") {
-				if (childCopied) {
-					diff = getInflightDiff(ret);
-				}
-
-				if (diff) {
-					setFlag(ret, NeedsCommit);
-				}
-
-				// The element might be from a render which has not been committed.
-				setFlag(ret, IsCopied, !getFlag(ret, NeedsCommit));
-			}
-
-			if (isPromiseLike(diff)) {
-				(diffs = diffs || []).push(diff);
-			}
-		} else if (typeof child === "string") {
-			if (typeof ret === "object" && ret.el.tag === Text) {
-				diffText(ret, child);
-			} else {
-				if (typeof ret === "object") {
-					isDropping = true;
-				}
-
-				ret = new Retainer<TNode, TScope>(
-					createElement(Text, {value: child}),
-					parent,
-				);
-			}
-		} else {
-			if (typeof ret === "object") {
-				isDropping = true;
-			}
-
-			ret = undefined;
-		}
-
-		if (ret && ret.index !== ni) {
-			isChanged = true;
-			setFlag(host, NeedsArrange);
-		} else if (ret && getFlag(ret, NeedsCommit)) {
-			isChanged = true;
-		}
-
-		newRetained[ni] = ret;
+	let version: Version | undefined;
+	if (parent.versions || (isChanged && !isInitial)) {
+		version = addVersion(parent);
 	}
 
-	// check for remaining retainers
-	for (; old; old = skipOld(old.fallback)) {
-		if (old.index >= oi && (old.el.props.key === undefined || !childrenByKey)) {
-			isDropping = true;
-		}
-	}
-
-	if (childrenByKey !== undefined && childrenByKey.size > 0) {
-		isDropping = true;
-	}
-
-	linkChildren(parent, newRetained, isDropping, !!diffs);
-	if (isChanged || isDropping || parent.versions || getFlag(parent, HasOld)) {
+	if (isChanged || version || getFlag(parent, HasOld)) {
 		setFlag(parent, NeedsCommit);
+	}
+
+	let diffs: Array<Promise<undefined>> | undefined;
+	try {
+		for (let child = parent.children; child; child = child.fallback) {
+			if (child.mask < 0) {
+				const diff = diffChild(adapter, root, host, ctx, scope, child);
+				if (diff) {
+					(diffs = diffs || []).push(diff);
+				}
+
+				if (getFlag(child, NeedsCommit)) {
+					setFlag(parent, NeedsCommit);
+				}
+			}
+		}
+	} catch (err) {
+		// The children were not all diffed, so they cannot be shown.
+		if (!version) {
+			parent.children = isInitial ? undefined : parent.children;
+		} else if (
+			parent.versions &&
+			parent.versions[parent.versions.length - 1] === version
+		) {
+			removeVersion(parent);
+		}
+
+		throw err;
+	}
+
+	if (!diffs) {
+		if (version) {
+			version.settled = true;
+		}
+
+		return finishDiff(parent, undefined, undefined);
+	}
+
+	const children: Array<Retainer<TNode, TScope>> = [];
+	if (isInitial && !version) {
+		addVersion(parent);
+		for (let child = parent.children; child; child = child.fallback) {
+			child.mask = -2;
+		}
+	}
+
+	for (let child = parent.children; child; child = child.fallback) {
+		if (child.mask < 0) {
+			children.push(child);
+		}
 	}
 
 	return finishDiff(
 		parent,
-		newRetained,
-		diffs ? Promise.all(diffs).then(() => undefined) : undefined,
+		children,
+		Promise.all(diffs).then(() => undefined),
 	);
+}
+
+/** @returns Whether children were added or dropped. */
+function matchOnlyChild<TNode, TScope>(
+	adapter: RenderAdapter<TNode, TScope, any, any>,
+	parent: Retainer<TNode, TScope>,
+	newChild: Children,
+): boolean {
+	const child = narrow(newChild);
+	const old = parent.children;
+	const newKey = typeof child === "object" ? child.props.key : undefined;
+	const ret = matchChild(
+		adapter,
+		parent,
+		old && old.el.props.key === newKey ? old : undefined,
+		child,
+		0,
+		undefined,
+	);
+	if (ret === old) {
+		return false;
+	} else if (old) {
+		old.mask = 1;
+		old.fallback = ret;
+		if (ret) {
+			ret.mask = -2;
+		}
+	} else {
+		parent.children = ret;
+	}
+
+	return true;
+}
+
+/**
+ * Matches the new children of a retainer with its old ones and links them. Old
+ * children which are dropped stay where they were until they are pruned.
+ *
+ * @returns Whether children were added or dropped.
+ */
+function matchChildren<TNode, TScope>(
+	adapter: RenderAdapter<TNode, TScope, any, any>,
+	host: Retainer<TNode, TScope>,
+	parent: Retainer<TNode, TScope>,
+	newChildren: ReadonlyArray<unknown>,
+): boolean {
+	// The bits of the new version and the ones above it.
+	const bits = parent.versions
+		? -1 << Math.min(parent.versions.length, 31)
+		: parent.children
+			? -2
+			: -1;
+	let isChanged = false;
+	// The last child which was linked, and the first old one after it.
+	let previous: Retainer<TNode, TScope> | undefined;
+	let old = parent.children;
+	for (let i = 0; i < newChildren.length; i++) {
+		while (old && (old.mask >= 0 || old.index < i)) {
+			previous = old;
+			old = old.fallback;
+		}
+
+		const child = narrow(newChildren[i] as Children);
+		const matched = old && old.index === i ? old : undefined;
+		if (
+			(matched && matched.el.props.key) !==
+			(typeof child === "object" ? child.props.key : undefined)
+		) {
+			return (
+				matchKeys(adapter, host, parent, newChildren, i, previous, bits) ||
+				isChanged
+			);
+		}
+
+		const ret = matchChild(adapter, parent, matched, child, i, undefined);
+		if (matched) {
+			// If the old child is replaced, it stays in front of the new one.
+			previous = old;
+			old = old!.fallback;
+		}
+
+		if (ret !== matched) {
+			isChanged = true;
+			if (matched) {
+				matched.mask &= ~bits;
+			}
+
+			if (ret) {
+				if (ret.mask < 0) {
+					ret.mask = bits;
+				} else {
+					ret.mask |= bits;
+					const previous1 = unlink(parent, ret);
+					if (previous === ret) {
+						previous = previous1;
+					} else if (old === ret) {
+						old = ret.fallback;
+					}
+
+					setFlag(host, NeedsArrange);
+				}
+
+				ret.index = i;
+				ret.fallback = old;
+				linkAfter(parent, previous, ret);
+				previous = ret;
+			}
+		}
+	}
+
+	for (; old; old = old.fallback) {
+		if (old.mask < 0 && old.index >= newChildren.length) {
+			old.mask &= ~bits;
+			isChanged = true;
+		}
+	}
+
+	return isChanged;
+}
+
+/**
+ * Unlinks a child which is reused from a version which is pending or shown.
+ *
+ * @returns The child which was in front of it.
+ */
+function unlink<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+	ret: Retainer<TNode, TScope>,
+): Retainer<TNode, TScope> | undefined {
+	let previous: Retainer<TNode, TScope> | undefined;
+	let child = parent.children;
+	while (child && child !== ret) {
+		previous = child;
+		child = child.fallback;
+	}
+
+	if (child) {
+		linkAfter(parent, previous, ret.fallback);
+	}
+
+	return previous;
+}
+
+function linkAfter<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+	previous: Retainer<TNode, TScope> | undefined,
+	ret: Retainer<TNode, TScope> | undefined,
+): void {
+	if (previous) {
+		previous.fallback = ret;
+	} else {
+		parent.children = ret;
+	}
+}
+
+/**
+ * Matches the rest of the new children by key, from the first one whose key is
+ * not that of the old child in its place.
+ *
+ * @param previous - The last child which was linked.
+ *
+ * @returns Whether children were added or dropped.
+ */
+function matchKeys<TNode, TScope>(
+	adapter: RenderAdapter<TNode, TScope, any, any>,
+	host: Retainer<TNode, TScope>,
+	parent: Retainer<TNode, TScope>,
+	newChildren: ReadonlyArray<unknown>,
+	start: number,
+	previous: Retainer<TNode, TScope> | undefined,
+	bits: number,
+): boolean {
+	const seenKeys = new Set<Key>();
+	let isLinked = false;
+	let old = parent.children;
+	if (previous) {
+		for (; old !== previous.fallback; old = old!.fallback) {
+			if (old!.mask < 0) {
+				isLinked = true;
+				if (old!.el.props.key !== undefined) {
+					seenKeys.add(old!.el.props.key);
+				}
+			}
+		}
+
+		if (!isLinked) {
+			old = parent.children;
+			previous = undefined;
+		}
+	}
+
+	// The remaining old children are linked again in the order of the new ones,
+	// so these are where they were.
+	const rest: Array<Retainer<TNode, TScope>> = [];
+	const indexes: Array<number> = [];
+	const childrenByKey = new Map<Key, Retainer<TNode, TScope>>();
+	for (; old; old = old.fallback) {
+		rest.push(old);
+		indexes.push(old.index);
+		if (old.mask < 0 && old.el.props.key !== undefined) {
+			childrenByKey.set(old.el.props.key, old);
+		}
+	}
+
+	let restStart = previous;
+	linkAfter(parent, previous, undefined);
+	let isChanged = false;
+	let ri = 0;
+	let oi = start;
+	const findNext = () => {
+		while (ri < rest.length && (rest[ri].mask >= 0 || indexes[ri] < oi)) {
+			ri++;
+		}
+
+		return indexes[ri] === oi ? rest[ri] : undefined;
+	};
+
+	for (let i = start; i < newChildren.length; i++) {
+		let child = narrow(newChildren[i] as Children);
+		let key = typeof child === "object" ? child.props.key : undefined;
+		if (key !== undefined && seenKeys.has(key)) {
+			console.error(
+				`Duplicate key found in <${getTagName(parent.el.tag)}>`,
+				key,
+			);
+			child = cloneElement(child as Element);
+			key = child.props.key = undefined;
+		}
+
+		let matched = findNext();
+		if (key === undefined) {
+			// Children without keys are matched in order.
+			while (matched && matched.el.props.key !== undefined) {
+				oi++;
+				matched = findNext();
+			}
+
+			oi++;
+		} else {
+			seenKeys.add(key);
+			if (matched && matched.el.props.key === key) {
+				oi++;
+			} else {
+				matched = childrenByKey.get(key);
+			}
+		}
+
+		const ret = matchChild(adapter, parent, matched, child, i, rest);
+		if (ret !== matched) {
+			isChanged = true;
+			if (matched) {
+				matched.mask &= ~bits;
+			}
+		}
+
+		if (!ret) {
+			continue;
+		}
+
+		if (ret.index !== i) {
+			ret.index = i;
+			setFlag(host, NeedsArrange);
+			setFlag(parent, NeedsCommit);
+		}
+
+		if (ret === matched) {
+			setFlag(ret, IsNext);
+		} else if (ret.mask < 0) {
+			ret.mask = bits;
+		} else {
+			ret.mask |= bits;
+			const ri1 = rest.indexOf(ret);
+			if (ri1 === -1) {
+				const previous1 = unlink(parent, ret);
+				previous = previous === ret ? previous1 : previous;
+				restStart = restStart === ret ? previous1 : restStart;
+			} else {
+				indexes[ri1] = -1;
+				setFlag(ret, IsNext);
+			}
+		}
+
+		ret.fallback = undefined;
+		linkAfter(parent, previous, ret);
+		previous = ret;
+	}
+
+	return linkRest(parent, restStart, rest, indexes, bits) || isChanged;
+}
+
+/**
+ * Links the old children which were not matched after the ones they followed.
+ *
+ * @param previous - The child in front of them.
+ *
+ * @returns Whether children were dropped.
+ */
+function linkRest<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+	previous: Retainer<TNode, TScope> | undefined,
+	rest: Array<Retainer<TNode, TScope>>,
+	indexes: Array<number>,
+	bits: number,
+): boolean {
+	let isDropping = false;
+	const first = rest.find((child) => getFlag(child, IsNext));
+	const isReplaced = !previous && !first;
+	for (let i = 0; i < rest.length; i++) {
+		const child = rest[i];
+		if (getFlag(child, IsNext)) {
+			setFlag(child, IsNext, false);
+			previous = child;
+			continue;
+		}
+
+		if (child.mask < 0) {
+			child.mask &= ~bits;
+			isDropping = true;
+		}
+
+		if (!previous || isReplaced) {
+			// None of the children in front of this one are left, so it goes before
+			// the next one, or before the one which took its place.
+			for (
+				let next = previous ? previous.fallback : parent.children;
+				next && (first ? next !== first : next.index < indexes[i]);
+				next = next.fallback
+			) {
+				previous = next;
+			}
+		}
+
+		child.fallback = previous ? previous.fallback : parent.children;
+		linkAfter(parent, previous, child);
+		previous = child;
+	}
+
+	return isDropping;
 }
 
 function getInflightDiff(
@@ -1916,19 +2020,6 @@ function getInflightDiff(
 	} else if (ret.pendingDiff) {
 		return ret.pendingDiff;
 	}
-}
-
-function createChildrenByKey<TNode, TScope>(
-	child: Retainer<TNode, TScope> | undefined,
-): Map<Key, Retainer<TNode, TScope>> {
-	const childrenByKey = new Map<Key, Retainer<TNode, TScope>>();
-	for (; child; child = skipOld(child.fallback)) {
-		if (child.el.props.key !== undefined) {
-			childrenByKey.set(child.el.props.key, child);
-		}
-	}
-
-	return childrenByKey;
 }
 
 function diffHost<TNode, TScope, TRoot extends TNode | undefined>(
