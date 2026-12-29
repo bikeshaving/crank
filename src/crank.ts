@@ -1320,7 +1320,10 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				ret = new Retainer<TNode, TScope>(child);
 			}
 
-			if (childCopied && getFlag(ret, DidCommit)) {
+			if (
+				childCopied &&
+				(getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight))
+			) {
 				// pass
 			} else if (child.tag === Raw || child.tag === Text) {
 				// pass
@@ -1558,7 +1561,10 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					ret = new Retainer<TNode, TScope>(child);
 				}
 
-				if (childCopied && getFlag(ret, DidCommit)) {
+				if (
+					childCopied &&
+					(getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight))
+				) {
 					// pass
 				} else if (child.tag === Raw || child.tag === Text) {
 					// pass
@@ -1678,8 +1684,11 @@ function getInflightDiff(
 ): Promise<undefined> | undefined {
 	// It is not enough to check pendingDiff because pendingDiff is the diff for
 	// children, but not the diff of an async component retainer's current run.
-	// For the latter we check ctx.inflight.
-	if (ret.ctx && ret.ctx.inflight) {
+	// For the latter we check ctx.enqueued, which has the latest props, and
+	// ctx.inflight.
+	if (ret.ctx && ret.ctx.enqueued) {
+		return ret.ctx.enqueued[1];
+	} else if (ret.ctx && ret.ctx.inflight) {
 		return ret.ctx.inflight[1];
 	} else if (ret.pendingDiff) {
 		return ret.pendingDiff;
