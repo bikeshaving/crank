@@ -395,7 +395,16 @@ function patchProp(
 		}
 		case "class":
 		case "className":
-			if (name === "className" && "class" in props) break;
+			if (name === "className" && "class" in props) {
+				if (props.class && value) {
+					console.error(
+						`Both "class" and "className" set in props for <${element.localName}>. Use one or the other.`,
+					);
+				}
+
+				break;
+			}
+
 			if (value === false) {
 				value = null;
 			}
@@ -901,7 +910,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 
 	patch({
 		tag,
-		tagName,
 		node,
 		props,
 		oldProps,
@@ -923,10 +931,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 	}): void {
 		if (node.nodeType !== ELEMENT_NODE) {
 			throw new TypeError(`Cannot patch node: ${String(node)}`);
-		} else if (props.class && props.className) {
-			console.error(
-				`Both "class" and "className" set in props for <${tagName}>. Use one or the other.`,
-			);
 		}
 
 		const element = node as Element;
@@ -935,7 +939,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		// First pass: iterate oldProps to handle removals
 		if (oldProps) {
 			for (let name in oldProps) {
-				if (name in props) continue;
+				if (props[name] !== undefined || name in props) continue;
 				patchProp(
 					element,
 					name,

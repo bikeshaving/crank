@@ -643,9 +643,20 @@ function getChildValues<TNode>(
 }
 
 function stripSpecialProps(props: Record<string, any>): Record<string, any> {
-	let _: unknown;
-	let result: Record<string, any>;
-	({key: _, ref: _, copy: _, hydrate: _, children: _, ...result} = props);
+	const result: Record<string, any> = {};
+	for (const name in props) {
+		switch (name) {
+			case "key":
+			case "ref":
+			case "copy":
+			case "hydrate":
+			case "children":
+				break;
+			default:
+				result[name] = props[name];
+		}
+	}
+
 	return result;
 }
 
