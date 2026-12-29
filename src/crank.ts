@@ -1454,6 +1454,110 @@ function replaceRetainer<TNode, TScope>(
 	return new Retainer<TNode, TScope>(child);
 }
 
+function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
+	root: TRoot | undefined,
+	host: Retainer<TNode, TScope>,
+	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
+	scope: TScope | undefined,
+	parent: Retainer<TNode, TScope>,
+	newChildren: Children,
+): Promise<undefined> | undefined {
+	let child = narrow(newChildren);
+	let ret = parent.children;
+	let isDropping = false;
+	let diff: Promise<undefined> | undefined;
+	if (typeof child === "object") {
+		let childCopied = false;
+		// Check key match
+		const oldKey = typeof ret === "object" ? ret.el.props.key : undefined;
+		const newKey = child.props.key;
+		if (oldKey !== newKey) {
+			if (typeof ret === "object") {
+				isDropping = true;
+			}
+			ret = undefined;
+		}
+
+		if (child.tag === Copy) {
+			childCopied = true;
+		} else if (
+			typeof ret === "object" &&
+			ret.el === child &&
+			getFlag(ret, DidCommit)
+		) {
+			childCopied = true;
+		} else {
+			if (ret && ret.el.tag === child.tag) {
+				ret.el = child;
+				if (child.props.copy && typeof child.props.copy !== "string") {
+					childCopied = true;
+				}
+			} else if (ret) {
+				ret = replaceRetainer(parent, ret, child, 0, []);
+				isDropping = true;
+			} else {
+				ret = new Retainer<TNode, TScope>(child);
+			}
+
+			if (childCopied && getFlag(ret, DidCommit)) {
+				// pass
+			} else if (child.tag === Raw || child.tag === Text) {
+				// pass
+			} else if (child.tag === Fragment) {
+				diff = diffChildren(
+					adapter,
+					root,
+					host,
+					ctx,
+					scope,
+					ret,
+					ret.el.props.children as Children,
+				);
+			} else if (typeof child.tag === "function") {
+				diff = diffComponent(adapter, root, host, ctx, scope, ret);
+			} else {
+				diff = diffHost(adapter, root, ctx, scope, ret);
+			}
+		}
+
+		if (typeof ret === "object") {
+			if (childCopied) {
+				setFlag(ret, IsCopied);
+				diff = getInflightDiff(ret);
+			} else {
+				setFlag(ret, IsCopied, false);
+			}
+		}
+	} else if (typeof child === "string") {
+		if (typeof ret === "object" && ret.el.tag === Text) {
+			ret.el.props.value = child;
+		} else {
+			if (typeof ret === "object") {
+				isDropping = true;
+			}
+
+			ret = new Retainer<TNode, TScope>(createElement(Text, {value: child}));
+		}
+	} else {
+		if (typeof ret === "object") {
+			isDropping = true;
+		}
+
+		ret = undefined;
+	}
+
+	const diff1 = isPromiseLike(diff) ? diff : undefined;
+	let version: Version | undefined;
+	if (diff1 || isDropping) {
+		version = linkChildren(parent, [ret], isDropping, false, !!diff1);
+	} else {
+		parent.children = ret;
+	}
+
+	return finishDiff(parent, version, diff1);
+}
+
 function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
 	root: TRoot | undefined,
@@ -1463,6 +1567,19 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	parent: Retainer<TNode, TScope>,
 	newChildren: Children,
 ): Promise<undefined> | undefined {
+	// Fast path for the common single non-keyed child case
+	if (
+		!Array.isArray(newChildren) &&
+		(typeof newChildren !== "object" ||
+			newChildren === null ||
+			typeof (newChildren as any)[Symbol.iterator] !== "function") &&
+		!parent.versions &&
+		!getFlag(parent, HasOld) &&
+		(!parent.children || (!parent.children.next && parent.children.index === 0))
+	) {
+		return diffChild(adapter, root, host, ctx, scope, parent, newChildren);
+	}
+
 	const newRetained: Array<Retainer<TNode, TScope> | undefined> = [];
 	const newChildren1 = arrayify(newChildren);
 	const diffs: Array<Promise<undefined> | undefined> = [];
