@@ -560,11 +560,20 @@ function isInVersion(ret: Retainer<unknown>, id: number): boolean {
 	return i % 2 === 1;
 }
 
+/** Checks whether a retainer has linked children which might be hidden. */
+function hasHidden(ret: Retainer<unknown>): boolean {
+	return ret.versions !== undefined || getFlag(ret, HasOld);
+}
+
 /** Skips the children which are not shown. */
 function skipHidden<TNode, TScope>(
 	parent: Retainer<TNode, TScope>,
 	child: Retainer<TNode, TScope> | undefined,
 ): Retainer<TNode, TScope> | undefined {
+	if (!hasHidden(parent)) {
+		return child;
+	}
+
 	const id = parent.versions ? parent.versions[0].id : Infinity;
 	while (
 		child &&
@@ -588,8 +597,13 @@ function isSamePlace(ret: Retainer<unknown>, ret1: Retainer<unknown>): boolean {
 
 /** Skips the children which are not in the latest version. */
 function skipOld<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
 	child: Retainer<TNode, TScope> | undefined,
 ): Retainer<TNode, TScope> | undefined {
+	if (!hasHidden(parent)) {
+		return child;
+	}
+
 	while (
 		child &&
 		(getFlag(child, IsLeaving) || !isInVersion(child, Infinity))
@@ -619,6 +633,12 @@ function getValue<TNode>(
 		if (index != null && ret.ctx) {
 			ret.ctx.index = index;
 		}
+
+		const child = ret.children;
+		if (child && !child.fallback && !hasHidden(ret)) {
+			return getValue(child, true, index);
+		}
+
 		return unwrap(getChildValues(ret, index));
 	}
 
@@ -644,20 +664,18 @@ function getChildValues<TNode>(
 		child;
 		child = skipHidden(ret, child.fallback)
 	) {
-		{
-			const value = getValue(child, true, currentIndex);
-			if (Array.isArray(value)) {
-				for (let j = 0; j < value.length; j++) {
-					values.push(value[j]);
-				}
-				if (currentIndex != null) {
-					currentIndex += value.length;
-				}
-			} else if (value) {
-				values.push(value);
-				if (currentIndex != null) {
-					currentIndex++;
-				}
+		const value = getValue(child, true, currentIndex);
+		if (Array.isArray(value)) {
+			for (let j = 0; j < value.length; j++) {
+				values.push(value[j]);
+			}
+			if (currentIndex != null) {
+				currentIndex += value.length;
+			}
+		} else if (value) {
+			values.push(value);
+			if (currentIndex != null) {
+				currentIndex++;
 			}
 		}
 	}
@@ -1577,8 +1595,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		(typeof newChildren !== "object" ||
 			newChildren === null ||
 			typeof (newChildren as any)[Symbol.iterator] !== "function") &&
-		!parent.versions &&
-		!getFlag(parent, HasOld) &&
+		!hasHidden(parent) &&
 		(!parent.children ||
 			(!parent.children.fallback && parent.children.index === 0))
 	) {
@@ -1592,12 +1609,12 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	let seenKeys: Set<Key> | undefined;
 	let isAsync = false;
 	let oi = 0;
-	let old = skipOld(parent.children);
+	let old = skipOld(parent, parent.children);
 	let isDropping = false;
 	let isMoving = false;
 	for (let ni = 0, newLength = newChildren1.length; ni < newLength; ni++) {
 		while (old && old.index < oi) {
-			old = skipOld(old.fallback);
+			old = skipOld(parent, old.fallback);
 		}
 
 		let ret = old && old.index === oi ? old : undefined;
@@ -1641,12 +1658,12 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				oi++;
 			} else {
 				isMoving = true;
-				childrenByKey = childrenByKey || createChildrenByKey(old);
+				childrenByKey = childrenByKey || createChildrenByKey(parent, old);
 				if (newKey === undefined) {
 					while (ret !== undefined && oldKey !== undefined) {
 						oi++;
 						while (old && old.index < oi) {
-							old = skipOld(old.fallback);
+							old = skipOld(parent, old.fallback);
 						}
 
 						ret = old && old.index === oi ? old : undefined;
@@ -1666,7 +1683,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 
 		if (ret && ret === old) {
-			old = skipOld(old.fallback);
+			old = skipOld(parent, old.fallback);
 		} else if (!ret && old) {
 			isMoving = true;
 		}
@@ -1753,7 +1770,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	}
 
 	// check for remaining retainers
-	for (; old; old = skipOld(old.fallback)) {
+	for (; old; old = skipOld(parent, old.fallback)) {
 		if (old.index >= oi && (old.el.props.key === undefined || !childrenByKey)) {
 			isDropping = true;
 		}
@@ -1784,10 +1801,11 @@ function getInflightDiff(
 }
 
 function createChildrenByKey<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
 	child: Retainer<TNode, TScope> | undefined,
 ): Map<Key, Retainer<TNode, TScope>> {
 	const childrenByKey = new Map<Key, Retainer<TNode, TScope>>();
-	for (; child; child = skipOld(child.fallback)) {
+	for (; child; child = skipOld(parent, child.fallback)) {
 		if (child.el.props.key !== undefined) {
 			childrenByKey.set(child.el.props.key, child);
 		}
