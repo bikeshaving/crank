@@ -512,6 +512,8 @@ class Retainer<TNode, TScope = unknown> {
 	// This is only assigned for host, text and raw elements.
 	declare value: ElementValue<TNode> | undefined;
 	declare scope: TScope | undefined;
+	/** The child nodes of a host element which were last arranged. */
+	declare arranged: ElementValue<TNode> | undefined;
 	// This is only assigned for host and raw elements.
 	declare oldProps: Record<string, any> | undefined;
 	declare pendingDiff: Promise<undefined> | undefined;
@@ -534,6 +536,7 @@ class Retainer<TNode, TScope = unknown> {
 		this.index = 0;
 		this.mask = -1;
 		this.value = undefined;
+		this.arranged = undefined;
 		this.oldProps = undefined;
 		this.pendingDiff = undefined;
 		this.onNextDiff = undefined;
@@ -902,6 +905,8 @@ export interface RenderAdapter<
 	 * @param data.props - The parent element's props
 	 * @param data.children - Array of child nodes in correct order
 	 * @param data.oldProps - Previous props (for reference)
+	 * @param data.isArranged - Whether the children are the same nodes in the same
+	 * order as in the last call, so there is nothing to move
 	 *
 	 * @example
 	 * ```typescript
@@ -924,6 +929,7 @@ export interface RenderAdapter<
 		oldProps: Record<string, any> | undefined;
 		scope: TScope | undefined;
 		root: TRoot | undefined;
+		isArranged: boolean;
 	}): void;
 
 	/**
@@ -2271,6 +2277,7 @@ function detach<TNode, TRoot extends TNode | undefined>(
 	root: TRoot | undefined,
 	ret: Retainer<TNode>,
 ): void {
+	host.arranged = undefined;
 	for (const node of wrap(getValue(ret))) {
 		adapter.remove({
 			node: node as TNode,
@@ -2330,6 +2337,27 @@ function commitRaw<TNode, TScope, TRoot extends TNode | undefined>(
 
 	ret.oldProps = stripSpecialProps(ret.el.props);
 	return ret.value;
+}
+
+/** Checks whether the child nodes of a host element are already in place. */
+function checkArranged<TNode>(
+	ret: Retainer<TNode>,
+	children: Array<TNode>,
+): boolean {
+	const arranged = ret.arranged;
+	if (!Array.isArray(arranged)) {
+		return children.length === 1 && children[0] === arranged;
+	} else if (children.length !== arranged.length) {
+		return false;
+	}
+
+	for (let i = 0; i < children.length; i++) {
+		if (children[i] !== arranged[i]) {
+			return false;
+		}
+	}
+
+	return true;
 }
 
 function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
@@ -2495,6 +2523,8 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 				: childHydrationNodes,
 		);
 
+		// The root of a portal can change.
+		const isArranged = tag !== Portal && checkArranged(ret, children);
 		adapter.arrange({
 			tag,
 			tagName: getTagName(tag),
@@ -2504,7 +2534,11 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			oldProps,
 			scope,
 			root,
+			isArranged,
 		});
+		if (!isArranged) {
+			ret.arranged = children.length > 1 ? children.slice() : children[0];
+		}
 	}
 
 	ret.oldProps = props;
@@ -2668,6 +2702,10 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					(ctx1) => ctx1[_ContextState].host === host,
 				);
 			}
+			if (!isNested) {
+				host.arranged = undefined;
+			}
+
 			adapter.remove({
 				node: ret.value as TNode,
 				parentNode: host.value as TNode,
@@ -4050,7 +4088,10 @@ function propagateComponent<TNode>(
 		children: hostChildren,
 		scope: host.scope,
 		root: ctx.root,
+		isArranged: false,
 	});
+	host.arranged =
+		hostChildren.length > 1 ? hostChildren.slice() : hostChildren[0];
 
 	flush(ctx.adapter, ctx.root, ctx);
 }

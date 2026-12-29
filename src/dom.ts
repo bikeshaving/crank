@@ -98,6 +98,19 @@ function isCustomProperty(element: Element, name: string): boolean {
 // Properties which have a state apart from their attribute.
 const STATEFUL_PROPS = new Set(["checked", "muted", "selected", "value"]);
 
+// Properties which users and browsers change, so they are always compared with
+// the DOM. Other props are skipped if they have the same value as before.
+const LIVE_PROPS = new Set([
+	...STATEFUL_PROPS,
+	"currentTime",
+	"indeterminate",
+	"open",
+	"playbackRate",
+	"scrollLeft",
+	"scrollTop",
+	"volume",
+]);
+
 // Properties which have no attribute, and whose default is not empty.
 const PROPERTY_DEFAULTS: Record<string, unknown> = {
 	defaultPlaybackRate: 1,
@@ -937,8 +950,13 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		const isSVG = xmlns === SVG_NAMESPACE || tag === "foreignObject";
 		const isMathML = xmlns === MATHML_NAMESPACE;
 		// First pass: iterate oldProps to handle removals
+		let isUnsetting = false;
 		if (oldProps) {
 			for (let name in oldProps) {
+				if (props[name] == null && oldProps[name] != null) {
+					isUnsetting = true;
+				}
+
 				if (props[name] !== undefined || name in props) continue;
 				patchProp(
 					element,
@@ -956,10 +974,24 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		}
 		// Second pass: iterate props to handle additions and updates
 		for (let name in props) {
+			const value = props[name];
+			if (
+				oldProps &&
+				value === oldProps[name] &&
+				// Objects might have been mutated.
+				(typeof value !== "object" || value === null) &&
+				// Another prop might have set the same attribute.
+				!isUnsetting &&
+				!LIVE_PROPS.has(name) &&
+				!name.startsWith("prop:")
+			) {
+				continue;
+			}
+
 			patchProp(
 				element,
 				name,
-				props[name],
+				value,
 				oldProps ? oldProps[name] : undefined,
 				props,
 				isSVG,
@@ -976,11 +1008,15 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		node,
 		props,
 		children,
+		oldProps,
+		isArranged,
 	}: {
 		tag: string | symbol;
 		node: Node;
 		props: Record<string, any>;
 		children: Array<Node>;
+		oldProps: Record<string, any> | undefined;
+		isArranged: boolean;
 		root: Node | undefined;
 	}): void {
 		if (tag === Portal && (node == null || typeof node.nodeType !== "number")) {
@@ -989,7 +1025,10 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			);
 		}
 
-		if (!hasInnerHTML(props)) {
+		if (
+			!hasInnerHTML(props) &&
+			(!isArranged || (oldProps && hasInnerHTML(oldProps)))
+		) {
 			let oldChild = node.firstChild;
 			for (let i = 0; i < children.length; i++) {
 				const newChild = children[i];
