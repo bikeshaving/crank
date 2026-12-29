@@ -333,6 +333,10 @@ export function removeEventTargetDelegates<T extends CustomEventTarget>(
 export function clearEventListeners(target: CustomEventTarget): void {
 	const listeners = target[_listeners];
 	const delegates = target[_delegates];
+	if (!listeners.length && !delegates.size) {
+		return;
+	}
+
 	for (let i = 0; i < listeners.length; i++) {
 		const record = listeners[i];
 		for (const delegate of delegates) {

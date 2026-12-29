@@ -2703,9 +2703,12 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			adapter.finalize(ret.value as TRoot);
 		}
 	} else {
-		unmountChildren(adapter, ret, ctx, root, ret, true);
+		if (ret.children) {
+			unmountChildren(adapter, ret, ctx, root, ret, true);
+		}
+
 		if (getFlag(ret, DidCommit)) {
-			if (ctx) {
+			if (ctx && ctx.host === host) {
 				// Remove the value from every context which shares the same host.
 				removeEventTargetDelegates(
 					ctx.ctx,
@@ -2713,6 +2716,7 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					(ctx1) => ctx1[_ContextState].host === host,
 				);
 			}
+
 			if (!isNested) {
 				host.arranged = undefined;
 			}
