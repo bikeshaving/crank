@@ -667,6 +667,42 @@ describe("races", () => {
 			await tick();
 			expect(document.body.innerHTML).toBe("<p>3</p>");
 		});
+		test("same element in an async component which renders again", async () => {
+			const wait = (ms: number) =>
+				new Promise((resolve) => setTimeout(resolve, ms));
+			async function Component({ms, children}: any) {
+				await wait(ms);
+				return children;
+			}
+
+			const render = (title: string, el: Element) =>
+				renderer.render(
+					<div title={title}>
+						<Component ms={45}>
+							<Component ms={85} />
+							{el}
+						</Component>
+					</div>,
+					document.body,
+				);
+			const child = (text: string) => (
+				<Component ms={60}>
+					<p class={text} />
+				</Component>
+			);
+			render("1", child("1"));
+			const el = child("2");
+			render("2", el);
+			await wait(80);
+			render("3", el);
+			await wait(45);
+			await render("4", el);
+			await wait(100);
+			expect(document.body.innerHTML).toBe(
+				'<div title="4"><p class="2"></p></div>',
+			);
+		});
+
 		test("Copy element", async () => {
 			await renderer.render(
 				<main>

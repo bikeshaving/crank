@@ -1037,4 +1037,68 @@ describe("keys", () => {
 			nodes = nodes1;
 		}
 	});
+
+	test("a component renders the list it is in", () => {
+		let rerender: (() => void) | undefined;
+		const log: Array<string> = [];
+		function Rerender() {
+			const rerender1 = rerender;
+			rerender = undefined;
+			rerender1?.();
+			return <b />;
+		}
+
+		function* Child(this: Context, {id}: {id: number}) {
+			log.push(`mount ${id}`);
+			this.cleanup(() => log.push(`unmount ${id}`));
+			for ({id} of this) {
+				yield <i>{id}</i>;
+			}
+		}
+
+		const render = (ids: Array<number>) =>
+			renderer.render(
+				<div>
+					{ids.map((id) =>
+						id ? <Child key={id} id={id} /> : <Rerender key={id} />,
+					)}
+				</div>,
+				document.body,
+			);
+		for (const nested of [
+			[0, 1, 2],
+			[2, 1, 0],
+			[0, 1, 2, 3],
+		]) {
+			render([0, 1, 2]);
+			rerender = () => render(nested);
+			render([0, 1, 2]);
+			expect(document.body.innerHTML).toBe(
+				"<div><b></b><i>1</i><i>2</i></div>",
+			);
+		}
+
+		render([]);
+		expect(log.filter((entry) => entry.startsWith("mount")).length).toBe(
+			log.filter((entry) => entry.startsWith("unmount")).length,
+		);
+	});
+
+	test("removing a keyed child keeps the children after it", () => {
+		const render = (children: Array<any>) => {
+			renderer.render(<div>{children}</div>, document.body);
+			return Array.from(document.body.firstChild!.childNodes);
+		};
+		const [, b, text, c] = render([
+			<i key="a" />,
+			<i key="b" />,
+			"text",
+			<i key="c" />,
+		]);
+		const nodes = render([<i key="b" />, "text", <i key="c" />, <i key="a" />]);
+		expect(nodes[0] === b && nodes[1] === text && nodes[2] === c).toBe(true);
+		const nodes1 = render([<i key="b" />, "text", <i key="a" />]);
+		expect(nodes1[0] === b && nodes1[1] === text).toBe(true);
+		expect(nodes1[2] === nodes[3]).toBe(true);
+	});
 });
