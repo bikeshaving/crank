@@ -480,6 +480,18 @@ const IsSchedulingRefresh = 1 << 9;
  */
 const IsSupersededByRefresh = 1 << 10;
 
+/**
+ * What a commit which is following a diff rejects with when it stops: part of
+ * the diff failed, or part of the tree was diffed again under it. renderRoot()
+ * commits the tree when the diff as a whole settles instead.
+ */
+const ABANDONED = new Error("Commit abandoned");
+ABANDONED.name = "AbortError";
+
+function abandon(): never {
+	throw ABANDONED;
+}
+
 function getFlag(target: {f: number}, flag: number): boolean {
 	return !!(target.f & flag);
 }
@@ -530,7 +542,8 @@ class Retainer<TNode, TScope = unknown> {
 	declare oldProps: Record<string, any> | undefined;
 	declare pendingDiff: Promise<undefined> | undefined;
 	// A pendingDiff resolver. The argument is only used for thenable adoption,
-	// and one call site resolves with an array of diffs.
+	// and one call site resolves with an array of diffs. It is only defined
+	// while pendingDiff is pending. See isDiffing().
 	declare onNextDiff: ((diff: unknown) => void) | undefined;
 	/**
 	 * Set while the children which are shown are not the latest children. The
@@ -559,6 +572,27 @@ class Retainer<TNode, TScope = unknown> {
 interface Version {
 	/** Whether the diff which created the version has settled. */
 	settled: boolean;
+}
+
+/** Whether the latest diff of a retainer's children is still pending. */
+function isDiffing(ret: Retainer<unknown>): boolean {
+	return ret.onNextDiff !== undefined;
+}
+
+/**
+ * Finds what a commit which is following a diff has to wait for before it
+ * can commit a child, if anything.
+ */
+function getWait(ret: Retainer<unknown>): Promise<unknown> | undefined {
+	const tag = ret.el.tag;
+	if (typeof tag === "function") {
+		// Defined if the component has not produced the children it was asked for.
+		return ret.ctx!.ready;
+	} else if (tag !== Fragment && getFlag(ret, DidCommit) && isDiffing(ret)) {
+		// The nodes of this host may be live. Updates to live nodes are atomic, so
+		// nothing under the host is committed until everything under it has diffed.
+		return ret.pendingDiff;
+	}
 }
 
 /** The promises of children which are shown until their cleanup has settled. */
@@ -598,6 +632,10 @@ function getValue<TNode>(
 		}
 
 		return unwrap(getChildValues(ret));
+	} else if (!getFlag(ret, DidCommit)) {
+		// The node of a host is created before its children are committed, and
+		// its children can take a while. It is not a value until it is done.
+		return;
 	}
 
 	return ret.value;
@@ -1015,6 +1053,41 @@ export interface RenderAdapter<
 	 * ```
 	 */
 	finalize(root: TRoot): void;
+
+	/**
+	 * Called when the first commit of a component starts, and before each
+	 * later commit.
+	 *
+	 * Only needed by renderers which write output as nodes are committed, and
+	 * cannot change what they have written.
+	 *
+	 * @param root - The root container
+	 * @returns An object which tracks the output of the component, or nothing
+	 * if nodes under the root can always be changed.
+	 */
+	output?(root: TRoot | undefined): ComponentOutput<TNode> | undefined;
+}
+
+/**
+ * The output of a component which is written as it is committed.
+ */
+export interface ComponentOutput<TNode> {
+	/** Whether any of the output has been written. */
+	readonly started: boolean;
+
+	/**
+	 * Stops writing nodes under the root as they are committed.
+	 *
+	 * @returns A value to pass to resume().
+	 */
+	pause(): unknown;
+	resume(paused: unknown): void;
+
+	/**
+	 * Replaces the output of the component, if it can still be replaced. The
+	 * output has to be the last thing which was written.
+	 */
+	replace(value: Promise<ElementValue<TNode>> | ElementValue<TNode>): void;
 }
 
 const defaultAdapter: RenderAdapter<any, any, any, any> = {
@@ -1082,9 +1155,19 @@ export class Renderer<
 		bridge?: Context | undefined,
 	): Promise<TResult> | TResult {
 		const ret = getRootRetainer(this, bridge, {children, root});
-		return renderRoot(this.adapter, root, ret, children) as
+		const result = renderRoot(this.adapter, root, ret, children) as
 			| Promise<TResult>
 			| TResult;
+		if (isPromiseLike(result) && (typeof root !== "object" || root === null)) {
+			// A render without a root cannot be rendered again, so what it mounted
+			// is unmounted if it fails.
+			return result.catch((err) => {
+				unmount(this.adapter, ret, ret.ctx, root, ret, false);
+				throw err;
+			});
+		}
+
+		return result;
 	}
 
 	hydrate(
@@ -1166,7 +1249,6 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	ret: Retainer<TNode, TScope>,
 	children: Children,
 ): Promise<TResult> | TResult {
-	const commitLabel = "commit (" + getTagName(ret.el.tag) + ")";
 	markStart("diff");
 	const diff = diffChildren(
 		adapter,
@@ -1177,41 +1259,63 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		ret,
 		children,
 	);
+	measureMark("diff");
 
 	const schedulePromises: Array<PromiseLike<unknown>> = [];
-	if (isPromiseLike(diff)) {
-		return diff.then(() => {
-			measureMark("diff");
-			markStart(commitLabel);
-			commit(
-				adapter,
-				ret,
-				ret,
-				ret.ctx,
-				ret.scope,
-				root,
-				schedulePromises,
-				undefined,
-			);
-			measureMark(commitLabel);
-			if (schedulePromises.length > 0) {
-				return Promise.all(schedulePromises).then(() => {
-					if (typeof root !== "object" || root === null) {
-						unmount(adapter, ret, ret.ctx, root, ret, false);
-					}
-					return adapter.read(unwrap(getChildValues(ret)));
-				});
-			}
-
-			if (typeof root !== "object" || root === null) {
-				unmount(adapter, ret, ret.ctx, root, ret, false);
-			}
-			return adapter.read(unwrap(getChildValues(ret)));
-		});
+	if (!isPromiseLike(diff)) {
+		return commitRoot(adapter, root, ret, schedulePromises);
+	} else if (getFlag(ret, DidCommit) || ret.el.props.hydrate) {
+		// The root has already been committed, or is being hydrated, so its
+		// nodes may be live. Updates to live nodes are atomic: nothing is
+		// committed until everything has diffed.
+		return diff.then(() => commitRoot(adapter, root, ret, schedulePromises));
 	}
 
-	measureMark("diff");
-	markStart(commitLabel);
+	// The commit starts as soon as the diff has fanned out, and follows it in
+	// document order. If the diff fails, the render fails with it.
+	markStart("commit (" + getTagName(ret.el.tag) + ")");
+	const committed = Promise.resolve(
+		commit(
+			adapter,
+			ret,
+			ret,
+			ret.ctx,
+			ret.scope,
+			root,
+			schedulePromises,
+			undefined,
+			true,
+		),
+	);
+	committed.catch(NOOP);
+	// The commit could follow the diff only so long as nothing it covers was
+	// diffed again, by a later render into the same root or by a component
+	// refreshing itself. Otherwise we commit the tree as it is now that the
+	// diff has settled. A render which a later render has replaced does not
+	// wait for its commit to notice.
+	return diff
+		.then(() => (ret.pendingDiff === diff ? committed : abandon()))
+		.then(
+			() => {
+				return finishRoot(adapter, root, ret, schedulePromises);
+			},
+			(err) => {
+				if (err !== ABANDONED) {
+					throw err;
+				}
+
+				return commitRoot(adapter, root, ret, schedulePromises);
+			},
+		);
+}
+
+function commitRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
+	root: TRoot | undefined,
+	ret: Retainer<TNode, TScope>,
+	schedulePromises: Array<PromiseLike<unknown>>,
+): Promise<TResult> | TResult {
+	markStart("commit (" + getTagName(ret.el.tag) + ")");
 	commit(
 		adapter,
 		ret,
@@ -1221,8 +1325,18 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		root,
 		schedulePromises,
 		undefined,
+		false,
 	);
-	measureMark(commitLabel);
+	return finishRoot(adapter, root, ret, schedulePromises);
+}
+
+function finishRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
+	root: TRoot | undefined,
+	ret: Retainer<TNode, TScope>,
+	schedulePromises: Array<PromiseLike<unknown>>,
+): Promise<TResult> | TResult {
+	measureMark("commit (" + getTagName(ret.el.tag) + ")");
 	if (schedulePromises.length > 0) {
 		return Promise.all(schedulePromises).then(() => {
 			if (typeof root !== "object" || root === null) {
@@ -1303,8 +1417,12 @@ interface MovedChildren {
 /**
  * Goes back to the children before the latest version, whose diff has thrown.
  */
-function removeVersion(
-	parent: Retainer<unknown>,
+function removeVersion<TNode, TScope, TRoot extends TNode | undefined>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, any>,
+	host: Retainer<TNode, TScope>,
+	ctx: ContextState<TNode, TScope, TRoot, any> | undefined,
+	root: TRoot | undefined,
+	parent: Retainer<TNode, TScope>,
 	moved: MovedChildren | undefined,
 ): void {
 	if (moved) {
@@ -1325,15 +1443,16 @@ function removeVersion(
 		parent.versions = undefined;
 	}
 
-	let previous: Retainer<unknown> | undefined;
-	for (let child = parent.children; child; child = child.fallback) {
+	let previous: Retainer<TNode, TScope> | undefined;
+	let next: Retainer<TNode, TScope> | undefined;
+	for (let child = parent.children; child; child = next) {
+		next = child.fallback;
 		child.mask = child.mask & latest ? child.mask | bits : child.mask & ~bits;
 		if (child.mask || getFlag(child, IsHeld)) {
 			previous = child;
-		} else if (previous) {
-			previous.fallback = child.fallback;
 		} else {
-			parent.children = child.fallback;
+			linkAfter(parent, previous, next);
+			unmount(adapter, host, ctx, root, child, false);
 		}
 	}
 }
@@ -1358,6 +1477,10 @@ function finishDiff<TNode, TScope>(
 	const diff1 = (parent.pendingDiff = safeRace([
 		diff.finally(() => {
 			setFlag(parent, DidDiff);
+			if (parent.onNextDiff === onNextDiff) {
+				parent.onNextDiff = undefined;
+			}
+
 			if (children) {
 				settleVersions(parent, children);
 			}
@@ -1643,14 +1766,25 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			}
 		}
 	} catch (err) {
+		// Nothing is going to wait for the diffs which have started.
+		if (diffs) {
+			diffs.forEach((diff) => diff.catch(NOOP));
+		}
+
 		// The children were not all diffed, so they cannot be shown.
 		if (!version) {
-			parent.children = isInitial ? undefined : parent.children;
+			if (isInitial) {
+				const children = parent.children;
+				parent.children = undefined;
+				for (let child = children; child; child = child.fallback) {
+					unmount(adapter, host, ctx, root, child, false);
+				}
+			}
 		} else if (
 			parent.versions &&
 			parent.versions[parent.versions.length - 1] === version
 		) {
-			removeVersion(parent, moved);
+			removeVersion(adapter, host, ctx, root, parent, moved);
 		}
 
 		throw err;
@@ -2083,6 +2217,14 @@ function diffHost<TNode, TScope, TRoot extends TNode | undefined>(
 	);
 }
 
+/**
+ * Commits an element.
+ *
+ * @param following - Whether the commit follows the diff in document order.
+ * When it does, it commits what is ready, waits wherever the diff is still
+ * pending, and returns a promise if it had to wait. Otherwise the commit is
+ * synchronous.
+ */
 function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
 	host: Retainer<TNode, TScope>,
@@ -2092,7 +2234,8 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	root: TRoot | undefined,
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes: Array<TNode> | undefined,
-): ElementValue<TNode> {
+	following = false,
+): Promise<ElementValue<TNode>> | ElementValue<TNode> {
 	if (getFlag(ret, DidCommit) && !getFlag(ret, NeedsCommit)) {
 		return getValue(ret);
 	}
@@ -2119,7 +2262,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	}
 
-	let value: ElementValue<TNode>;
+	let value: Promise<ElementValue<TNode>> | ElementValue<TNode>;
 	let skippedHydrationNodes: Array<TNode> | undefined;
 	if (
 		hydrationNodes &&
@@ -2132,7 +2275,14 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	}
 
 	if (typeof tag === "function") {
-		value = commitComponent(ret.ctx!, schedulePromises, hydrationNodes);
+		value = commitComponent(
+			ret.ctx!,
+			schedulePromises,
+			hydrationNodes,
+			undefined,
+			undefined,
+			following,
+		);
 	} else {
 		if (tag === Fragment) {
 			value = commitChildren(
@@ -2144,6 +2294,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				ret,
 				schedulePromises,
 				hydrationNodes,
+				following,
 			);
 		} else if (tag === Text) {
 			value = commitText(
@@ -2165,10 +2316,35 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				root,
 				schedulePromises,
 				hydrationNodes,
+				following,
 			);
 		}
 	}
 
+	if (isPromiseLike(value)) {
+		return (value as Promise<ElementValue<TNode>>).then((value) =>
+			commitEnd(adapter, host, ret, value, skippedHydrationNodes),
+		);
+	}
+
+	return commitEnd(
+		adapter,
+		host,
+		ret,
+		value as ElementValue<TNode>,
+		skippedHydrationNodes,
+	);
+}
+
+function commitEnd<TNode, TScope>(
+	adapter: RenderAdapter<TNode, TScope, any, any>,
+	host: Retainer<TNode, TScope>,
+	ret: Retainer<TNode, TScope>,
+	value: ElementValue<TNode>,
+	skippedHydrationNodes: Array<TNode> | undefined,
+): ElementValue<TNode> {
+	const {el} = ret;
+	const {tag} = el;
 	if (skippedHydrationNodes) {
 		skippedHydrationNodes.splice(
 			0,
@@ -2197,6 +2373,104 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	return value;
 }
 
+/**
+ * Commits the children of a retainer while they are still diffing. Everything
+ * before the child has been committed.
+ */
+function followChildren<
+	TNode,
+	TScope,
+	TRoot extends TNode | undefined,
+	TResult,
+>(
+	adapter: RenderAdapter<TNode, unknown, TRoot, TResult>,
+	host: Retainer<TNode, TScope>,
+	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
+	scope: TScope | undefined,
+	root: TRoot | undefined,
+	parent: Retainer<TNode, TScope>,
+	schedulePromises: Array<PromiseLike<unknown>>,
+	hydrationNodes: Array<TNode> | undefined,
+	diff: Promise<undefined>,
+	child: Retainer<TNode, TScope> | undefined,
+): Promise<Array<TNode>> {
+	if (parent.pendingDiff !== diff || getFlag(parent, IsUnmounted)) {
+		// The parent was diffed again or unmounted while the commit was waiting.
+		return Promise.reject(ABANDONED);
+	}
+
+	const follow = (child: Retainer<TNode, TScope> | undefined) =>
+		followChildren(
+			adapter,
+			host,
+			ctx,
+			scope,
+			root,
+			parent,
+			schedulePromises,
+			hydrationNodes,
+			diff,
+			child,
+		);
+	for (; child; child = child.fallback) {
+		if (child.mask >= 0) {
+			continue;
+		}
+
+		const child1 = child;
+		const wait = getWait(child);
+		if (wait) {
+			// It never waits for longer than the diff of the parent.
+			return safeRace([wait, diff]).then(() => follow(child1), abandon);
+		}
+
+		const value = commit(
+			adapter,
+			host,
+			child,
+			ctx,
+			scope,
+			root,
+			schedulePromises,
+			hydrationNodes,
+			// A component in a for await...of loop diffs its children whenever it
+			// yields and commits itself, so its diff is not one to follow.
+			isDiffing(child) && !(child.ctx && child.ctx.pull),
+		);
+		if (isPromiseLike(value)) {
+			return (value as Promise<unknown>).then(() => follow(child1.fallback));
+		}
+	}
+
+	// The children are only shown when the diff has settled. They have been
+	// committed, so all that is left is to collect their nodes.
+	return diff.then(
+		() =>
+			parent.pendingDiff === diff
+				? commitChildren(
+						adapter,
+						host,
+						ctx,
+						scope,
+						root,
+						parent,
+						schedulePromises,
+						hydrationNodes,
+						false,
+						true,
+					)
+				: abandon(),
+		abandon,
+	);
+}
+
+/**
+ * Commits the children of a retainer.
+ *
+ * @param following - See commit().
+ * @param isCommitted - Whether the children have been committed by a commit
+ * which followed the diff, so that their nodes only have to be collected.
+ */
 function commitChildren<
 	TNode,
 	TScope,
@@ -2211,11 +2485,28 @@ function commitChildren<
 	parent: Retainer<TNode, TScope>,
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes: Array<TNode> | undefined,
-): Array<TNode> {
+	following = false,
+	isCommitted = false,
+): Promise<Array<TNode>> | Array<TNode> {
+	if (following && isDiffing(parent)) {
+		return followChildren(
+			adapter,
+			host,
+			ctx,
+			scope,
+			root,
+			parent,
+			schedulePromises,
+			hydrationNodes,
+			parent.pendingDiff!,
+			parent.children,
+		);
+	}
+
 	let values: Array<TNode> = [];
 	// A newer diff, or a child which is not done, might still have to be
 	// committed.
-	let needsCommit = !!parent.pendingDiff;
+	let needsCommit = isDiffing(parent);
 	// Whether the children which are shown might not be the shown version.
 	let hasOld = false;
 	const isDropped = dropVersions(parent);
@@ -2227,8 +2518,11 @@ function commitChildren<
 
 		const wasScheduling = getFlag(child, IsScheduling);
 		let value: ElementValue<TNode>;
-		// This commits a component which is mounting when it is done scheduling.
-		if (!wasScheduling || child.ctx!.schedule) {
+		if (isCommitted && getFlag(child, DidCommit)) {
+			// If a component has rendered again since, it commits itself.
+			value = getValue(child, true);
+		} else if (!wasScheduling || child.ctx!.schedule) {
+			// This commits a component which is mounting when it is done scheduling.
 			value = commit(
 				adapter,
 				host,
@@ -2238,7 +2532,7 @@ function commitChildren<
 				root,
 				schedulePromises,
 				hydrationNodes,
-			);
+			) as ElementValue<TNode>;
 		}
 
 		if (getFlag(child, IsScheduling) && child.ctx!.schedule) {
@@ -2253,7 +2547,7 @@ function commitChildren<
 				root,
 				parent,
 				child,
-				wasScheduling ? schedulePromises : undefined,
+				wasScheduling && !isCommitted ? schedulePromises : undefined,
 			);
 		}
 
@@ -2588,7 +2882,8 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	root: TRoot | undefined,
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes: Array<TNode> | undefined,
-): ElementValue<TNode> {
+	following = false,
+): Promise<ElementValue<TNode>> | ElementValue<TNode> {
 	const tag = ret.el.tag as string | symbol;
 	const tagName = getTagName(tag);
 	const oldProps = ret.oldProps;
@@ -2727,30 +3022,56 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 		});
 	}
 
-	if (!copyChildren) {
-		const children = commitChildren(
-			adapter,
-			ret,
-			ctx,
-			scope,
-			tag === Portal ? (node as TRoot) : root,
-			ret,
-			schedulePromises,
-			hydrationMetaProp && !hydrationMetaProp.includes("children")
-				? undefined
-				: childHydrationNodes,
+	const children = copyChildren
+		? undefined
+		: commitChildren(
+				adapter,
+				ret,
+				ctx,
+				scope,
+				tag === Portal ? (node as TRoot) : root,
+				ret,
+				schedulePromises,
+				hydrationMetaProp && !hydrationMetaProp.includes("children")
+					? undefined
+					: childHydrationNodes,
+				following,
+			);
+	if (isPromiseLike(children)) {
+		return (children as Promise<Array<TNode>>).then((children) =>
+			commitHostEnd(adapter, ret, props, root, children),
 		);
+	}
 
+	return commitHostEnd(
+		adapter,
+		ret,
+		props,
+		root,
+		children as Array<TNode> | undefined,
+	);
+}
+
+function commitHostEnd<TNode, TScope, TRoot extends TNode | undefined>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, unknown>,
+	ret: Retainer<TNode, TScope>,
+	props: Record<string, any>,
+	root: TRoot | undefined,
+	children: Array<TNode> | undefined,
+): ElementValue<TNode> {
+	const tag = ret.el.tag as string | symbol;
+	const node = ret.value as TNode;
+	if (children) {
 		// The root of a portal can change.
 		const isArranged = tag !== Portal && !getFlag(ret, NeedsArrange);
 		adapter.arrange({
 			tag,
-			tagName,
-			node: node,
+			tagName: getTagName(tag),
+			node,
 			props,
 			children,
-			oldProps,
-			scope,
+			oldProps: ret.oldProps,
+			scope: ret.scope,
 			root,
 			isArranged,
 		});
@@ -3082,6 +3403,15 @@ class ContextState<
 	declare inflight: [Promise<undefined>, Promise<undefined>] | undefined;
 	declare enqueued: [Promise<undefined>, Promise<undefined>] | undefined;
 
+	/**
+	 * A promise which is defined while the component has been asked for
+	 * children it has not produced. It settles when the children have been
+	 * diffed, as opposed to when they have finished diffing, or when something
+	 * else has to be waited for first, in which case it is defined again. It
+	 * rejects when the component fails. See setReady().
+	 */
+	declare ready: Promise<unknown> | undefined;
+
 	declare pull: PullController | undefined;
 
 	// The onPropsProvided callback is set when a component requests props via
@@ -3094,6 +3424,9 @@ class ContextState<
 	declare onPropsRequested: (() => unknown) | undefined;
 
 	declare schedule: ScheduleController | undefined;
+
+	/** Defined during the first commit, if the adapter tracks output. */
+	declare output: ComponentOutput<TNode> | undefined;
 
 	constructor(
 		adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
@@ -3117,6 +3450,7 @@ class ContextState<
 		this.iterator = undefined;
 		this.inflight = undefined;
 		this.enqueued = undefined;
+		this.ready = undefined;
 
 		this.onPropsProvided = undefined;
 		this.onPropsRequested = undefined;
@@ -3296,7 +3630,12 @@ export class Context<
 		const commit = (old?: ArrangedNodes<unknown>) =>
 			isChanged && ctx.parent && isWaiting(ctx.parent)
 				? getValue(ctx.ret)
-				: commitComponent(ctx, schedulePromises, undefined, old);
+				: (commitComponent(
+						ctx,
+						schedulePromises,
+						undefined,
+						old,
+					) as ElementValue<unknown>);
 		try {
 			setFlag(ctx, IsRefreshing);
 			if (ctx.inflight) {
@@ -3316,6 +3655,10 @@ export class Context<
 			if (isPromiseLike(diff)) {
 				return diff
 					.then(() => {
+						if (isAwaitingCommit(ctx)) {
+							return ctx.adapter.read(getValue(ctx.ret));
+						}
+
 						markStart(commitLabel);
 						const value = commit();
 						measureMark(commitLabel);
@@ -3353,6 +3696,10 @@ export class Context<
 						return ctx.adapter.read(getValue(ctx.ret));
 					})
 					.finally(() => setFlag(ctx, IsRefreshing, false));
+			}
+
+			if (isAwaitingCommit(ctx)) {
+				return ctx.adapter.read(getValue(ctx.ret));
 			}
 
 			markStart(commitLabel);
@@ -3524,6 +3871,19 @@ export class Context<
 	}
 }
 
+/**
+ * Whether a component has never been committed and its parent's commit has
+ * not reached it. A component in this state does not commit itself when it
+ * refreshes, so that nothing is committed ahead of what comes before it.
+ */
+function isAwaitingCommit(ctx: ContextState): boolean {
+	return (
+		getFlag(ctx, IsUpdating) &&
+		!getFlag(ctx.ret, DidCommit) &&
+		!getFlag(ctx.ret, IsScheduling)
+	);
+}
+
 function diffComponent<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
 	root: TRoot | undefined,
@@ -3541,9 +3901,12 @@ function diffComponent<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			);
 			return;
 		} else if (ctx.schedule && getFlag(ret, IsScheduling)) {
-			return ctx.schedule.promise.then(() => {
+			const diff = ctx.schedule.promise.then(() => {
 				return diffComponent(adapter, root, host, parent, scope, ret);
 			});
+			// The component is diffed again by the time this settles.
+			setReady(ctx, ctx.schedule.promise);
+			return diff;
 		}
 	} else {
 		ctx = ret.ctx = new ContextState(adapter, root, host, parent, scope, ret);
@@ -3559,6 +3922,13 @@ function diffComponentChildren<TNode, TResult>(
 	isYield: boolean,
 ): Promise<undefined> | undefined {
 	if (getFlag(ctx.ret, IsUnmounted) || getFlag(ctx, IsErrored)) {
+		return;
+	} else if (
+		ctx.output &&
+		ctx.output.started &&
+		!getFlag(ctx.ret, IsScheduling)
+	) {
+		// Part of the component has been written, and the rest has to match it.
 		return;
 	} else if (children === undefined) {
 		console.error(
@@ -3595,6 +3965,46 @@ function diffComponentChildren<TNode, TResult>(
 	return diff;
 }
 
+/**
+ * Sets ContextState.ready, and clears it when it settles.
+ *
+ * A commit which is waiting for the component reads ready again when the
+ * promise settles, so anything which is going to replace it has to be
+ * registered on the same promise before this is called.
+ */
+function setReady(ctx: ContextState, ready: Promise<unknown>): void {
+	ctx.ready = ready;
+	ready
+		.finally(() => {
+			if (ctx.ready === ready) {
+				ctx.ready = undefined;
+			}
+		})
+		.catch(NOOP);
+}
+
+/**
+ * Creates the promise for ContextState.ready from the promise a component
+ * returned, for a run which diffs its children when that promise settles.
+ *
+ * @param result - The promise which the diff of the run is derived from. This
+ * has to be called after the diff has been derived from it.
+ * @param isReady - Whether the run got as far as its children.
+ * @param diff - The diff of the run, which is what says why the run failed.
+ */
+function setReadyAfter(
+	ctx: ContextState,
+	result: Promise<unknown>,
+	isReady: () => boolean,
+	diff: Promise<undefined>,
+): void {
+	const fail = () => diff;
+	setReady(
+		ctx,
+		result.then(() => (isReady() ? undefined : diff), fail),
+	);
+}
+
 /** Enqueues and executes the component associated with the context. */
 function enqueueComponent<TNode, TResult>(
 	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
@@ -3623,6 +4033,8 @@ function enqueueComponent<TNode, TResult>(
 		];
 	}
 
+	// The enqueued run starts when the run in flight stops blocking.
+	setReady(ctx, ctx.inflight[0]);
 	return ctx.enqueued[1];
 }
 
@@ -3660,6 +4072,7 @@ function advanceComponent(ctx: ContextState): void {
 function runComponent<TNode, TResult>(
 	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
 ): [Promise<undefined> | undefined, Promise<undefined> | undefined] {
+	ctx.ready = undefined;
 	if (getFlag(ctx.ret, IsUnmounted)) {
 		return [undefined, undefined];
 	}
@@ -3708,17 +4121,25 @@ function runComponent<TNode, TResult>(
 				() => measureMark(tagName),
 				() => measureMark(tagName),
 			);
-			return [
-				returned1.catch(NOOP),
-				returned1.then(
-					(returned) =>
-						diffComponentChildren<TNode, TResult>(ctx, returned, false),
-					(err) => {
-						setFlag(ctx, IsErrored);
-						throw err;
-					},
-				),
-			];
+			let isReady = false;
+			const diff: Promise<undefined> = returned1.then(
+				(returned) => {
+					const diff = diffComponentChildren<TNode, TResult>(
+						ctx,
+						returned,
+						false,
+					);
+					isReady = true;
+					return diff;
+				},
+				(err) => {
+					setFlag(ctx, IsErrored);
+					throw err;
+				},
+			);
+
+			setReadyAfter(ctx, returned1, () => isReady, diff);
+			return [returned1.catch(NOOP), diff];
 		}
 	}
 
@@ -3730,6 +4151,9 @@ function runComponent<TNode, TResult>(
 			iteration = ctx.iterator!.next();
 		} catch (err) {
 			setFlag(ctx, IsErrored);
+			// The iterator is finished, so there is nothing to return when the
+			// component is unmounted.
+			ctx.iterator = undefined;
 			throw err;
 		} finally {
 			setFlag(ctx, IsExecuting, false);
@@ -3793,6 +4217,10 @@ function runComponent<TNode, TResult>(
 			measureMark(tagName);
 			pullComponent(ctx, iteration);
 			const block = resumePropsAsyncIterator(ctx);
+			if (ctx.pull && ctx.pull.diff) {
+				setReady(ctx, ctx.pull.diff);
+			}
+
 			return [block, ctx.pull && ctx.pull.diff];
 		} else {
 			// We call resumePropsAsyncIterator in case the component exits the
@@ -3825,7 +4253,8 @@ function runComponent<TNode, TResult>(
 			// enqueued run's diff, and the enqueued run only starts once the block
 			// settles — deriving the block from diff would deadlock.
 			let childDiff: Promise<undefined> | undefined;
-			const diff = iteration.then(
+			let isReady = false;
+			const diff: Promise<undefined> = iteration.then(
 				(iteration): Promise<undefined> | undefined => {
 					if (getFlag(ctx, IsInForAwaitOfLoop)) {
 						// We have entered a for await...of loop, so we start pulling
@@ -3867,15 +4296,18 @@ function runComponent<TNode, TResult>(
 						// the enqueued run, but the in-flight run still commits its own
 						// children (see the "for...of enqueues" test).
 						setFlag(ctx, IsSupersededByRefresh, false);
+						isReady = true;
 						return ctx.enqueued ? ctx.enqueued[1] : undefined;
 					}
 
-					return (childDiff = diffComponentChildren<TNode, TResult>(
+					childDiff = diffComponentChildren<TNode, TResult>(
 						ctx,
 						// Children can be void so we eliminate that here
 						iteration.value as Children,
 						!iteration.done,
-					));
+					);
+					isReady = true;
+					return childDiff;
 				},
 				(err) => {
 					setFlag(ctx, IsErrored);
@@ -3892,6 +4324,7 @@ function runComponent<TNode, TResult>(
 				)
 				.catch(NOOP);
 
+			setReadyAfter(ctx, iteration, () => isReady, diff);
 			return [block, diff];
 		}
 	}
@@ -4162,6 +4595,11 @@ async function pullComponent<TNode, TResult>(
 	}
 }
 
+/** Whether a newer run of a component still has to be committed. */
+function isPending(ctx: ContextState): boolean {
+	return !!(ctx.inflight || isDiffing(ctx.ret));
+}
+
 /**
  * Creates the nodes of the children which are new, without changing the ones
  * which are shown.
@@ -4201,7 +4639,7 @@ function prepareChildren<TNode, TScope, TRoot extends TNode | undefined>(
 				root,
 				schedulePromises,
 				undefined,
-			);
+			) as ElementValue<TNode>;
 		} else if (!getFlag(child, NeedsCommit)) {
 			value = getValue(child, true);
 		} else if (typeof tag === "function") {
@@ -4330,7 +4768,8 @@ function commitComponent<TNode>(
 	hydrationNodes?: Array<TNode> | undefined,
 	old?: ArrangedNodes<TNode> | undefined,
 	isMounting = !getFlag(ctx.ret, DidCommit),
-): ElementValue<TNode> {
+	following = false,
+): Promise<ElementValue<TNode>> | ElementValue<TNode> {
 	if (ctx.schedule) {
 		if (getFlag(ctx.ret, IsScheduling)) {
 			ctx.schedule.promise.then(() => {
@@ -4345,7 +4784,52 @@ function commitComponent<TNode>(
 		}
 
 		return getValue(ctx.ret);
-	} else if (!isMounting && scheduleMap.has(ctx)) {
+	}
+
+	const {adapter} = ctx;
+	if (adapter.output) {
+		if (!getFlag(ctx.ret, DidCommit)) {
+			ctx.output = ctx.output || adapter.output(ctx.root);
+		} else {
+			const output = adapter.output(ctx.root);
+			if (output) {
+				// The component has been written, so an update cannot change it.
+				const paused = output.pause();
+				try {
+					return commitComponentChildren(
+						ctx,
+						schedulePromises,
+						hydrationNodes,
+						old,
+						isMounting,
+						false,
+					);
+				} finally {
+					output.resume(paused);
+				}
+			}
+		}
+	}
+
+	return commitComponentChildren(
+		ctx,
+		schedulePromises,
+		hydrationNodes,
+		old,
+		isMounting,
+		following,
+	);
+}
+
+function commitComponentChildren<TNode>(
+	ctx: ContextState<TNode>,
+	schedulePromises: Array<PromiseLike<unknown>>,
+	hydrationNodes: Array<TNode> | undefined,
+	old: ArrangedNodes<TNode> | undefined,
+	isMounting: boolean,
+	following: boolean,
+): Promise<ElementValue<TNode>> | ElementValue<TNode> {
+	if (!isMounting && scheduleMap.has(ctx)) {
 		if (getFlag(ctx.ret, IsScheduling)) {
 			// refresh() was called in a callback, so prepareComponent() continues.
 			return getValue(ctx.ret);
@@ -4368,12 +4852,28 @@ function commitComponent<TNode>(
 		ctx.ret,
 		schedulePromises,
 		hydrationNodes,
+		following,
 	);
+	if (isPromiseLike(values)) {
+		return (values as Promise<Array<TNode>>).then((values) =>
+			commitComponentEnd(ctx, schedulePromises, old, values),
+		);
+	}
 
+	return commitComponentEnd(ctx, schedulePromises, old, values as Array<TNode>);
+}
+
+function commitComponentEnd<TNode>(
+	ctx: ContextState<TNode>,
+	schedulePromises: Array<PromiseLike<unknown>>,
+	old: ArrangedNodes<TNode> | undefined,
+	values: Array<TNode>,
+): ElementValue<TNode> {
 	if (getFlag(ctx.ret, IsUnmounted)) {
 		return;
 	}
 
+	const {output} = ctx;
 	addEventTargetDelegates(ctx.ctx, values);
 
 	// Execute schedule callbacks early to check for async deferral
@@ -4384,10 +4884,17 @@ function commitComponent<TNode>(
 		scheduleMap.delete(ctx);
 		setFlag(ctx.ret, IsScheduling);
 		const result = ctx.adapter.read(unwrap(values));
-		for (const callback of callbacks) {
-			const scheduleResult = callback(result);
-			if (isPromiseLike(scheduleResult)) {
-				(schedulePromises1 = schedulePromises1 || []).push(scheduleResult);
+		const paused = output && output.pause();
+		try {
+			for (const callback of callbacks) {
+				const scheduleResult = callback(result);
+				if (isPromiseLike(scheduleResult)) {
+					(schedulePromises1 = schedulePromises1 || []).push(scheduleResult);
+				}
+			}
+		} finally {
+			if (output) {
+				output.resume(paused);
 			}
 		}
 
@@ -4433,14 +4940,48 @@ function commitComponent<TNode>(
 	}
 
 	setFlag(ctx.ret, DidCommit);
-	if (ctx.schedule || getInflightDiff(ctx.ret)) {
+	if (ctx.schedule || isPending(ctx)) {
 		setFlag(ctx.ret, NeedsCommit);
+	}
+
+	ctx.output = undefined;
+	if (output && callbacks) {
+		// The callbacks may have refreshed the component.
+		output.replace(
+			ctx.schedule
+				? ctx.schedule.promise.then(() => {
+						if (getFlag(ctx.ret, IsUnmounted)) {
+							return unwrap(values);
+						}
+
+						commitComponent(ctx, [], undefined, undefined, true);
+						return getValue(ctx.ret, true);
+					})
+				: getValue(ctx.ret, true),
+		);
 	}
 
 	// We always use getValue() instead of the unwrapping values because there
 	// are various ways in which the values could have been updated, especially
 	// if schedule callbacks call refresh() or async mounting is happening.
 	return getValue(ctx.ret, true);
+}
+
+/**
+ * Checks whether a host is in place. While the first render of a root is being
+ * committed, nothing under it is, however far along the commit is.
+ */
+function isInRoot(host: Retainer<unknown>): boolean {
+	for (let ret: Retainer<unknown> = host; ; ret = ret.parent) {
+		if (
+			(typeof ret.el.tag !== "function" && !getFlag(ret, DidCommit)) ||
+			(ret.parent && !isShown(ret))
+		) {
+			return false;
+		} else if (!ret.parent) {
+			return true;
+		}
+	}
 }
 
 /** Checks whether a retainer is shown in its nearest host. */
@@ -4540,7 +5081,7 @@ function propagateComponent<TNode>(
 		values.length === old.values.length &&
 		values.every((value, i) => value === old.values[i])
 	) {
-		if (isRetainerActive(ctx.ret, ctx.host) && getFlag(ctx.host, DidCommit)) {
+		if (isRetainerActive(ctx.ret, ctx.host) && isInRoot(ctx.host)) {
 			flush(ctx.adapter, ctx.root, ctx);
 		}
 
@@ -4569,7 +5110,10 @@ function propagateComponent<TNode>(
 	if (old && old.isArranged && ctx.adapter.insert) {
 		insertValues(ctx, values);
 		setFlag(host, NeedsArrange, false);
-		flush(ctx.adapter, ctx.root, ctx);
+		if (isInRoot(host)) {
+			flush(ctx.adapter, ctx.root, ctx);
+		}
+
 		return;
 	}
 
@@ -4589,7 +5133,9 @@ function propagateComponent<TNode>(
 	});
 	setFlag(host, NeedsArrange, false);
 
-	flush(ctx.adapter, ctx.root, ctx);
+	if (isInRoot(host)) {
+		flush(ctx.adapter, ctx.root, ctx);
+	}
 }
 
 function unmountComponent(
@@ -4678,7 +5224,11 @@ async function returnComponent(ctx: ContextState): Promise<undefined> {
 		// we wait for inflight value so yields resume with the most up to date
 		// props
 		if (ctx.inflight) {
-			await ctx.inflight[1];
+			// The diff belongs to whoever rendered the component.
+			await ctx.inflight[1].catch(NOOP);
+			if (getFlag(ctx, IsErrored)) {
+				return;
+			}
 		}
 
 		let iteration: ChildrenIteratorResult | undefined;

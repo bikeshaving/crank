@@ -954,4 +954,51 @@ describe("errors", () => {
 		render();
 		expect(document.body.innerHTML).toBe("<div><span>Hello</span></div>");
 	});
+
+	test("diffs which are abandoned when a sibling throws do not go unhandled", async () => {
+		const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+		async function Late(): Promise<Child> {
+			await delay(5);
+			throw new Error("late");
+		}
+
+		// eslint-disable-next-line require-yield
+		async function* LateGenerator(): AsyncGenerator<Child> {
+			await delay(5);
+			throw new Error("late");
+		}
+
+		function Thrower(): Child {
+			throw new Error("sync");
+		}
+
+		const mock = Sinon.fake((ev: PromiseRejectionEvent) => ev.preventDefault());
+		try {
+			window.addEventListener("unhandledrejection", mock);
+			for (const C of [Late, LateGenerator]) {
+				for (const child of [
+					<C />,
+					<p>
+						<C />
+					</p>,
+					[<C />, <C />],
+				]) {
+					expect(() =>
+						renderer.render(
+							<div>
+								{child}
+								<Thrower />
+							</div>,
+							document.body,
+						),
+					).toThrow("sync");
+				}
+			}
+
+			await delay(50);
+			expect(mock.callCount).toBe(0);
+		} finally {
+			window.removeEventListener("unhandledrejection", mock);
+		}
+	});
 });
