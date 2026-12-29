@@ -502,9 +502,8 @@ class Retainer<TNode, TScope = unknown> {
 	 * same children as this retainer.
 	 */
 	declare lists: Array<ChildList<TNode, TScope>> | undefined;
-	declare lingerers:
-		| Array<Set<Retainer<TNode, TScope>> | undefined>
-		| undefined;
+	/** Set while children are shown until their async cleanup callbacks settle. */
+	declare leaving: LeavingChildren<TNode, TScope> | undefined;
 
 	constructor(el: Element) {
 		this.f = 0;
@@ -517,8 +516,14 @@ class Retainer<TNode, TScope = unknown> {
 		this.pendingDiff = undefined;
 		this.onNextDiff = undefined;
 		this.lists = undefined;
-		this.lingerers = undefined;
+		this.leaving = undefined;
 	}
+}
+
+interface LeavingChildren<TNode, TScope> {
+	/** All of the children which are shown, with the ones which are leaving. */
+	order: Array<Retainer<TNode, TScope> | undefined>;
+	promises: Map<Retainer<TNode, TScope>, Promise<unknown>>;
 }
 
 interface ChildList<TNode, TScope> {
@@ -570,41 +575,12 @@ function getChildValues<TNode>(
 	startIndex?: number,
 ): Array<TNode> {
 	const values: Array<TNode> = [];
-	const lingerers = ret.lingerers;
-	const rawChildren = getShownChildren(ret);
-	const isChildrenArray = Array.isArray(rawChildren);
-	const childrenLength =
-		rawChildren === undefined
-			? 0
-			: isChildrenArray
-				? (rawChildren as Array<any>).length
-				: 1;
+	const children = ret.leaving
+		? ret.leaving.order
+		: wrap(getShownChildren(ret));
 	let currentIndex = startIndex;
-
-	for (let i = 0; i < childrenLength; i++) {
-		if (lingerers != null && lingerers[i] != null) {
-			const rets = lingerers[i]!;
-			for (const ret of rets) {
-				const value = getValue(ret, true, currentIndex);
-				if (Array.isArray(value)) {
-					for (let j = 0; j < value.length; j++) {
-						values.push(value[j]);
-					}
-					if (currentIndex != null) {
-						currentIndex += value.length;
-					}
-				} else if (value) {
-					values.push(value);
-					if (currentIndex != null) {
-						currentIndex++;
-					}
-				}
-			}
-		}
-
-		const child = isChildrenArray
-			? (rawChildren as Array<Retainer<TNode> | undefined>)[i]
-			: (rawChildren as Retainer<TNode>);
+	for (let i = 0; i < children.length; i++) {
+		const child = children[i];
 		if (child) {
 			const value = getValue(child, true, currentIndex);
 			if (Array.isArray(value)) {
@@ -618,30 +594,6 @@ function getChildValues<TNode>(
 				values.push(value);
 				if (currentIndex != null) {
 					currentIndex++;
-				}
-			}
-		}
-	}
-
-	if (lingerers != null && lingerers.length > childrenLength) {
-		for (let i = childrenLength; i < lingerers.length; i++) {
-			const rets = lingerers[i];
-			if (rets != null) {
-				for (const ret of rets) {
-					const value = getValue(ret, true, currentIndex);
-					if (Array.isArray(value)) {
-						for (let j = 0; j < value.length; j++) {
-							values.push(value[j]);
-						}
-						if (currentIndex != null) {
-							currentIndex += value.length;
-						}
-					} else if (value) {
-						values.push(value);
-						if (currentIndex != null) {
-							currentIndex++;
-						}
-					}
 				}
 			}
 		}
@@ -1838,7 +1790,8 @@ function commitChildren<
 ): Array<TNode> {
 	let values: Array<TNode> = [];
 	const dropped = dropLists(parent);
-	const rawChildren = getShownChildren(parent);
+	const shown = getShownChildren(parent);
+	const rawChildren = shown;
 	const isChildrenArray = Array.isArray(rawChildren);
 	const childrenLength =
 		rawChildren === undefined
@@ -1852,6 +1805,7 @@ function commitChildren<
 			: (rawChildren as Retainer<TNode, TScope> | undefined);
 		let schedulePromises1: Array<unknown> | undefined;
 		let isSchedulingFallback = false;
+		let scheduling: Retainer<TNode, TScope> | undefined;
 		while (
 			child &&
 			((!getFlag(child, DidDiff) && child.fallback) ||
@@ -1864,6 +1818,7 @@ function commitChildren<
 					child.ctx!.schedule.promise,
 				);
 				isSchedulingFallback = true;
+				scheduling = scheduling || child;
 			}
 
 			child = child.fallback;
@@ -1897,8 +1852,26 @@ function commitChildren<
 			// due to diffs from older renders.
 			if (schedulePromises1 && isSchedulingFallback && child) {
 				if (!getFlag(child, DidDiff)) {
-					const inflightDiff = getInflightDiff(child);
-					schedulePromises1.push(inflightDiff);
+					const fallback = child;
+					const index1 = index;
+					schedulePromises1.push(
+						Promise.resolve(getInflightDiff(fallback)).then(() => {
+							if (isFallback(scheduling!, fallback)) {
+								commit(
+									adapter,
+									host,
+									fallback,
+									ctx,
+									scope,
+									root,
+									index1,
+									[],
+									undefined,
+								);
+								propagateComponent(scheduling!.ctx!);
+							}
+						}),
+					);
 				} else {
 					// If a scheduling component's fallback has already diffed, we do not
 					// need delay the render.
@@ -1922,7 +1895,11 @@ function commitChildren<
 			schedulePromises.push(safeRace(schedulePromises1));
 		}
 
-		if (child) {
+		// A fallback which is pending is committed when its diff settles.
+		if (
+			child &&
+			(!scheduling || getFlag(child, DidDiff) || getFlag(child, DidCommit))
+		) {
 			const value = commit(
 				adapter,
 				host,
@@ -1951,13 +1928,25 @@ function commitChildren<
 		prune(adapter, host, ctx, root, parent, dropped);
 	}
 
-	if (parent.lingerers) {
-		// if parent.lingerers is set, a descendant component is unmounting
-		// asynchronously, so we overwrite values to include lingerering DOM nodes.
+	if (parent.leaving) {
+		orderLeaving(parent.leaving, wrap(shown));
 		values = getChildValues(parent);
 	}
 
 	return values;
+}
+
+/** Checks whether a retainer is what a scheduling component is showing. */
+function isFallback(
+	scheduling: Retainer<unknown>,
+	fallback: Retainer<unknown>,
+): boolean {
+	let ret: Retainer<unknown> | undefined = scheduling;
+	while (ret && ret !== fallback && getFlag(ret, IsScheduling)) {
+		ret = ret.fallback;
+	}
+
+	return ret === fallback;
 }
 
 /**
@@ -2038,11 +2027,17 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	}
 
+	const order = wrap(dropped[0].children);
 	for (const child of candidates) {
 		if (getFlag(child, IsPending)) {
 			detach(adapter, host, root, child);
 		} else {
-			unmount(adapter, host, ctx, root, child, false);
+			leave(
+				parent,
+				child,
+				order,
+				unmount(adapter, host, ctx, root, child, false),
+			);
 		}
 	}
 
@@ -2052,6 +2047,78 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			flagChildren(lists[i].children, IsPending, false);
 		}
 	}
+}
+
+/**
+ * Keeps showing a child until its async cleanup callbacks have settled.
+ *
+ * @param order - The children which have been shown so far.
+ */
+function leave<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+	child: Retainer<TNode, TScope>,
+	order: Array<Retainer<TNode, TScope> | undefined>,
+	promise: Promise<unknown> | undefined,
+): void {
+	if (promise && order.includes(child)) {
+		const leaving = (parent.leaving = parent.leaving || {
+			order,
+			promises: new Map(),
+		});
+		leaving.promises.set(child, promise);
+		promise.finally(() => {
+			leaving.promises.delete(child);
+			leaving.order = leaving.order.filter((child1) => child1 !== child);
+			if (!leaving.promises.size && parent.leaving === leaving) {
+				parent.leaving = undefined;
+			}
+		});
+	}
+}
+
+/**
+ * Updates the order after the other children have changed. A child which is
+ * leaving stays after the child which was in front of it, or else before the
+ * child which was behind it. If none are left, it keeps its index.
+ */
+function orderLeaving<TNode, TScope>(
+	leaving: LeavingChildren<TNode, TScope>,
+	children: Array<Retainer<TNode, TScope> | undefined>,
+): void {
+	const groups = new Map<unknown, Array<Retainer<TNode, TScope>>>();
+	for (const child of children) {
+		if (child) {
+			groups.set(child, [child]);
+		}
+	}
+
+	const order: Array<Retainer<TNode, TScope>> = [];
+	let leading: Array<[Retainer<TNode, TScope>, number]> = [];
+	let group: Array<Retainer<TNode, TScope>> | undefined;
+	leaving.order.forEach((child, i) => {
+		if (child && groups.has(child)) {
+			group = groups.get(child)!;
+			group.unshift(...leading.map(([child1]) => child1));
+			leading = [];
+		} else if (child && leaving.promises.has(child)) {
+			if (group) {
+				group.push(child);
+			} else {
+				leading.push([child, i]);
+			}
+		}
+	});
+
+	children.forEach((child, i) => {
+		while (leading.length && leading[0][1] <= i) {
+			order.push(leading.shift()![0]);
+		}
+
+		if (child) {
+			order.push(...groups.get(child)!);
+		}
+	});
+	leaving.order = order.concat(leading.map(([child]) => child));
 }
 
 /**
@@ -2095,7 +2162,12 @@ function releaseFallback<
 		if (getFlag(fallback, IsHeld)) {
 			setFlag(fallback, IsHeld, false);
 			// This releases the fallback of the fallback as well.
-			unmount(adapter, host, ctx, root, fallback, isNested);
+			leave(
+				ret,
+				fallback,
+				[fallback, ...wrap(getShownChildren(ret))],
+				unmount(adapter, host, ctx, root, fallback, isNested),
+			);
 		} else if (getFlag(fallback, DidCommit) && !getFlag(fallback, IsShown)) {
 			detach(adapter, host, root, fallback);
 		}
@@ -2448,6 +2520,10 @@ function flush<TRoot>(
 	}
 }
 
+/**
+ * @returns A promise if the retainer has to be shown until async cleanup
+ * callbacks have settled.
+ */
 function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
 	host: Retainer<TNode>,
@@ -2455,7 +2531,7 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	root: TRoot | undefined,
 	ret: Retainer<TNode>,
 	isNested: boolean,
-): void {
+): Promise<unknown> | undefined {
 	if (typeof ret.el.tag !== "function") {
 		// Components can be unmounted a second time while they linger.
 		if (getFlag(ret, IsUnmounted)) {
@@ -2466,23 +2542,10 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	}
 
 	releaseFallback(adapter, host, ctx, root, ret, isNested);
-	if (ret.lingerers) {
-		for (let i = 0; i < ret.lingerers.length; i++) {
-			const lingerers = ret.lingerers[i];
-			if (lingerers) {
-				for (const lingerer of lingerers) {
-					unmount(adapter, host, ctx, root, lingerer, isNested);
-				}
-			}
-		}
-
-		ret.lingerers = undefined;
-	}
-
 	if (typeof ret.el.tag === "function") {
-		unmountComponent(ret.ctx!, isNested);
+		return unmountComponent(ret.ctx!, isNested);
 	} else if (ret.el.tag === Fragment) {
-		unmountChildren(adapter, host, ctx, root, ret, isNested);
+		return unmountChildren(adapter, host, ctx, root, ret, isNested);
 	} else if (ret.el.tag === Portal) {
 		unmountChildren(adapter, ret, ctx, ret.value as TRoot, ret, false);
 		if (ret.value != null) {
@@ -2521,15 +2584,34 @@ function unmountChildren<
 	root: TRoot | undefined,
 	ret: Retainer<TNode>,
 	isNested: boolean,
-): void {
-	const lists = ret.lists || [{children: ret.children, settled: true}];
-	ret.lists = undefined;
-	for (let i = 0; i < lists.length; i++) {
-		for (const child of wrap(lists[i].children)) {
-			if (child) {
-				unmount(adapter, host, ctx, root, child, isNested);
-			}
+): Promise<unknown> | undefined {
+	const order = ret.leaving ? ret.leaving.order : wrap(getShownChildren(ret));
+	const children = new Set(order);
+	for (const list of ret.lists || [ret]) {
+		for (const child of wrap(list.children)) {
+			children.add(child);
 		}
+	}
+
+	ret.lists = undefined;
+	for (const child of children) {
+		if (
+			child &&
+			(isNested || !ret.leaving || !ret.leaving.promises.has(child))
+		) {
+			leave(
+				ret,
+				child,
+				order,
+				unmount(adapter, host, ctx, root, child, isNested),
+			);
+		}
+	}
+
+	if (ret.leaving && !isNested) {
+		ret.children = undefined;
+		orderLeaving(ret.leaving, []);
+		return Promise.all(ret.leaving.promises.values());
 	}
 }
 
@@ -3862,10 +3944,10 @@ function propagateComponent<TNode>(ctx: ContextState<TNode>): void {
 	flush(ctx.adapter, ctx.root, ctx);
 }
 
-async function unmountComponent(
+function unmountComponent(
 	ctx: ContextState,
 	isNested: boolean,
-): Promise<undefined> {
+): Promise<unknown> | undefined {
 	if (getFlag(ctx.ret, IsUnmounted)) {
 		return;
 	}
@@ -3876,44 +3958,41 @@ async function unmountComponent(
 	if (callbacks) {
 		const oldResult = ctx.adapter.read(getValue(ctx.ret));
 		cleanupMap.delete(ctx);
-		for (const callback of callbacks) {
-			const cleanup = callback(oldResult);
-			if (isPromiseLike(cleanup)) {
-				(cleanupPromises = cleanupPromises || []).push(cleanup);
+		try {
+			for (const callback of callbacks) {
+				const cleanup = callback(oldResult);
+				if (isPromiseLike(cleanup)) {
+					(cleanupPromises = cleanupPromises || []).push(cleanup);
+				}
 			}
+		} catch (err) {
+			// This causes an unhandled rejection.
+			Promise.reject(err);
+			return;
 		}
 	}
 
-	let didLinger = false;
-	if (!isNested && cleanupPromises) {
-		didLinger = true;
-		const index = ctx.index;
-		const lingerers = ctx.host.lingerers || (ctx.host.lingerers = []);
-		let set = lingerers[index];
-		if (set == null) {
-			set = new Set<Retainer<unknown>>();
-			lingerers[index] = set;
-		}
-
-		set.add(ctx.ret);
-		await Promise.all(cleanupPromises);
-		set!.delete(ctx.ret);
-		if (set!.size === 0) {
-			lingerers[index] = undefined;
-		}
-
-		if (!lingerers.some(Boolean)) {
-			// If there are no lingerers remaining, we can remove the lingerers array
-			ctx.host.lingerers = undefined;
-		}
+	if (isNested || !cleanupPromises) {
+		return finishUnmount(ctx, isNested);
 	}
 
-	if (getFlag(ctx.ret, IsUnmounted)) {
-		// If the component was unmounted while awaiting the cleanup callbacks,
-		// we do not need to continue unmounting.
-		return;
-	}
+	return Promise.all(cleanupPromises).then(() => {
+		// The component might have been unmounted with one of its parents.
+		if (!getFlag(ctx.ret, IsUnmounted)) {
+			const promise = finishUnmount(ctx, isNested);
+			if (ctx.root != null) {
+				ctx.adapter.finalize(ctx.root);
+			}
 
+			return promise;
+		}
+	});
+}
+
+function finishUnmount(
+	ctx: ContextState,
+	isNested: boolean,
+): Promise<unknown> | undefined {
 	setFlag(ctx.ret, IsUnmounted);
 
 	// If component has pending schedule promises, resolve them since component
@@ -3924,14 +4003,20 @@ async function unmountComponent(
 	}
 
 	clearEventListeners(ctx.ctx);
-	unmountChildren(ctx.adapter, ctx.host, ctx, ctx.root, ctx.ret, isNested);
-	if (didLinger) {
-		// If we lingered, we call finalize to ensure rendering is finalized
-		if (ctx.root != null) {
-			ctx.adapter.finalize(ctx.root);
-		}
-	}
+	const promise = unmountChildren(
+		ctx.adapter,
+		ctx.host,
+		ctx,
+		ctx.root,
+		ctx.ret,
+		isNested,
+	);
+	returnComponent(ctx);
+	return promise;
+}
 
+/** Finishes the generator of a component which has been unmounted. */
+async function returnComponent(ctx: ContextState): Promise<undefined> {
 	if (ctx.iterator) {
 		if (ctx.pull) {
 			// we let pullComponent handle unmounting
