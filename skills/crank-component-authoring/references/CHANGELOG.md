@@ -46,6 +46,8 @@
   compared. Other changes which are made to the DOM from outside, like an added
   class, now stay until the prop changes. Objects are always applied, because
   they might have been mutated.
+- **Reordering children makes the fewest DOM moves**
+  Moving a block of rows used to move many of the rows around it as well.
 - **Elements which have not changed are skipped as a whole**
   An element is only committed if its props changed or something in it did.
   Custom renderers can opt in with the new `isLiveProp()` method.

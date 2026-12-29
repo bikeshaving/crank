@@ -11,7 +11,6 @@ describe("keys", () => {
 		document.body.innerHTML = "";
 	});
 
-	// TODO: write generative tests for this stuff
 	afterEach(() => {
 		renderer.render(null, document.body);
 		document.body.innerHTML = "";
@@ -972,5 +971,70 @@ describe("keys", () => {
 		expect(document.body.firstChild!.childNodes[1]).toBe(spanC);
 		expect(document.body.firstChild!.childNodes[2]).toBe(spanB);
 		expect(document.body.firstChild!.childNodes[3]).toBe(spanA);
+	});
+
+	test("a block of children is moved with the fewest moves", () => {
+		const render = (keys: Array<number>) =>
+			renderer.render(
+				<div>
+					{keys.map((key) => (
+						<span key={key}>{key}</span>
+					))}
+				</div>,
+				document.body,
+			);
+		const keys = Array.from({length: 50}, (_, i) => i);
+		render(keys);
+		const insertBefore = Sinon.spy(Node.prototype, "insertBefore");
+		try {
+			const moved = [...keys.slice(0, 5), ...keys.slice(8, 30)];
+			moved.push(...keys.slice(5, 8), ...keys.slice(30));
+			render(moved);
+			expect(document.body.textContent).toBe(moved.join(""));
+			expect(insertBefore.callCount).toBe(3);
+		} finally {
+			insertBefore.restore();
+		}
+	});
+
+	test("random orders", () => {
+		let seed = 1;
+		const random = (n: number) => {
+			seed = (seed * 48271) % 2147483647;
+			return seed % n;
+		};
+
+		let nodes = new Map<number, Node>();
+		for (let i = 0; i < 500; i++) {
+			const keys: Array<number> = [];
+			for (let key = 0; key < 12; key++) {
+				if (random(3)) {
+					keys.splice(
+						random(3) ? keys.length : random(keys.length + 1),
+						0,
+						key,
+					);
+				}
+			}
+
+			renderer.render(
+				<div>
+					{keys.map((key) => (
+						<span key={key}>{key}</span>
+					))}
+				</div>,
+				document.body,
+			);
+			const children = Array.from(document.body.firstChild!.childNodes);
+			expect(children.map((child) => Number(child.textContent))).toEqual(keys);
+			const nodes1 = new Map(keys.map((key, i) => [key, children[i]]));
+			for (const [key, node] of nodes1) {
+				if (nodes.has(key)) {
+					expect(node === nodes.get(key)).toBe(true);
+				}
+			}
+
+			nodes = nodes1;
+		}
 	});
 });

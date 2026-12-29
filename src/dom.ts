@@ -159,6 +159,66 @@ function arrangeSelect(select: HTMLSelectElement): void {
 	}
 }
 
+/**
+ * Finds the most children which can stay where they are while the others are
+ * moved around them, i.e. the longest increasing subsequence of their positions.
+ *
+ * @param oldChild - The first node which is not in place.
+ * @param start - The index of the child which should be there.
+ */
+function findKept(
+	oldChild: Node,
+	children: Array<Node>,
+	start: number,
+): Set<Node> {
+	const positions = new Map<Node, number>();
+	for (let node: Node | null = oldChild; node; node = node.nextSibling) {
+		positions.set(node, positions.size);
+	}
+
+	// ends[n] is the index of the child with the lowest position which ends a
+	// sequence of n + 1 children, and previous[i] the one before child i in it.
+	const ends: Array<number> = [];
+	const endPositions: Array<number> = [];
+	const previous: Array<number> = [];
+	for (let i = start; i < children.length; i++) {
+		const position = positions.get(children[i]);
+		if (position === undefined) {
+			continue;
+		}
+
+		let low = 0;
+		let high = ends.length;
+		if (high && endPositions[high - 1] < position) {
+			low = high;
+		}
+
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if (endPositions[middle] < position) {
+				low = middle + 1;
+			} else {
+				high = middle;
+			}
+		}
+
+		previous[i - start] = low ? ends[low - 1] : -1;
+		ends[low] = i;
+		endPositions[low] = position;
+	}
+
+	const kept = new Set<Node>();
+	for (
+		let i = ends.length ? ends[ends.length - 1] : -1;
+		i !== -1;
+		i = previous[i - start]
+	) {
+		kept.add(children[i]);
+	}
+
+	return kept;
+}
+
 /** Updates the choice of a select when it or one of its options was arranged. */
 function arrangeSelected(tag: string | symbol, node: Node): void {
 	if (tag === "select") {
@@ -1049,21 +1109,24 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			!hasInnerHTML(props)
 		) {
 			let oldChild = node.firstChild;
+			let kept: Set<Node> | undefined;
 			for (let i = 0; i < children.length; i++) {
 				const newChild = children[i];
+				if (oldChild && oldChild !== newChild && newChild.parentNode === node) {
+					kept = kept || findKept(oldChild, children, i);
+					if (kept.has(newChild)) {
+						// The nodes before this one are moved when they are reached.
+						while (oldChild && oldChild !== newChild) {
+							oldChild = oldChild.nextSibling;
+						}
+					}
+				}
+
 				if (oldChild === newChild) {
 					// the child is already in the right place, so we can skip it
 					oldChild = oldChild.nextSibling;
 				} else {
 					node.insertBefore(newChild, oldChild);
-					if (
-						tag !== Portal &&
-						oldChild &&
-						i + 1 < children.length &&
-						oldChild !== children[i + 1]
-					) {
-						oldChild = oldChild.nextSibling;
-					}
 				}
 			}
 		}
