@@ -1848,7 +1848,8 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		);
 	}
 
-	setFlag(ret, NeedsCommit, false);
+	// A newer diff of the retainer has to be committed when it settles.
+	setFlag(ret, NeedsCommit, !!getInflightDiff(ret));
 	if (!getFlag(ret, DidCommit)) {
 		setFlag(ret, DidCommit);
 		if (
