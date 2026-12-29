@@ -46,6 +46,9 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **Keyed components with an async `cleanup` callback are removed when it
+  settles.** Their elements stayed in the document if another keyed child came
+  after them.
 - **Children of `Suspense` which fail before the fallback is shown only reject
   the render.** The error was also reported as an unhandled rejection, which
   stops a Node.js server.
