@@ -54,6 +54,8 @@
 - **A component which refreshes with new nodes does not go through its siblings**
   The nodes are inserted next to the ones before them. Custom renderers can do
   this too with the new `insert()` method.
+- **Components use less memory and unmount faster**
+  The nodes of a component are only tracked for event listeners once it has one.
 - **`arrange()` in custom renderers is passed `isArranged`**
   It is true if the children are already in place.
 

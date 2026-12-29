@@ -3363,6 +3363,10 @@ export class Context<
 		provisions.set(key, value);
 	}
 
+	[CustomEventTarget.findDelegates](): Array<unknown> {
+		return getChildValues(this[_ContextState].ret);
+	}
+
 	[CustomEventTarget.dispatchEventOnSelf](ev: Event): void {
 		const ctx = this[_ContextState];
 		// dispatchEvent calls the prop callback if it exists
