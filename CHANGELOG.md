@@ -8,8 +8,15 @@
     also removes a per-`createElement` normalization loop from the hot path.
   - Removed `Context.flush()` (renamed to `Context.after()` in 0.7) and the
     deprecated `Context.value` getter.
+- **`schedule()` callbacks run before the elements on the page are updated** (#298)
+  When a component updates, elements which stay still have their old props and
+  children in the callback. Use `after()` to read the updated DOM.
 
 ### Added
+- **Async `schedule()` callbacks defer updates** (#298)
+  They used to defer only the first render of a component. Now, a component
+  which updates stays as it was until its callbacks have settled. Children which
+  are replaced or removed stay until then.
 - **`tags`: element functions without JSX** (#392 by @zakarialaoui10)
   Reading any property of the `tags` object returns a function which creates
   elements for that tag, so every HTML, SVG and custom element name works.

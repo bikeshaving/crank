@@ -725,42 +725,344 @@ describe("schedule", () => {
 		);
 	});
 
-	// TODO: async updating
-	test("async schedule does not work after initial render", async () => {
-		let resolve!: Function;
+	test("async update keeps the old children until callbacks settle", async () => {
+		const resolves: Array<Function> = [];
 		function* Component(this: Context): Generator<Element> {
 			let i = 0;
 			for ({} of this) {
-				this.schedule(() => new Promise((r) => (resolve = r)));
+				this.schedule(() => new Promise((r) => resolves.push(r)));
 				yield <span key={i}>Render {i++}</span>;
 			}
 		}
 
-		const result1 = renderer.render(
-			<div>
-				<Component />
-			</div>,
-			document.body,
-		);
+		const render = () =>
+			renderer.render(
+				<div>
+					<Component />
+				</div>,
+				document.body,
+			) as Promise<HTMLElement>;
+		const result1 = render();
 		expect(document.body.innerHTML).toBe("<div></div>");
-		await hangs(result1);
-		expect(document.body.innerHTML).toBe("<div></div>");
-
-		resolve();
+		resolves[0]();
 		await result1;
 		expect(document.body.innerHTML).toBe("<div><span>Render 0</span></div>");
-		await new Promise((resolve) => setTimeout(resolve));
+
+		const result2 = render();
 		expect(document.body.innerHTML).toBe("<div><span>Render 0</span></div>");
-
-		const result2 = renderer.render(
-			<div>
-				<Component />
-			</div>,
-			document.body,
-		) as Promise<HTMLElement>;
-
+		await hangs(result2);
+		expect(document.body.innerHTML).toBe("<div><span>Render 0</span></div>");
+		resolves[1]();
 		expect((await result2).outerHTML).toBe("<div><span>Render 1</span></div>");
 		expect(document.body.innerHTML).toBe("<div><span>Render 1</span></div>");
+	});
+
+	describe("updates", () => {
+		let ctx!: Context;
+		let resolves: Array<Function>;
+		let seen: Array<string>;
+		beforeEach(() => {
+			resolves = [];
+			seen = [];
+		});
+
+		// Waits in every update but not when it is mounted.
+		function* Waiting(
+			this: Context,
+			{children}: {children: Children},
+		): Generator<Children> {
+			ctx = this;
+			let isMounted = false;
+			for ({children} of this) {
+				if (isMounted) {
+					this.schedule((value: any) => {
+						seen.push(value ? value.outerHTML : String(value));
+						return new Promise((resolve) => resolves.push(resolve));
+					});
+				}
+
+				isMounted = true;
+				yield children;
+			}
+		}
+
+		const render = (children: Children, title = "") =>
+			renderer.render(
+				<div title={title}>
+					<Waiting>{children}</Waiting>
+				</div>,
+				document.body,
+			) as Promise<HTMLElement>;
+		const html = () => (document.body.firstChild as HTMLElement).innerHTML;
+
+		test("elements which stay are not changed", async () => {
+			render(<p class="a">one</p>);
+			const p = document.body.firstChild!.firstChild;
+			const result = render(
+				<p class="b">
+					two
+					<i />
+				</p>,
+				"new",
+			);
+			expect(html()).toBe('<p class="a">one</p>');
+			expect((document.body.firstChild as any).title).toBe("new");
+			expect(seen).toEqual(['<p class="a">one</p>']);
+			resolves[0]();
+			await result;
+			expect(html()).toBe('<p class="b">two<i></i></p>');
+			expect(document.body.firstChild!.firstChild === p).toBe(true);
+		});
+
+		test("a new element is passed before the old one is removed", async () => {
+			render(<p>one</p>);
+			const result = render(<b>two</b>);
+			expect(seen).toEqual(["<b>two</b>"]);
+			expect(html()).toBe("<p>one</p>");
+			resolves[0]();
+			await result;
+			expect(html()).toBe("<b>two</b>");
+		});
+
+		test("from and to nothing", async () => {
+			render(null);
+			const result1 = render(<b>one</b>);
+			expect(html()).toBe("");
+			// The parent is arranged again without the element.
+			render(<b>one</b>, "new");
+			expect(html()).toBe("");
+			resolves[0]();
+			await new Promise((resolve) => setTimeout(resolve));
+			resolves[1]();
+			await result1;
+			expect(html()).toBe("<b>one</b>");
+			const result2 = render(null);
+			expect(html()).toBe("<b>one</b>");
+			resolves[2]();
+			await result2;
+			expect(html()).toBe("");
+		});
+
+		test("newer updates are shown together", async () => {
+			render(<p>0</p>);
+			render(<p>1</p>);
+			render(<b>2</b>);
+			const result = render(<i>3</i>);
+			expect(html()).toBe("<p>0</p>");
+			expect(resolves.length).toBe(1);
+			resolves[0]();
+			await new Promise((resolve) => setTimeout(resolve));
+			// The callbacks of the updates which came later are waited for too.
+			expect(html()).toBe("<p>0</p>");
+			while (resolves.length > 1) {
+				resolves.pop()!();
+			}
+
+			await result;
+			expect(html()).toBe("<i>3</i>");
+		});
+
+		test("refresh in an async callback", async () => {
+			let i = 0;
+			let resolve!: Function;
+			function* Component(this: Context): Generator<Element> {
+				ctx = this;
+				for ({} of this) {
+					if (i === 1) {
+						this.schedule(async () => {
+							await new Promise((r) => (resolve = r));
+							await this.refresh();
+						});
+					}
+
+					yield <p>{i++}</p>;
+				}
+			}
+
+			renderer.render(<Component />, document.body);
+			const result = ctx.refresh();
+			expect(document.body.innerHTML).toBe("<p>0</p>");
+			resolve();
+			await result;
+			expect(document.body.innerHTML).toBe("<p>2</p>");
+		});
+
+		test("siblings and parents do not wait", async () => {
+			const render = (i: number) =>
+				renderer.render(
+					<div title={String(i)}>
+						<b>{i}</b>
+						<Waiting>
+							<p>{i}</p>
+						</Waiting>
+						{i % 2 ? <u key="u" /> : null}
+						<i>{i}</i>
+					</div>,
+					document.body,
+				) as Promise<HTMLElement>;
+			render(0);
+			const result = render(1);
+			expect(document.body.innerHTML).toBe(
+				'<div title="1"><b>1</b><p>0</p><u></u><i>1</i></div>',
+			);
+			resolves[0]();
+			await result;
+			expect(document.body.innerHTML).toBe(
+				'<div title="1"><b>1</b><p>1</p><u></u><i>1</i></div>',
+			);
+		});
+
+		test("unmounting while waiting", async () => {
+			render(<p>0</p>);
+			const result = render(<b>1</b>);
+			renderer.render(<div>gone</div>, document.body);
+			expect(document.body.innerHTML).toBe("<div>gone</div>");
+			await result;
+			resolves[0]();
+			await new Promise((resolve) => setTimeout(resolve));
+			expect(document.body.innerHTML).toBe("<div>gone</div>");
+		});
+
+		test("after callbacks wait", async () => {
+			const after: Array<string> = [];
+			function Child(this: Context, {name}: {name: string}) {
+				this.after(() => after.push(name + html()));
+				return <p>{name}</p>;
+			}
+
+			render(<Child name="a" />);
+			const result = render(<Child key="b" name="b" />);
+			ctx.after(() => after.push("ctx" + html()));
+			expect(after).toEqual(["a<p>a</p>"]);
+			resolves[0]();
+			await result;
+			expect(after).toEqual(["a<p>a</p>", "b<p>b</p>", "ctx<p>b</p>"]);
+		});
+
+		test("nested callbacks run before those of parents", async () => {
+			const calls: Array<string> = [];
+			function* Child(this: Context, {name}: {name: string}) {
+				for ({name} of this) {
+					this.schedule((el: any) => void calls.push(name + el.outerHTML));
+					yield <p class={name}>{name === "b" && <Child name="inner" />}</p>;
+				}
+			}
+
+			function Parent(this: Context, {name}: {name: string}) {
+				this.schedule((el: any) => void calls.push("parent" + el.outerHTML));
+				return (
+					<div>
+						<Child name={name} />
+					</div>
+				);
+			}
+
+			renderer.render(<Parent name="a" />, document.body);
+			expect(calls.map((call) => call.split("<")[0])).toEqual(["a", "parent"]);
+			calls.length = 0;
+			renderer.render(<Parent name="b" />, document.body);
+			expect(calls.map((call) => call.split("<")[0]).slice(-2)).toEqual([
+				"b",
+				"parent",
+			]);
+			expect(calls[calls.length - 2]).toBe('b<p class="a"></p>');
+		});
+
+		test("a nested component does not update before its parent", async () => {
+			const resolves: Record<string, Function> = {};
+			function* Nested(this: Context, {name, i, children}: any): any {
+				let isMounted = false;
+				for ({name, i, children} of this) {
+					if (isMounted) {
+						this.schedule(() => new Promise((r) => (resolves[name] = r)));
+					}
+
+					isMounted = true;
+					yield (
+						<p class={i}>
+							{i}
+							{children}
+						</p>
+					);
+				}
+			}
+
+			const render1 = (i: number) =>
+				renderer.render(
+					<Nested name="outer" i={i}>
+						<Nested name="inner" i={i} />
+					</Nested>,
+					document.body,
+				) as any;
+			render1(0);
+			const result = render1(1);
+			const old = '<p class="0">0<p class="0">0</p></p>';
+			expect(document.body.innerHTML).toBe(old);
+			resolves.inner();
+			await new Promise((resolve) => setTimeout(resolve));
+			expect(document.body.innerHTML).toBe(old);
+			resolves.outer();
+			await result;
+			expect(document.body.innerHTML).toBe(old.replace(/0/g, "1"));
+		});
+
+		test("children which refresh while a parent is waiting", async () => {
+			const ctxs: Record<string, Context> = {};
+			function* Child(this: Context, {name, i}: any): any {
+				ctxs[name] = this;
+				let count = 0;
+				for ({i, name} of this) {
+					yield (
+						<b class={i}>
+							{name}
+							{count++}
+						</b>
+					);
+				}
+			}
+
+			const same = <Child name="same" i={0} />;
+			const render1 = (i: number) =>
+				render([same, <Child name="changed" i={i} />]);
+			render1(0);
+			const result = render1(1);
+			ctxs.same.refresh();
+			ctxs.changed.refresh();
+			expect(html()).toBe('<b class="0">same1</b><b class="0">changed0</b>');
+			resolves[0]();
+			await result;
+			expect(html()).toBe('<b class="0">same1</b><b class="1">changed2</b>');
+			ctxs.changed.refresh();
+			expect(html()).toBe('<b class="0">same1</b><b class="1">changed3</b>');
+		});
+
+		test("a callback which rejects", async () => {
+			render(<p>0</p>);
+			function* Rejecting(this: Context, {i}: {i: number}) {
+				for ({i} of this) {
+					if (i === 1) {
+						this.schedule(() => Promise.reject(new Error("rejecting")));
+					}
+
+					yield <p>{i}</p>;
+				}
+			}
+
+			const render1 = (i: number) =>
+				renderer.render(<Rejecting i={i} />, document.body) as any;
+			render1(0);
+			let message = "";
+			try {
+				await render1(1);
+			} catch (err: any) {
+				message = err.message;
+			}
+
+			expect(message).toBe("rejecting");
+			expect(document.body.innerHTML).toBe("<p>0</p>");
+			render1(2);
+			expect(document.body.innerHTML).toBe("<p>2</p>");
+		});
 	});
 
 	test("async mount with refresh", async () => {
