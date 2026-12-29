@@ -3228,7 +3228,8 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	}
 
 	if (typeof ret.el.tag === "function") {
-		return unmountComponent(ret.ctx!, isNested);
+		// A component has not run if a sibling before it threw.
+		return ret.ctx && unmountComponent(ret.ctx, isNested);
 	} else if (ret.el.tag === Fragment) {
 		return unmountChildren(adapter, host, ctx, root, ret, isNested);
 	} else if (ret.el.tag === Portal) {

@@ -955,6 +955,34 @@ describe("errors", () => {
 		expect(document.body.innerHTML).toBe("<div><span>Hello</span></div>");
 	});
 
+	test("a component throws before its sibling has run", () => {
+		function Thrower(): Child {
+			throw new Error("boom");
+		}
+
+		const sibling = Sinon.fake();
+		function Sibling(): Child {
+			sibling();
+			return <span>Sibling</span>;
+		}
+
+		const tree = () => (
+			<div>
+				<Thrower />
+				<p>
+					<Sibling />
+				</p>
+				<Sibling />
+			</div>
+		);
+
+		expect(() => renderer.render(tree(), document.body)).toThrow("boom");
+		renderer.render(<div>Hello</div>, document.body);
+		expect(() => renderer.render(tree(), document.body)).toThrow("boom");
+		expect(sibling.callCount).toBe(0);
+		expect(document.body.innerHTML).toBe("<div>Hello</div>");
+	});
+
 	test("diffs which are abandoned when a sibling throws do not go unhandled", async () => {
 		const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 		async function Late(): Promise<Child> {
