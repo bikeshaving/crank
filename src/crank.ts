@@ -433,7 +433,8 @@ const IsSchedulingFallback = 1 << 7;
 const IsUnmounted = 1 << 8;
 // TODO: Is this flag still necessary or can we use IsUnmounted?
 const IsErrored = 1 << 9;
-const IsResurrecting = 1 << 10;
+/** Set while pruning, on the children of the list which is shown. */
+const IsShown = 1 << 10;
 // TODO: Maybe we can get rid of IsSyncGen and IsAsyncGen
 const IsSyncGen = 1 << 11;
 const IsAsyncGen = 1 << 12;
@@ -450,11 +451,14 @@ const IsSchedulingRefresh = 1 << 17;
  */
 const IsSupersededByRefresh = 1 << 18;
 
+/** Set while pruning, on the children of the lists which are pending. */
+const IsPending = 1 << 19;
+
 /**
- * A flag for the clone of a retainer which was resurrected before it had
- * committed. If the clone commits, it creates a node which is not shared.
+ * A flag for a retainer which is in no list, but is shown until the component
+ * which replaced it has finished scheduling.
  */
-const IsUncommittedClone = 1 << 19;
+const IsHeld = 1 << 20;
 
 function getFlag(ret: Retainer<unknown>, flag: number): boolean {
 	return !!(ret.f & flag);
@@ -492,12 +496,12 @@ class Retainer<TNode, TScope = unknown> {
 	// A pendingDiff resolver. The argument is only used for thenable adoption,
 	// and one call site resolves with an array of diffs.
 	declare onNextDiff: ((diff: unknown) => void) | undefined;
-	declare graveyard: Array<Retainer<TNode, TScope>> | undefined;
 	/**
-	 * Children removed by diffs which have not settled, oldest diff first. They
-	 * stay in place until their diff or a later one settles.
+	 * Set while the children which are shown are not the latest children. The
+	 * first list is the one which was last committed, and the last list has the
+	 * same children as this retainer.
 	 */
-	declare removals: Array<Array<Retainer<TNode, TScope>>> | undefined;
+	declare lists: Array<ChildList<TNode, TScope>> | undefined;
 	declare lingerers:
 		| Array<Set<Retainer<TNode, TScope>> | undefined>
 		| undefined;
@@ -512,30 +516,21 @@ class Retainer<TNode, TScope = unknown> {
 		this.oldProps = undefined;
 		this.pendingDiff = undefined;
 		this.onNextDiff = undefined;
-		this.graveyard = undefined;
-		this.removals = undefined;
+		this.lists = undefined;
 		this.lingerers = undefined;
 	}
 }
 
-function cloneRetainer<TNode, TScope>(
-	ret: Retainer<TNode, TScope>,
-): Retainer<TNode, TScope> {
-	const clone = new Retainer<TNode, TScope>(ret.el);
-	clone.f = ret.f;
-	clone.ctx = ret.ctx;
-	clone.children = ret.children;
-	clone.fallback = ret.fallback;
-	clone.value = ret.value;
-	clone.scope = ret.scope;
-	clone.oldProps = ret.oldProps;
-	clone.pendingDiff = ret.pendingDiff;
-	clone.onNextDiff = ret.onNextDiff;
-	clone.graveyard = ret.graveyard;
-	clone.removals = ret.removals;
-	clone.lingerers = ret.lingerers;
+interface ChildList<TNode, TScope> {
+	children: Retainer<TNode, TScope>["children"];
+	/** Whether the diff which created the list has settled. */
+	settled: boolean;
+}
 
-	return clone;
+function getShownChildren<TNode, TScope>(
+	ret: Retainer<TNode, TScope>,
+): Retainer<TNode, TScope>["children"] {
+	return ret.lists ? ret.lists[0].children : ret.children;
 }
 
 /**
@@ -550,10 +545,6 @@ function getValue<TNode>(
 ): ElementValue<TNode> {
 	if (getFlag(ret, IsScheduling) && isNested) {
 		return ret.fallback ? getValue(ret.fallback, isNested, index) : undefined;
-	} else if (ret.fallback && !getFlag(ret, DidDiff)) {
-		return ret.fallback
-			? getValue(ret.fallback, isNested, index)
-			: ret.fallback;
 	} else if (ret.el.tag === Portal) {
 		return;
 	} else if (ret.el.tag === Fragment || typeof ret.el.tag === "function") {
@@ -580,7 +571,7 @@ function getChildValues<TNode>(
 ): Array<TNode> {
 	const values: Array<TNode> = [];
 	const lingerers = ret.lingerers;
-	const rawChildren = ret.children;
+	const rawChildren = getShownChildren(ret);
 	const isChildrenArray = Array.isArray(rawChildren);
 	const childrenLength =
 		rawChildren === undefined
@@ -1226,26 +1217,130 @@ function renderRoot<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 }
 
 /**
- * Moves what a diff and the diffs before it removed to the graveyard, so that
- * the next commit unmounts it. Does nothing if a later diff already has.
+ * Marks a list as settled, along with newer lists which have the same children.
+ * Retainers are updated in place, so there is no difference between them.
  */
-function bury<TNode, TScope>(
+function settleList<TNode, TScope>(
 	parent: Retainer<TNode, TScope>,
-	removed: Array<Retainer<TNode, TScope>> | undefined,
+	list: ChildList<TNode, TScope>,
 ): void {
-	if (removed && parent.removals) {
-		const buried = parent.removals.splice(
-			0,
-			parent.removals.indexOf(removed) + 1,
-		);
-		for (let i = 0; i < buried.length; i++) {
-			(parent.graveyard = parent.graveyard || []).push(...buried[i]);
-		}
-
-		if (!parent.removals.length) {
-			parent.removals = undefined;
+	list.settled = true;
+	if (parent.lists) {
+		const children = wrap(list.children);
+		for (let i = parent.lists.indexOf(list) + 1; i < parent.lists.length; i++) {
+			const children1 = wrap(parent.lists[i].children);
+			if (
+				children1.length === children.length &&
+				children1.every((child, j) => child === children[j])
+			) {
+				parent.lists[i].settled = true;
+			}
 		}
 	}
+}
+
+/**
+ * Replaces the children of a retainer once they have been diffed. If the old
+ * children are still needed, because the diff is pending or because some of them
+ * were dropped, the lists are kept for the next commit.
+ */
+function replaceChildren<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+	children: Retainer<TNode, TScope>["children"],
+	isDropping: boolean,
+	diff: Promise<undefined> | undefined,
+): Promise<undefined> | undefined {
+	let list: ChildList<TNode, TScope> | undefined;
+	if (diff || isDropping || parent.lists) {
+		list = {children, settled: !diff};
+		(parent.lists = parent.lists || [
+			{children: parent.children, settled: true},
+		]).push(list);
+	}
+
+	parent.children = children;
+	if (!diff) {
+		setFlag(parent, DidDiff);
+		if (parent.onNextDiff) {
+			parent.onNextDiff(undefined);
+			parent.onNextDiff = undefined;
+		}
+
+		parent.pendingDiff = undefined;
+		return;
+	}
+
+	let onNextDiff!: (diff: unknown) => void;
+	const diff1 = (parent.pendingDiff = safeRace([
+		diff.finally(() => {
+			setFlag(parent, DidDiff);
+			settleList(parent, list!);
+		}),
+		new Promise<any>((resolve) => (onNextDiff = resolve)),
+	]));
+
+	if (parent.onNextDiff) {
+		parent.onNextDiff(diff1);
+	}
+
+	parent.onNextDiff = onNextDiff;
+	return diff1;
+}
+
+/**
+ * Finds a retainer for a child whose tag does not match the latest retainer in
+ * its place. Retainers which are pending or still shown are reused if they have
+ * the same tag, so that their state is preserved. This is useful for when a
+ * Suspense component re-renders and the children are re-rendered quickly.
+ */
+function replaceRetainer<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+	ret: Retainer<TNode, TScope>,
+	child: Element,
+	index: number,
+	siblings: Array<Retainer<TNode, TScope> | undefined> | undefined,
+): Retainer<TNode, TScope> {
+	let predecessor = ret;
+	let candidate = ret.fallback;
+	while (
+		candidate &&
+		(candidate.el.tag !== child.tag ||
+			(siblings && siblings.includes(candidate)))
+	) {
+		predecessor = candidate;
+		candidate = candidate.fallback;
+	}
+
+	if (candidate) {
+		setFlag(candidate, IsHeld, false);
+		if (!getFlag(candidate, DidCommit)) {
+			predecessor.fallback = candidate.fallback;
+			candidate.fallback = ret;
+		}
+	} else if (parent.lists) {
+		const latest = wrap(parent.children);
+		for (let i = parent.lists.length - 2; i >= 0 && !candidate; i--) {
+			const ret1 = wrap(parent.lists[i].children)[index];
+			if (
+				ret1 &&
+				ret1.el.tag === child.tag &&
+				ret1.el.props.key === child.props.key &&
+				!latest.includes(ret1) &&
+				!(siblings && siblings.includes(ret1))
+			) {
+				candidate = ret1;
+			}
+		}
+	}
+
+	if (candidate) {
+		candidate.el = child;
+		return candidate;
+	}
+
+	const result = new Retainer<TNode, TScope>(child);
+	result.fallback = ret;
+	return result;
 }
 
 function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
@@ -1259,7 +1354,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 ): Promise<undefined> | undefined {
 	let child = narrow(newChildren);
 	let ret = parent.children as Retainer<TNode, TScope> | undefined;
-	let graveyard: Array<Retainer<TNode, TScope>> | undefined;
+	let isDropping = false;
 	let diff: Promise<undefined> | undefined;
 	if (typeof child === "object") {
 		let childCopied = false;
@@ -1268,7 +1363,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		const newKey = child.props.key;
 		if (oldKey !== newKey) {
 			if (typeof ret === "object") {
-				(graveyard = graveyard || []).push(ret);
+				isDropping = true;
 			}
 			ret = undefined;
 		}
@@ -1288,31 +1383,8 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 					childCopied = true;
 				}
 			} else if (ret) {
-				let candidateFound = false;
-				for (
-					let predecessor = ret, candidate = ret.fallback;
-					candidate;
-					predecessor = candidate, candidate = candidate.fallback
-				) {
-					if (candidate.el.tag === child.tag) {
-						const clone = cloneRetainer(candidate);
-						setFlag(clone, IsResurrecting);
-						setFlag(clone, IsUncommittedClone, !getFlag(candidate, DidCommit));
-						predecessor.fallback = clone;
-						const fallback = ret;
-						ret = candidate;
-						ret.el = child;
-						ret.fallback = fallback;
-						setFlag(ret, DidDiff, false);
-						candidateFound = true;
-						break;
-					}
-				}
-				if (!candidateFound) {
-					const fallback = ret;
-					ret = new Retainer<TNode, TScope>(child);
-					ret.fallback = fallback;
-				}
+				ret = replaceRetainer(parent, ret, child, 0, undefined);
+				isDropping = true;
 			} else {
 				ret = new Retainer<TNode, TScope>(child);
 			}
@@ -1351,54 +1423,25 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			ret.el.props.value = child;
 		} else {
 			if (typeof ret === "object") {
-				(graveyard = graveyard || []).push(ret);
+				isDropping = true;
 			}
 
 			ret = new Retainer<TNode, TScope>(createElement(Text, {value: child}));
 		}
 	} else {
 		if (typeof ret === "object") {
-			(graveyard = graveyard || []).push(ret);
+			isDropping = true;
 		}
 
 		ret = undefined;
 	}
 
-	if (graveyard || parent.removals) {
-		graveyard = graveyard || [];
-		(parent.removals = parent.removals || []).push(graveyard);
-	}
-
-	parent.children = ret;
-	if (isPromiseLike(diff)) {
-		const diff1 = diff.finally(() => {
-			setFlag(parent, DidDiff);
-			bury(parent, graveyard);
-		});
-
-		let onNextDiffs!: (diff: unknown) => void;
-		const diff2 = (parent.pendingDiff = safeRace([
-			diff1,
-			new Promise<any>((resolve) => (onNextDiffs = resolve)),
-		]));
-
-		if (parent.onNextDiff) {
-			parent.onNextDiff(diff2);
-		}
-
-		parent.onNextDiff = onNextDiffs;
-		return diff2;
-	} else {
-		setFlag(parent, DidDiff);
-		bury(parent, graveyard);
-
-		if (parent.onNextDiff) {
-			parent.onNextDiff(diff);
-			parent.onNextDiff = undefined;
-		}
-
-		parent.pendingDiff = undefined;
-	}
+	return replaceChildren(
+		parent,
+		ret,
+		isDropping,
+		isPromiseLike(diff) ? diff : undefined,
+	);
 }
 
 function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
@@ -1430,7 +1473,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	let isAsync = false;
 	let oi = 0;
 	let oldLength = oldRetained.length;
-	let graveyard: Array<Retainer<TNode, TScope>> | undefined;
+	let isDropping = false;
 	for (let ni = 0, newLength = newChildren1.length; ni < newLength; ni++) {
 		// length checks to prevent index out of bounds deoptimizations.
 		let ret = oi >= oldLength ? undefined : oldRetained[oi];
@@ -1513,42 +1556,8 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 						childCopied = true;
 					}
 				} else if (ret) {
-					let candidateFound = false;
-					// we do not need to add the retainer to the graveyard if it is the
-					// fallback of another retainer
-					// search for the tag in fallback chain
-					for (
-						let predecessor = ret, candidate = ret.fallback;
-						candidate;
-						predecessor = candidate, candidate = candidate.fallback
-					) {
-						if (candidate.el.tag === child.tag) {
-							// If we find a retainer in the fallback chain with the same tag,
-							// we reuse it rather than creating a new retainer to preserve
-							// state. This behavior is useful for when a Suspense component
-							// re-renders and the children are re-rendered quickly.
-							const clone = cloneRetainer(candidate);
-							setFlag(clone, IsResurrecting);
-							setFlag(
-								clone,
-								IsUncommittedClone,
-								!getFlag(candidate, DidCommit),
-							);
-							predecessor.fallback = clone;
-							const fallback = ret;
-							ret = candidate;
-							ret.el = child;
-							ret.fallback = fallback;
-							setFlag(ret, DidDiff, false);
-							candidateFound = true;
-							break;
-						}
-					}
-					if (!candidateFound) {
-						const fallback = ret;
-						ret = new Retainer<TNode, TScope>(child);
-						ret.fallback = fallback;
-					}
+					ret = replaceRetainer(parent, ret, child, ni, newRetained);
+					isDropping = true;
 				} else {
 					ret = new Retainer<TNode, TScope>(child);
 				}
@@ -1591,14 +1600,14 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				ret.el.props.value = child;
 			} else {
 				if (typeof ret === "object") {
-					(graveyard = graveyard || []).push(ret);
+					isDropping = true;
 				}
 
 				ret = new Retainer<TNode, TScope>(createElement(Text, {value: child}));
 			}
 		} else {
 			if (typeof ret === "object") {
-				(graveyard = graveyard || []).push(ret);
+				isDropping = true;
 			}
 
 			ret = undefined;
@@ -1617,54 +1626,20 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				!seenKeys ||
 				!seenKeys.has(ret.el.props.key))
 		) {
-			(graveyard = graveyard || []).push(ret);
+			isDropping = true;
 		}
 	}
 
 	if (childrenByKey !== undefined && childrenByKey.size > 0) {
-		graveyard = graveyard || [];
-		for (const ret of childrenByKey.values()) {
-			graveyard.push(ret);
-		}
+		isDropping = true;
 	}
 
-	if (graveyard || parent.removals) {
-		graveyard = graveyard || [];
-		(parent.removals = parent.removals || []).push(graveyard);
-	}
-
-	parent.children = unwrap(newRetained);
-	if (isAsync) {
-		const diffs1 = Promise.all(diffs)
-			.then(() => undefined)
-			.finally(() => {
-				setFlag(parent, DidDiff);
-				bury(parent, graveyard);
-			});
-
-		let onNextDiffs!: (diff: unknown) => void;
-		const diffs2 = (parent.pendingDiff = safeRace([
-			diffs1,
-			new Promise<any>((resolve) => (onNextDiffs = resolve)),
-		]));
-
-		if (parent.onNextDiff) {
-			parent.onNextDiff(diffs2);
-		}
-
-		parent.onNextDiff = onNextDiffs;
-		return diffs2;
-	} else {
-		setFlag(parent, DidDiff);
-		bury(parent, graveyard);
-
-		if (parent.onNextDiff) {
-			parent.onNextDiff(diffs);
-			parent.onNextDiff = undefined;
-		}
-
-		parent.pendingDiff = undefined;
-	}
+	return replaceChildren(
+		parent,
+		unwrap(newRetained),
+		isDropping,
+		isAsync ? Promise.all(diffs).then(() => undefined) : undefined,
+	);
 }
 
 function getInflightDiff(
@@ -1820,10 +1795,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			);
 		}
 
-		if (ret.fallback) {
-			unmount(adapter, host, ctx, root, ret.fallback, false);
-			ret.fallback = undefined;
-		}
+		ret.fallback = undefined;
 	}
 
 	if (skippedHydrationNodes) {
@@ -1865,7 +1837,8 @@ function commitChildren<
 	hydrationNodes: Array<TNode> | undefined,
 ): Array<TNode> {
 	let values: Array<TNode> = [];
-	const rawChildren = parent.children;
+	const dropped = dropLists(parent);
+	const rawChildren = getShownChildren(parent);
 	const isChildrenArray = Array.isArray(rawChildren);
 	const childrenLength =
 		rawChildren === undefined
@@ -1891,19 +1864,6 @@ function commitChildren<
 					child.ctx!.schedule.promise,
 				);
 				isSchedulingFallback = true;
-			}
-
-			if (!getFlag(child, DidDiff) && getFlag(child, DidCommit)) {
-				// If this child has not diffed but has committed, it means it is a
-				// fallback that is being resurrected.
-				for (const node of getChildValues(child)) {
-					adapter.remove({
-						node,
-						parentNode: host.value as TNode,
-						isNested: false,
-						root,
-					});
-				}
 			}
 
 			child = child.fallback;
@@ -1987,13 +1947,8 @@ function commitChildren<
 		}
 	}
 
-	if (parent.graveyard) {
-		for (let i = 0; i < parent.graveyard.length; i++) {
-			const child = parent.graveyard[i];
-			unmount(adapter, host, ctx, root, child, false);
-		}
-
-		parent.graveyard = undefined;
+	if (dropped) {
+		prune(adapter, host, ctx, root, parent, dropped);
 	}
 
 	if (parent.lingerers) {
@@ -2003,6 +1958,148 @@ function commitChildren<
 	}
 
 	return values;
+}
+
+/**
+ * Drops the lists which are older than the last list which has settled.
+ */
+function dropLists<TNode, TScope>(
+	parent: Retainer<TNode, TScope>,
+): Array<ChildList<TNode, TScope>> | undefined {
+	const lists = parent.lists;
+	if (lists) {
+		let i = lists.length - 1;
+		while (!lists[i].settled) {
+			i--;
+		}
+
+		const dropped = i > 0 ? lists.splice(0, i) : undefined;
+		if (lists.length === 1) {
+			parent.lists = undefined;
+		}
+
+		return dropped;
+	}
+}
+
+function flagChildren<TNode>(
+	children: Retainer<TNode>["children"],
+	flag: number,
+	value: boolean,
+): void {
+	if (Array.isArray(children)) {
+		for (let i = 0; i < children.length; i++) {
+			const child = children[i];
+			if (child) {
+				setFlag(child, flag, value);
+			}
+		}
+	} else if (children) {
+		setFlag(children, flag, value);
+	}
+}
+
+/**
+ * Unmounts the children of dropped lists which are in none of the other lists.
+ */
+function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
+	host: Retainer<TNode, TScope>,
+	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
+	root: TRoot | undefined,
+	parent: Retainer<TNode, TScope>,
+	dropped: Array<ChildList<TNode, TScope>>,
+): void {
+	const shown = getShownChildren(parent);
+	const lists = parent.lists;
+	flagChildren(shown, IsShown, true);
+	if (lists) {
+		for (let i = 1; i < lists.length; i++) {
+			flagChildren(lists[i].children, IsPending, true);
+		}
+	}
+
+	const candidates = new Set<Retainer<TNode, TScope>>();
+	for (let i = 0; i < dropped.length; i++) {
+		for (const child of wrap(dropped[i].children)) {
+			if (child && !getFlag(child, IsShown)) {
+				candidates.add(child);
+			}
+		}
+	}
+
+	for (const child of wrap(shown)) {
+		if (child && getFlag(child, IsScheduling)) {
+			for (let ret = child.fallback; ret; ret = ret.fallback) {
+				if (candidates.delete(ret) && !getFlag(ret, IsPending)) {
+					setFlag(ret, IsHeld);
+				}
+			}
+		}
+	}
+
+	for (const child of candidates) {
+		if (getFlag(child, IsPending)) {
+			detach(adapter, host, root, child);
+		} else {
+			unmount(adapter, host, ctx, root, child, false);
+		}
+	}
+
+	flagChildren(shown, IsShown, false);
+	if (lists) {
+		for (let i = 1; i < lists.length; i++) {
+			flagChildren(lists[i].children, IsPending, false);
+		}
+	}
+}
+
+/**
+ * Removes the nodes of a retainer which is not shown but might be again.
+ */
+function detach<TNode, TRoot extends TNode | undefined>(
+	adapter: RenderAdapter<TNode, any, TRoot, any>,
+	host: Retainer<TNode>,
+	root: TRoot | undefined,
+	ret: Retainer<TNode>,
+): void {
+	for (const node of wrap(getValue(ret))) {
+		adapter.remove({
+			node: node as TNode,
+			parentNode: host.value as TNode,
+			isNested: false,
+			root,
+		});
+	}
+}
+
+/**
+ * Unmounts the retainers which were shown in place of a scheduling component.
+ */
+function releaseFallback<
+	TNode,
+	TScope,
+	TRoot extends TNode | undefined,
+	TResult,
+>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
+	host: Retainer<TNode>,
+	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
+	root: TRoot | undefined,
+	ret: Retainer<TNode>,
+	isNested: boolean,
+): void {
+	const fallback = ret.fallback;
+	ret.fallback = undefined;
+	if (fallback) {
+		if (getFlag(fallback, IsHeld)) {
+			setFlag(fallback, IsHeld, false);
+			// This releases the fallback of the fallback as well.
+			unmount(adapter, host, ctx, root, fallback, isNested);
+		} else if (getFlag(fallback, DidCommit) && !getFlag(fallback, IsShown)) {
+			detach(adapter, host, root, fallback);
+		}
+	}
 }
 
 function commitText<TNode, TScope, TRoot extends TNode | undefined>(
@@ -2359,26 +2456,16 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	ret: Retainer<TNode>,
 	isNested: boolean,
 ): void {
-	// TODO: set the IsUnmounted flag consistently for all retainers
-	if (ret.fallback) {
-		unmount(adapter, host, ctx, root, ret.fallback, isNested);
-		ret.fallback = undefined;
-	}
-
-	if (getFlag(ret, IsResurrecting)) {
-		// The children are shared with the retainer which was cloned.
-		if (
-			getFlag(ret, IsUncommittedClone) &&
-			typeof ret.el.tag !== "function" &&
-			ret.el.tag !== Fragment &&
-			ret.el.tag !== Portal
-		) {
-			unmountNode(adapter, host, ctx, root, ret, isNested);
+	if (typeof ret.el.tag !== "function") {
+		// Components can be unmounted a second time while they linger.
+		if (getFlag(ret, IsUnmounted)) {
+			return;
 		}
 
-		return;
+		setFlag(ret, IsUnmounted);
 	}
 
+	releaseFallback(adapter, host, ctx, root, ret, isNested);
 	if (ret.lingerers) {
 		for (let i = 0; i < ret.lingerers.length; i++) {
 			const lingerers = ret.lingerers[i];
@@ -2403,33 +2490,22 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	} else {
 		unmountChildren(adapter, ret, ctx, root, ret, true);
-		unmountNode(adapter, host, ctx, root, ret, isNested);
-	}
-}
-
-function unmountNode<TNode, TScope, TRoot extends TNode | undefined, TResult>(
-	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
-	host: Retainer<TNode>,
-	ctx: ContextState<TNode, TScope, TRoot, TResult> | undefined,
-	root: TRoot | undefined,
-	ret: Retainer<TNode>,
-	isNested: boolean,
-): void {
-	if (getFlag(ret, DidCommit)) {
-		if (ctx) {
-			// Remove the value from every context which shares the same host.
-			removeEventTargetDelegates(
-				ctx.ctx,
-				[ret.value],
-				(ctx1) => ctx1[_ContextState].host === host,
-			);
+		if (getFlag(ret, DidCommit)) {
+			if (ctx) {
+				// Remove the value from every context which shares the same host.
+				removeEventTargetDelegates(
+					ctx.ctx,
+					[ret.value],
+					(ctx1) => ctx1[_ContextState].host === host,
+				);
+			}
+			adapter.remove({
+				node: ret.value as TNode,
+				parentNode: host.value as TNode,
+				isNested,
+				root,
+			});
 		}
-		adapter.remove({
-			node: ret.value as TNode,
-			parentNode: host.value as TNode,
-			isNested,
-			root,
-		});
 	}
 }
 
@@ -2446,31 +2522,17 @@ function unmountChildren<
 	ret: Retainer<TNode>,
 	isNested: boolean,
 ): void {
-	if (ret.removals) {
-		bury(ret, ret.removals[ret.removals.length - 1]);
-	}
-
-	if (ret.graveyard) {
-		for (let i = 0; i < ret.graveyard.length; i++) {
-			const child = ret.graveyard[i];
-			unmount(adapter, host, ctx, root, child, isNested);
-		}
-
-		ret.graveyard = undefined;
-	}
-
-	const rawChildren = ret.children;
-	if (Array.isArray(rawChildren)) {
-		for (let i = 0; i < rawChildren.length; i++) {
-			const child = rawChildren[i];
-			if (typeof child === "object") {
+	const lists = ret.lists || [{children: ret.children, settled: true}];
+	ret.lists = undefined;
+	for (let i = 0; i < lists.length; i++) {
+		for (const child of wrap(lists[i].children)) {
+			if (child) {
 				unmount(adapter, host, ctx, root, child, isNested);
 			}
 		}
-	} else if (rawChildren !== undefined) {
-		unmount(adapter, host, ctx, root, rawChildren, isNested);
 	}
 }
+
 const provisionMaps = new WeakMap<ContextState, Map<unknown, unknown>>();
 
 // The value parameter is any because these sets erase each context's TResult:
@@ -3394,7 +3456,11 @@ async function pullComponent<TNode, TResult>(
 		return;
 	}
 
-	ctx.pull = {iterationP: undefined, diff: undefined, onChildError: undefined};
+	ctx.pull = {
+		iterationP: undefined,
+		diff: undefined,
+		onChildError: undefined,
+	};
 
 	// TODO: replace done with iteration
 	//let iteration: ChildrenIteratorResult | undefined;
@@ -3662,18 +3728,14 @@ function commitComponent<TNode>(
 			const scheduleCallbacksP = Promise.all(schedulePromises1).then(() => {
 				setFlag(ctx.ret, IsScheduling, wasScheduling);
 				propagateComponent(ctx);
-				if (ctx.ret.fallback) {
-					unmount(
-						ctx.adapter,
-						ctx.host,
-						ctx.parent,
-						ctx.root,
-						ctx.ret.fallback,
-						false,
-					);
-				}
-
-				ctx.ret.fallback = undefined;
+				releaseFallback(
+					ctx.adapter,
+					ctx.host,
+					ctx.parent,
+					ctx.root,
+					ctx.ret,
+					false,
+				);
 			});
 
 			let onAbort!: () => void;
@@ -3698,18 +3760,14 @@ function commitComponent<TNode>(
 			propagateComponent(ctx);
 		}
 
-		if (ctx.ret.fallback) {
-			unmount(
-				ctx.adapter,
-				ctx.host,
-				ctx.parent,
-				ctx.root,
-				ctx.ret.fallback,
-				false,
-			);
-		}
-
-		ctx.ret.fallback = undefined;
+		releaseFallback(
+			ctx.adapter,
+			ctx.host,
+			ctx.parent,
+			ctx.root,
+			ctx.ret,
+			false,
+		);
 		setFlag(ctx.ret, IsUpdating, false);
 	}
 
@@ -3743,20 +3801,16 @@ function isRetainerActive<TNode>(
 			current !== host &&
 			((typeof current.el.tag === "string" && current.el.tag !== Fragment) ||
 				current.el.tag === Portal);
-		if (current.children && !isHostBoundary) {
-			if (Array.isArray(current.children)) {
-				for (const child of current.children) {
-					if (child) {
-						stack.push(child);
-					}
+		if (!isHostBoundary) {
+			for (const child of wrap(getShownChildren(current))) {
+				if (child) {
+					stack.push(child);
 				}
-			} else {
-				stack.push(current.children);
 			}
 		}
 
 		// Add fallback chains (only if current retainer is using fallback)
-		if (current.fallback && !getFlag(current, DidDiff)) {
+		if (current.fallback && getFlag(current, IsScheduling)) {
 			stack.push(current.fallback);
 		}
 	}
