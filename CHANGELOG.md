@@ -38,6 +38,17 @@
   names of their attributes.
 
 ### Performance
+- **Refreshing a component does not touch its siblings**
+  The parent is only rearranged if the nodes of the component changed.
+- **Props, text and children which have not changed are skipped**
+  The DOM renderer used to compare them with the DOM in every render. Props
+  which users and browsers change, like `value`, `checked` and `open`, are still
+  compared. Other changes which are made to the DOM from outside, like an added
+  class, now stay until the prop changes. Objects are always applied, because
+  they might have been mutated.
+- **`arrange()` in custom renderers is passed `isArranged`**
+  It is true if the children are already in place.
+
 - **The `jsx` template tag caches static subtrees** (#383)
   Parts of a template with no expressions are built once and the same element
   instance is returned on every call, so re-renders skip them by identity.

@@ -126,7 +126,13 @@ arrange({node, children}) {
 ```
 
 **Parameters:** `tag`, `tagName`, `node`, `props`, `children`, `oldProps`,
-`root`
+`scope`, `root`, `isArranged`
+
+- `isArranged`: Whether the children are the same nodes in the same order as in
+  the last call, so there is nothing to move.
+
+When a component refreshes and its nodes stay the same, `arrange` is not called
+for its parent.
 
 #### `remove(data): void`
 Removes a node when an element is unmounted.
