@@ -3724,6 +3724,46 @@ export type ComponentPropsOrProps<T> = T extends (...args: any[]) => unknown
 const _ContextState = Symbol.for("crank.ContextState");
 
 /**
+ * Iterates over the props of a component. This is not a generator because every
+ * update of a component in a for...of loop would have to resume it as well.
+ */
+class PropsIterator<TProps> implements IterableIterator<TProps, undefined> {
+	declare private ctx: ContextState | undefined;
+
+	constructor(ctx: ContextState) {
+		this.ctx = ctx;
+	}
+
+	next(): IteratorResult<TProps, undefined> {
+		const ctx = this.ctx;
+		if (!ctx || getFlag(ctx.ret, IsUnmounted) || getFlag(ctx, IsErrored)) {
+			return this.return();
+		} else if (getFlag(ctx, NeedsToYield)) {
+			this.return();
+			throw new Error(
+				`<${getTagName(ctx.ret.el.tag)}> context iterated twice without a yield`,
+			);
+		}
+
+		setFlag(ctx, NeedsToYield);
+		return {value: ctx.ret.el.props as TProps, done: false};
+	}
+
+	return(): IteratorResult<TProps, undefined> {
+		if (this.ctx) {
+			setFlag(this.ctx, IsInForOfLoop, false);
+			this.ctx = undefined;
+		}
+
+		return {value: undefined, done: true};
+	}
+
+	[Symbol.iterator](): this {
+		return this;
+	}
+}
+
+/**
  * A class which is instantiated and passed to every component as its this
  * value/second parameter. Contexts form a tree just like elements and all
  * components in the element tree are connected via contexts. Components can
@@ -3779,24 +3819,9 @@ export class Context<
 		);
 	}
 
-	*[Symbol.iterator](): Generator<ComponentPropsOrProps<T>, undefined> {
-		const ctx = this[_ContextState];
-		setFlag(ctx, IsInForOfLoop);
-		try {
-			while (!getFlag(ctx.ret, IsUnmounted) && !getFlag(ctx, IsErrored)) {
-				if (getFlag(ctx, NeedsToYield)) {
-					throw new Error(
-						`<${getTagName(ctx.ret.el.tag)}> context iterated twice without a yield`,
-					);
-				} else {
-					setFlag(ctx, NeedsToYield);
-				}
-
-				yield ctx.ret.el.props as ComponentPropsOrProps<T>;
-			}
-		} finally {
-			setFlag(ctx, IsInForOfLoop, false);
-		}
+	[Symbol.iterator](): PropsIterator<ComponentPropsOrProps<T>> {
+		setFlag(this[_ContextState], IsInForOfLoop);
+		return new PropsIterator(this[_ContextState]);
 	}
 
 	async *[Symbol.asyncIterator](): AsyncGenerator<
@@ -4270,6 +4295,24 @@ function enqueueComponent<TNode, TResult>(
 	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
 ): Promise<undefined> | undefined {
 	if (!ctx.inflight) {
+		if (
+			ctx.iterator &&
+			!getFlag(ctx, IsAsyncGen) &&
+			!getFlag(ctx.ret, IsUnmounted)
+		) {
+			ctx.ready = undefined;
+			setFlag(ctx, IsSupersededByRefresh, false);
+			const diff = resumeSyncGenerator<TNode, TResult>(ctx);
+			if (diff) {
+				ctx.inflight = [
+					diff.catch(NOOP).finally(() => advanceComponent(ctx)),
+					diff,
+				];
+			}
+
+			return diff;
+		}
+
 		const [block, diff] = runComponent<TNode, TResult>(ctx);
 		if (block) {
 			// if block is a promise, diff is a promise
@@ -4302,6 +4345,58 @@ function enqueueComponent<TNode, TResult>(
 function advanceComponent(ctx: ContextState): void {
 	ctx.inflight = ctx.enqueued;
 	ctx.enqueued = undefined;
+}
+
+/** Runs a sync generator component which has already yielded. */
+function resumeSyncGenerator<TNode, TResult>(
+	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
+): Promise<undefined> | undefined {
+	const tagName = getTagName(ctx.ret.el.tag);
+	let iteration: ChildrenIteratorResult;
+	try {
+		setFlag(ctx, IsExecuting);
+		const oldResult = ctx.adapter.read(getValue(ctx.ret));
+		markStart(tagName);
+		iteration = ctx.iterator!.next(oldResult) as ChildrenIteratorResult;
+		measureMark(tagName);
+	} catch (err) {
+		setFlag(ctx, IsErrored);
+		throw err;
+	} finally {
+		setFlag(ctx, IsExecuting, false);
+	}
+
+	return diffSyncGenerator(ctx, iteration);
+}
+
+function diffSyncGenerator<TNode, TResult>(
+	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
+	iteration: ChildrenIteratorResult,
+): Promise<undefined> | undefined {
+	if (isPromiseLike(iteration)) {
+		throw new Error("Mixed generator component");
+	}
+
+	if (
+		(ctx.f & (IsInForOfLoop | NeedsToYield | IsSchedulingRefresh)) ===
+			IsInForOfLoop &&
+		!getFlag(ctx.ret, IsUnmounted)
+	) {
+		console.error(
+			`Component <${getTagName(ctx.ret.el.tag)}> yielded/returned more than once in for...of loop`,
+		);
+	}
+
+	ctx.f &= ~(NeedsToYield | IsSchedulingRefresh);
+	if (iteration.done) {
+		ctx.iterator = undefined;
+	}
+
+	return diffComponentChildren<TNode, TResult>(
+		ctx,
+		iteration.value as Children,
+		!iteration.done,
+	);
 }
 
 /**
@@ -4425,52 +4520,17 @@ function runComponent<TNode, TResult>(
 	}
 
 	if (!getFlag(ctx, IsAsyncGen)) {
-		// sync generator component
 		if (!initial) {
-			try {
-				setFlag(ctx, IsExecuting);
-				const oldResult = ctx.adapter.read(getValue(ctx.ret));
-				markStart(tagName);
-				iteration = ctx.iterator!.next(oldResult);
-				measureMark(tagName);
-			} catch (err) {
-				setFlag(ctx, IsErrored);
-				throw err;
-			} finally {
-				setFlag(ctx, IsExecuting, false);
-			}
-		} else {
-			measureMark(tagName);
+			const diff = resumeSyncGenerator<TNode, TResult>(ctx);
+			return [diff && diff.catch(NOOP), diff];
 		}
 
-		if (isPromiseLike(iteration)) {
-			throw new Error("Mixed generator component");
-		}
-
-		if (
-			getFlag(ctx, IsInForOfLoop) &&
-			!getFlag(ctx, NeedsToYield) &&
-			!getFlag(ctx.ret, IsUnmounted) &&
-			!getFlag(ctx, IsSchedulingRefresh)
-		) {
-			console.error(
-				`Component <${getTagName(ctx.ret.el.tag)}> yielded/returned more than once in for...of loop`,
-			);
-		}
-
-		setFlag(ctx, NeedsToYield, false);
-		setFlag(ctx, IsSchedulingRefresh, false);
-		if (iteration.done) {
-			ctx.iterator = undefined;
-		}
-
-		const diff = diffComponentChildren<TNode, TResult>(
+		measureMark(tagName);
+		const diff = diffSyncGenerator<TNode, TResult>(
 			ctx,
-			iteration.value as Children,
-			!iteration.done,
+			iteration as ChildrenIteratorResult,
 		);
-		const block = isPromiseLike(diff) ? diff.catch(NOOP) : undefined;
-		return [block, diff];
+		return [diff && diff.catch(NOOP), diff];
 	} else {
 		if (getFlag(ctx, IsInForAwaitOfLoop)) {
 			// initializes the async generator loop
