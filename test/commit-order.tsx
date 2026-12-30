@@ -255,4 +255,30 @@ describe("commit order", () => {
 		await Promise.all([p1, p2]);
 		expect(document.body.innerHTML).toBe("<div>a<b>1slow</b></div>");
 	});
+
+	test("an element is given other children while the first render waits", async () => {
+		const p1 = renderer.render(
+			<div>
+				<i key="i" />
+				<p>
+					<Delay ms={10}>1</Delay>
+				</p>
+			</div>,
+			document.body,
+		);
+		const p2 = renderer.render(
+			<div>
+				<Delay key="delay" ms={70}>
+					<Delay ms={30}>a</Delay>
+				</Delay>
+				<p>
+					<Delay ms={50}>2</Delay>
+					<b />
+				</p>
+			</div>,
+			document.body,
+		);
+		await Promise.all([p1, p2]);
+		expect(document.body.innerHTML).toBe("<div>a<p>2<b></b></p></div>");
+	});
 });

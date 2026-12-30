@@ -2245,6 +2245,9 @@ function resume<T, TArgs extends Array<any>, TResult>(
  * When it does, it commits what is ready, waits wherever the diff is still
  * pending, and returns a promise if it had to wait. Otherwise the commit is
  * synchronous.
+ * @param isCommitted - Whether the commit has followed the diff to its end, so
+ * that only what it missed is left. Components which are rendering again are
+ * skipped, because they commit themselves.
  */
 function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, TResult>,
@@ -2256,6 +2259,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes: Array<TNode> | undefined,
 	following = false,
+	isCommitted = false,
 ): Promise<ElementValue<TNode>> | ElementValue<TNode> {
 	if (getFlag(ret, DidCommit) && !getFlag(ret, NeedsCommit)) {
 		return getValue(ret);
@@ -2316,6 +2320,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				schedulePromises,
 				hydrationNodes,
 				following,
+				isCommitted,
 			);
 		} else if (tag === Text) {
 			value = commitText(
@@ -2338,6 +2343,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				schedulePromises,
 				hydrationNodes,
 				following,
+				isCommitted,
 			);
 		}
 	}
@@ -2556,10 +2562,12 @@ function commitChildren<
 		if (
 			isCommitted &&
 			getFlag(child, DidCommit) &&
-			!(child.ctx && getFlag(child, NeedsCommit) && !isPending(child.ctx))
+			(!getFlag(child, NeedsCommit) ||
+				(child.ctx ? isPending(child.ctx) : isDiffing(child)))
 		) {
 			// If a component is rendering again, it commits itself. If it was
-			// scheduling when the commit reached it, it still has to be committed.
+			// scheduling when the commit reached it, or if its children had not all
+			// been diffed by then, it still has to be committed.
 			value = getValue(child, true);
 		} else if (!wasScheduling || child.ctx!.schedule) {
 			// This commits a component which is mounting when it is done scheduling.
@@ -2572,6 +2580,8 @@ function commitChildren<
 				root,
 				schedulePromises,
 				hydrationNodes,
+				false,
+				isCommitted,
 			) as ElementValue<TNode>;
 		}
 
@@ -2923,6 +2933,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes: Array<TNode> | undefined,
 	following = false,
+	isCommitted = false,
 ): Promise<ElementValue<TNode>> | ElementValue<TNode> {
 	const tag = ret.el.tag as string | symbol;
 	const tagName = getTagName(tag);
@@ -3076,6 +3087,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 					? undefined
 					: childHydrationNodes,
 				following,
+				isCommitted,
 			);
 	if (following && isPromiseLike(children)) {
 		return resume(
