@@ -1020,6 +1020,36 @@ export interface RenderAdapter<
 	}): void;
 
 	/**
+	 * Removes nodes which have the same parent at once.
+	 *
+	 * Only needed by renderers for which this is faster than calling remove() for
+	 * each node.
+	 */
+	removeAll?(data: {
+		nodes: Array<TNode>;
+		parentNode: TNode;
+		root: TRoot | undefined;
+	}): void;
+
+	/**
+	 * Copies a node which has just been created, along with everything in it.
+	 *
+	 * Only needed by renderers for which this is faster than creating the nodes
+	 * one by one. The copy does not have to include props which are functions.
+	 */
+	clone?(data: {node: TNode; root: TRoot | undefined}): TNode;
+
+	/** Whether clone() copies everything which the props of a node have set. */
+	isCloneable?(data: {
+		tag: string | symbol;
+		node: TNode;
+		props: Record<string, any>;
+	}): boolean;
+
+	/** Finds the first node in a node, or the one after a node, in a copy. */
+	walk?(node: TNode, isNext: boolean): TNode;
+
+	/**
 	 * Reads the final rendered value from an ElementValue.
 	 *
 	 * Called to extract the final result from rendered elements. This allows
@@ -1678,8 +1708,10 @@ function matchChild<TNode, TScope>(
 	} else {
 		if (child.props.copy && typeof child.props.copy !== "string") {
 			isCopied = true;
-		} else if (!isUnchanged(adapter, ret, child)) {
-			setFlag(ret, NeedsCommit | NeedsPatch);
+		} else if (typeof child.tag !== "function") {
+			if (!isUnchanged(adapter, ret, child)) {
+				setFlag(ret, NeedsCommit | NeedsPatch);
+			}
 		}
 
 		ret.el = child;
@@ -1721,6 +1753,13 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				);
 			} else if (typeof tag === "function") {
 				diff = diffComponent(adapter, root, host, ctx, scope, ret);
+				if (!getFlag(ret, NeedsCommit)) {
+					if (diff || ret.ctx!.schedule || scheduleMap.has(ret.ctx!)) {
+						ret.f |= NeedsCommit;
+					} else {
+						setFlag(ret.ctx!, IsUpdating, false);
+					}
+				}
 			} else {
 				diff = diffHost(adapter, root as TRoot, ctx, scope, ret);
 			}
@@ -2030,16 +2069,12 @@ function matchKeys<TNode, TScope>(
 	previous: Retainer<TNode, TScope> | undefined,
 	bits: number,
 ): MovedChildren | boolean {
-	const seenKeys = new Set<Key>();
 	let isLinked = false;
 	let old = parent.children;
 	if (previous) {
 		for (; old !== previous.fallback; old = old!.fallback) {
 			if (old!.mask < 0) {
 				isLinked = true;
-				if (old!.el.props.key !== undefined) {
-					seenKeys.add(old!.el.props.key);
-				}
 			}
 		}
 
@@ -2053,14 +2088,56 @@ function matchKeys<TNode, TScope>(
 	// so these are where they were.
 	const rest: Array<Retainer<TNode, TScope>> = [];
 	const indexes: Array<number> = [];
-	const childrenByKey = new Map<Key, Retainer<TNode, TScope>>();
 	for (; old; old = old.fallback) {
 		rest.push(old);
 		indexes.push(old.index);
-		if (old.mask < 0 && old.el.props.key !== undefined) {
-			childrenByKey.set(old.el.props.key, old);
-		}
 	}
+
+	// Keys are usually found right after the last one which was found, so the old
+	// children are only indexed if that takes too many steps.
+	let childrenByKey: Map<Key, Retainer<TNode, TScope>> | undefined;
+	let steps = rest.length * 4;
+	let next = 0;
+	const findKey = (key: Key) => {
+		if (!childrenByKey) {
+			for (let n = rest.length; n > 0 && steps > 0; n--, steps--) {
+				const ret = rest[next];
+				next = next + 1 < rest.length ? next + 1 : 0;
+				if (ret.mask < 0 && ret.el.props.key === key) {
+					return ret;
+				}
+			}
+
+			if (steps > 0) {
+				return;
+			}
+
+			childrenByKey = new Map();
+			for (const ret of rest) {
+				if (ret.mask < 0 && ret.el.props.key !== undefined) {
+					childrenByKey.set(ret.el.props.key, ret);
+				}
+			}
+		}
+
+		return childrenByKey.get(key);
+	};
+
+	// The keys of the children which are not old children in the rest.
+	let otherKeys: Set<Key> | undefined;
+	const hasOtherKey = (key: Key) => {
+		if (!otherKeys) {
+			otherKeys = new Set();
+			for (let i = 0; i < start; i++) {
+				const child = narrow(newChildren[i] as Children);
+				if (typeof child === "object" && child.props.key !== undefined) {
+					otherKeys.add(child.props.key);
+				}
+			}
+		}
+
+		return otherKeys.has(key) || !otherKeys.add(key);
+	};
 
 	const moved = {previous, children: rest.slice(), indexes: indexes.slice()};
 	linkAfter(parent, previous, undefined);
@@ -2078,16 +2155,29 @@ function matchKeys<TNode, TScope>(
 	for (let i = start; i < newChildren.length; i++) {
 		let child = narrow(newChildren[i] as Children);
 		let key = typeof child === "object" ? child.props.key : undefined;
-		if (key !== undefined && seenKeys.has(key)) {
-			console.error(
-				`Duplicate key found in <${getTagName(parent.el.tag)}>`,
-				key,
-			);
-			child = cloneElement(child as Element);
-			key = child.props.key = undefined;
+		let matched = findNext();
+		if (key !== undefined) {
+			const isInPlace = matched && matched.el.props.key === key;
+			const keyed = isInPlace ? matched : findKey(key);
+			if (
+				keyed
+					? getFlag(keyed, IsNext) || (otherKeys && otherKeys.has(key))
+					: hasOtherKey(key)
+			) {
+				console.error(
+					`Duplicate key found in <${getTagName(parent.el.tag)}>`,
+					key,
+				);
+				child = cloneElement(child as Element);
+				key = child.props.key = undefined;
+			} else {
+				matched = keyed;
+				if (isInPlace) {
+					oi++;
+				}
+			}
 		}
 
-		let matched = findNext();
 		if (key === undefined) {
 			// Children without keys are matched in order.
 			while (matched && matched.el.props.key !== undefined) {
@@ -2096,18 +2186,15 @@ function matchKeys<TNode, TScope>(
 			}
 
 			oi++;
-		} else {
-			seenKeys.add(key);
-			if (matched && matched.el.props.key === key) {
-				oi++;
-			} else {
-				matched = childrenByKey.get(key);
-			}
 		}
 
 		// If the old child is replaced, linkRest() drops it.
 		const ret = matchChild(adapter, parent, matched, child, i, rest);
 		isChanged = isChanged || ret !== matched;
+		if (matched && ret !== matched && key !== undefined) {
+			hasOtherKey(key);
+		}
+
 		if (!ret) {
 			continue;
 		}
@@ -2385,16 +2472,33 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		} else if (tag === Raw) {
 			value = commitRaw(adapter, host, ret, scope, hydrationNodes, root);
 		} else {
-			value = commitHost(
-				adapter,
-				ret,
-				ctx,
-				root,
-				schedulePromises,
-				hydrationNodes,
-				following,
-				isCommitted,
-			);
+			const slot =
+				adapter.clone &&
+				typeof tag === "string" &&
+				ret.value === undefined &&
+				!hydrationNodes
+					? getTemplateSlot(adapter, ret)
+					: undefined;
+			if (slot && slot.template && isLike(ret, slot.template)) {
+				slot.credit = 0;
+				value = adapter.clone!({node: slot.node as TNode, root});
+				commitCopy(adapter, ret, slot.template, value as TNode, root);
+				ret.f &= ~DidCommit;
+			} else {
+				value = commitHost(
+					adapter,
+					ret,
+					ctx,
+					root,
+					schedulePromises,
+					hydrationNodes,
+					following,
+					isCommitted,
+				);
+				if (slot && !isPromiseLike(value)) {
+					setTemplate(slot, ret, root);
+				}
+			}
 		}
 	}
 
@@ -2475,7 +2579,7 @@ function followChildren<
 	hydrationNodes: Array<TNode> | undefined,
 	diff: Promise<undefined>,
 	child: Retainer<TNode, TScope> | undefined,
-): Promise<Array<TNode>> {
+): Promise<Array<TNode> | undefined> {
 	if (parent.pendingDiff !== diff || getFlag(parent, IsUnmounted)) {
 		// The parent was diffed again or unmounted while the commit was waiting.
 		return Promise.reject(ABANDONED);
@@ -2574,7 +2678,7 @@ function commitChildren<
 	following = false,
 	isCommitted = false,
 	next?: Retainer<TNode, TScope> | undefined,
-): Promise<Array<TNode>> | Array<TNode> {
+): Promise<Array<TNode> | undefined> | Array<TNode> | undefined {
 	if (following && isDiffing(parent)) {
 		return followChildren(
 			adapter,
@@ -2597,6 +2701,13 @@ function commitChildren<
 	// Whether the children which are shown might not be the shown version.
 	let hasOld = false;
 	const isDropped = dropVersions(parent);
+	// Adapters which insert nodes do not have to arrange a host again when neither
+	// it nor its children have changed.
+	const isLazy =
+		parent === host &&
+		adapter.insert !== undefined &&
+		!(host.f & (NeedsArrange | NeedsPatch));
+	let isPartial = false;
 	for (let child = parent.children; child; child = child.fallback) {
 		if (!(child.mask & 1)) {
 			hasOld = true;
@@ -2605,6 +2716,14 @@ function commitChildren<
 
 		if (child === next) {
 			isCommitted = false;
+		}
+
+		if (
+			isLazy &&
+			(child.f & (DidCommit | NeedsCommit | IsScheduling)) === DidCommit
+		) {
+			isPartial = true;
+			continue;
 		}
 
 		const wasScheduling = getFlag(child, IsScheduling);
@@ -2665,7 +2784,9 @@ function commitChildren<
 		prune(adapter, host, ctx, root, parent);
 	}
 
-	if (hasOld) {
+	if (isPartial && !hasOld && !getFlag(host, NeedsArrange)) {
+		return;
+	} else if (hasOld || isPartial) {
 		values = getChildValues(parent);
 	}
 
@@ -2834,6 +2955,9 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	}
 
+	const removing1 = removing;
+	const nodes: Array<TNode> = [];
+	removing = adapter.removeAll && {host, nodes};
 	let previous: Retainer<TNode, TScope> | undefined;
 	let next: Retainer<TNode, TScope> | undefined;
 	for (let child = parent.children; child; child = next) {
@@ -2874,7 +2998,15 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 		previous = child;
 	}
+
+	removing = removing1;
+	if (nodes.length) {
+		adapter.removeAll!({nodes, parentNode: host.value as TNode, root});
+	}
 }
+
+/** The nodes which are going to be removed from a host all at once. */
+let removing: {host: Retainer<any>; nodes: Array<any>} | undefined;
 
 /**
  * Keeps showing a child until its async cleanup callbacks have settled.
@@ -2973,6 +3105,280 @@ function commitRaw<TNode, TScope, TRoot extends TNode | undefined>(
 
 	ret.oldProps = stripSpecialProps(ret.el.props);
 	return ret.value;
+}
+
+/**
+ * What was committed for an element whose nodes can be copied: hosts and text,
+ * all the way down.
+ */
+interface Template<TNode> {
+	tag: Tag;
+	scope: unknown;
+	props: Record<string, any>;
+	/** The props which copies have. */
+	copied: Record<string, any>;
+	/** The number of props. */
+	size: number;
+	text: string | undefined;
+	children: Template<TNode> | undefined;
+	next: Template<TNode> | undefined;
+}
+
+interface TemplateSlot {
+	adapter: RenderAdapter<any, any, any, any>;
+	template: Template<any> | undefined;
+	/** A copy which is not changed. */
+	node: unknown;
+	/** Falls when the template does not match, until no new ones are made. */
+	credit: number;
+}
+
+/** The last templates, by component or by the retainer of the parent. */
+const templates = new WeakMap<object, TemplateSlot>();
+
+function createTemplate<TNode>(
+	adapter: RenderAdapter<TNode, any, any, any>,
+	ret: Retainer<TNode>,
+): Template<TNode> | undefined {
+	const {tag} = ret.el;
+	if (tag === Text) {
+		return {
+			tag,
+			scope: undefined,
+			props: ret.el.props,
+			copied: ret.el.props,
+			size: 0,
+			text: ret.el.props.value as string,
+			children: undefined,
+			next: undefined,
+		};
+	}
+
+	const props = ret.oldProps!;
+	if (
+		!isPlain(ret) ||
+		!adapter.isCloneable!({
+			tag: tag as string,
+			node: ret.value as TNode,
+			props,
+		})
+	) {
+		return;
+	}
+
+	let copied = props;
+	let size = 0;
+	for (const name in props) {
+		size++;
+		if (typeof props[name] === "function") {
+			if (copied === props) {
+				copied = {...props};
+			}
+
+			delete copied[name];
+		}
+	}
+
+	const template: Template<TNode> = {
+		tag,
+		scope: ret.scope,
+		props,
+		copied,
+		size,
+		text: ret.text,
+		children: undefined,
+		next: undefined,
+	};
+	let previous: Template<TNode> | undefined;
+	for (let child = ret.children; child; child = child.fallback) {
+		const template1 = createTemplate(adapter, child);
+		if (!template1) {
+			return;
+		} else if (previous) {
+			previous.next = template1;
+		} else {
+			template.children = template1;
+		}
+
+		previous = template1;
+	}
+
+	return template;
+}
+
+/**
+ * Finds where the template for a retainer is kept, if it is the only child of a
+ * component or in a long list, because then there might be others like it.
+ */
+function getTemplateSlot<TNode>(
+	adapter: RenderAdapter<TNode, any, any, any>,
+	ret: Retainer<TNode>,
+): TemplateSlot | undefined {
+	const parent = ret.parent!;
+	const isInComponent = typeof parent.el.tag === "function";
+	if (!isInComponent && ret.index < 8) {
+		return;
+	}
+
+	const key = isInComponent ? (parent.el.tag as Component) : parent;
+	let slot = templates.get(key);
+	if (!slot || slot.adapter !== adapter) {
+		slot = {adapter, template: undefined, node: undefined, credit: 1};
+		templates.set(key, slot);
+	}
+
+	return slot;
+}
+
+/** Makes a template from a retainer which has just been committed. */
+function setTemplate<TNode, TRoot extends TNode | undefined>(
+	slot: TemplateSlot,
+	ret: Retainer<TNode>,
+	root: TRoot | undefined,
+): void {
+	if (slot.credit-- <= 0 && slot.credit > -8) {
+		slot.template = createTemplate(slot.adapter, ret);
+		slot.node = slot.template && slot.adapter.clone!({node: ret.value, root});
+	}
+}
+
+/** Checks whether there is nothing about a host which a copy would miss. */
+function isPlain(ret: Retainer<unknown>): boolean {
+	const {tag, props} = ret.el;
+	return (
+		typeof tag === "string" &&
+		props.ref === undefined &&
+		props.copy === undefined &&
+		props.hydrate === undefined &&
+		!ret.versions &&
+		!isDiffing(ret)
+	);
+}
+
+/** Checks whether a retainer which was not committed looks like a template. */
+function isLike(ret: Retainer<unknown>, template: Template<unknown>): boolean {
+	if (ret.el.tag !== template.tag || getFlag(ret, DidCommit)) {
+		return false;
+	} else if (template.tag === Text) {
+		return true;
+	} else if (
+		!isPlain(ret) ||
+		ret.scope !== template.scope ||
+		(ret.text === undefined) !== (template.text === undefined) ||
+		!hasSameNames(ret, template)
+	) {
+		return false;
+	}
+
+	let template1 = template.children;
+	let child = ret.children;
+	for (; child && template1; child = child.fallback) {
+		if (!isLike(child, template1)) {
+			return false;
+		}
+
+		template1 = template1.next;
+	}
+
+	return child === undefined && template1 === undefined;
+}
+
+/** Commits a retainer with a copy of the node of its template. */
+function commitCopy<TNode, TScope, TRoot extends TNode | undefined>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, unknown>,
+	ret: Retainer<TNode, TScope>,
+	template: Template<TNode>,
+	node: TNode,
+	root: TRoot | undefined,
+): void {
+	const isPatching = getFlag(ret, NeedsPatch);
+	ret.value = node;
+	ret.f = (ret.f & ~(NeedsCommit | NeedsPatch | NeedsArrange)) | DidCommit;
+	if (template.tag === Text) {
+		if (ret.el.props.value !== template.text) {
+			adapter.text({
+				value: ret.el.props.value as string,
+				scope: ret.scope,
+				oldNode: node,
+				hydrationNodes: undefined,
+				root,
+			});
+		}
+
+		return;
+	}
+
+	const tag = template.tag as string;
+	let props = template.copied;
+	if (isPatching) {
+		props = stripSpecialProps(ret.el.props);
+		adapter.patch({
+			tag,
+			tagName: tag,
+			node,
+			props,
+			oldProps: template.copied,
+			scope: ret.scope,
+			root,
+			copyProps: undefined,
+			isHydrating: false,
+			quietProps: undefined,
+		});
+	}
+
+	ret.oldProps = props;
+	if (ret.text !== undefined) {
+		const textNode = (ret.textNode = adapter.walk!(node, false));
+		if (ret.text !== template.text) {
+			adapter.text({
+				value: ret.text,
+				scope: ret.scope,
+				oldNode: textNode,
+				hydrationNodes: undefined,
+				root,
+			});
+		}
+
+		return;
+	}
+
+	let template1 = template.children;
+	for (let child = ret.children; child; child = child.fallback) {
+		node = adapter.walk!(node, child !== ret.children);
+		commitCopy(adapter, child, template1!, node, root);
+		template1 = template1!.next;
+	}
+}
+
+/**
+ * Checks whether the props of a retainer have the same names as the ones of a
+ * template. NeedsPatch is cleared if a copy already has all of them.
+ */
+function hasSameNames(
+	ret: Retainer<unknown>,
+	template: Template<unknown>,
+): boolean {
+	const {props} = ret.el;
+	const {props: props1, copied} = template;
+	let size = 0;
+	let isSame = true;
+	for (const name in props) {
+		if (name !== "key" && name !== "children") {
+			const value = props[name];
+			if (value === undefined || value !== copied[name]) {
+				if (!(name in props1)) {
+					return false;
+				}
+
+				isSame = false;
+			}
+
+			size++;
+		}
+	}
+
+	setFlag(ret, NeedsPatch, !isSame);
+	return size === template.size;
 }
 
 function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
@@ -3400,6 +3806,10 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 			if (!isNested) {
 				setFlag(host, NeedsArrange);
+				if (removing && removing.host === host) {
+					removing.nodes.push(ret.value);
+					isNested = true;
+				}
 			}
 
 			adapter.remove({

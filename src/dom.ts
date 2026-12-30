@@ -883,6 +883,23 @@ function isLiveProp(name: string): boolean {
 	return LIVE_PROPS.has(name) || name.startsWith("prop:");
 }
 
+/** Elements with state which is not in their attributes and children. */
+const UNCLONEABLE_TAGS = new Set([
+	"audio",
+	"canvas",
+	"dialog",
+	"embed",
+	"iframe",
+	"input",
+	"object",
+	"option",
+	"script",
+	"select",
+	"template",
+	"textarea",
+	"video",
+]);
+
 export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 	scope({
 		scope: xmlns,
@@ -1049,7 +1066,8 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		// First pass: iterate oldProps to handle removals
 		let isUnsetting = false;
 		if (oldProps) {
-			for (let name in oldProps) {
+			// V8 is much slower at reading the other props in a for...in loop here.
+			for (const name of Object.keys(oldProps)) {
 				if (props[name] == null && oldProps[name] != null) {
 					isUnsetting = true;
 				}
@@ -1131,6 +1149,20 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			let kept: Set<Node> | undefined;
 			for (let i = 0; i < children.length; i++) {
 				const newChild = children[i];
+				if (
+					oldChild &&
+					oldChild !== newChild &&
+					!kept &&
+					i + 1 < children.length &&
+					children[i + 1] === oldChild.nextSibling
+				) {
+					// A single child is replaced, or moved to somewhere after this.
+					const next: ChildNode | null = oldChild.nextSibling;
+					node.insertBefore(newChild, next);
+					oldChild = next;
+					continue;
+				}
+
 				if (oldChild && oldChild !== newChild && newChild.parentNode === node) {
 					kept = kept || findKept(oldChild, children, i);
 					if (kept.has(newChild)) {
@@ -1192,6 +1224,73 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		if (!isNested && node.parentNode === parentNode) {
 			parentNode.removeChild(node);
 		}
+	},
+
+	removeAll({
+		nodes,
+		parentNode,
+	}: {
+		nodes: Array<Node>;
+		parentNode: Node;
+		root: Node | undefined;
+	}): void {
+		if (
+			nodes.length > 1 &&
+			parentNode.childNodes.length === nodes.length &&
+			nodes.every((node) => node.parentNode === parentNode)
+		) {
+			parentNode.textContent = "";
+			return;
+		}
+
+		for (const node of nodes) {
+			if (node.parentNode === parentNode) {
+				parentNode.removeChild(node);
+			}
+		}
+	},
+
+	isCloneable({
+		tag,
+		node,
+		props,
+	}: {
+		tag: string | symbol;
+		node: Node;
+		props: Record<string, any>;
+	}): boolean {
+		if (UNCLONEABLE_TAGS.has(tag as string) || (tag as string).includes("-")) {
+			return false;
+		}
+
+		for (const name in props) {
+			const value = props[name];
+			if (name === "innerHTML" || name.includes(":")) {
+				return false;
+			} else if (
+				name !== "class" &&
+				name !== "style" &&
+				typeof value !== "function" &&
+				value != null &&
+				value !== false &&
+				(typeof value === "object" ||
+					name === "is" ||
+					!(node as Element).hasAttribute(name))
+			) {
+				// The prop is not in an attribute.
+				return false;
+			}
+		}
+
+		return true;
+	},
+
+	clone({node, root}: {node: Node; root: Node | undefined}): Node {
+		return getRootDocument(root).importNode(node, true);
+	},
+
+	walk(node: Node, isNext: boolean): Node {
+		return (isNext ? node.nextSibling : node.firstChild)!;
 	},
 
 	text({
