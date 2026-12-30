@@ -186,15 +186,19 @@ export async function* Suspense(
 				if (controller) {
 					const items = await controller.register(this);
 					const item = items.find((item) => item.ctx === this);
-					canShow =
-						controller.revealOrder !== "together" &&
-						controller.tail !== "hidden";
-					boundary.showing = canShow && controller.isHead(this, items);
-					if (item && canShow && !boundary.showing) {
-						item.fallback = () => boundary!.fallback();
-					}
+					// A component which was rendered too late for the list to know about
+					// it is not coordinated.
+					if (item) {
+						canShow =
+							controller.revealOrder !== "together" &&
+							controller.tail !== "hidden";
+						boundary.showing = canShow && controller.isHead(this, items);
+						if (canShow && !boundary.showing) {
+							item.fallback = () => boundary!.fallback();
+						}
 
-					ready = (boundary1) => controller.ready(this, items, boundary1);
+						ready = (boundary1) => controller.ready(this, items, boundary1);
+					}
 				}
 
 				yield createElement(SuspenseFallback, {
