@@ -1048,6 +1048,41 @@ describe("html streaming suspense", () => {
 		);
 	});
 
+	test("a Suspense component which is rendered too late for its SuspenseList", async () => {
+		const consoleError = console.error;
+		const errors: Array<unknown> = [];
+		console.error = (message: unknown) => errors.push(message);
+		try {
+			const stream = record();
+			const result = await renderer.render(
+				<body>
+					<SuspenseList>
+						<Delay ms={20}>
+							<Suspense fallback="A?" timeout={10}>
+								<Delay ms={50}>
+									<b>A</b>
+								</Delay>
+							</Suspense>
+							<Suspense fallback="B?" timeout={30}>
+								<b>B</b>
+							</Suspense>
+						</Delay>
+					</SuspenseList>
+				</body>,
+				stream.writable,
+			);
+
+			expect(stripScripts(result)).toBe(
+				`<body>${placeholder("0", "A?")}<b>B</b></body>` +
+					template("0", "<b>A</b>"),
+			);
+			expect(stream.isClosed()).toBe(true);
+			expect(errors.length).toBe(2);
+		} finally {
+			console.error = consoleError;
+		}
+	});
+
 	test("children which fail with a Suspense component in them", async () => {
 		async function Boom(): Promise<never> {
 			await delay(40);
