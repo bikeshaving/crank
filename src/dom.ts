@@ -221,6 +221,20 @@ function findKept(
 	return kept;
 }
 
+/** Inserts a child, or moves it without losing state like focus. */
+function placeChild(
+	parent: Node & {moveBefore?(node: Node, next: Node | null): void},
+	child: Node,
+	next: Node | null,
+): void {
+	// moveBefore() throws for nodes which come from outside of the document.
+	if (parent.moveBefore && child.parentNode === parent) {
+		parent.moveBefore(child, next);
+	} else {
+		parent.insertBefore(child, next);
+	}
+}
+
 /** Updates the choice of a select when it or one of its options was arranged. */
 function arrangeSelected(tag: string | symbol, node: Node): void {
 	if (tag === "select") {
@@ -1163,7 +1177,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 				) {
 					// A single child is replaced, or moved to somewhere after this.
 					const next: ChildNode | null = oldChild.nextSibling;
-					node.insertBefore(newChild, next);
+					placeChild(node, newChild, next);
 					oldChild = next;
 					continue;
 				}
@@ -1182,7 +1196,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 					// the child is already in the right place, so we can skip it
 					oldChild = oldChild.nextSibling;
 				} else {
-					node.insertBefore(newChild, oldChild);
+					placeChild(node, newChild, oldChild);
 				}
 			}
 		}
