@@ -3584,6 +3584,7 @@ class ContextState<
 
 		this.pull = undefined;
 		this.schedule = undefined;
+		this.output = undefined;
 	}
 }
 
