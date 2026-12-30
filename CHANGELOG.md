@@ -66,6 +66,9 @@
 - **Children removed by an async render are unmounted when a later render
   finishes first.** They stayed in the document until the parent rendered
   again, or were never unmounted if the parent was gone by then.
+- **`SuspenseList` no longer waits for components which were removed.** If a
+  list was updated while it was loading and had fewer `Suspense` components
+  than before, the others could stay hidden or keep their old children.
 - **Booleans, `null` and `undefined` mean the same for every prop** (#407, #409)
   The DOM and HTML renderers now follow the same rules, which are in the “DOM
   Attributes” section of the spec:
