@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, test} from "@b9g/libuild/test";
 import * as Sinon from "sinon";
 import {formatBoolean, getAttributeName} from "../src/_attrs.js";
-import {Copy, createElement, Renderer} from "../src/crank.js";
+import {type Context, Copy, createElement, Renderer} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
 import {renderer as htmlRenderer} from "../src/html.js";
 
@@ -521,14 +521,62 @@ describe("props", () => {
 		const el2 = createElement("a", {key: "k", id: 2}, "2");
 		custom.render(el1, customRoot);
 		custom.render(el2, customRoot);
-		expect(seen).toEqual([
-			el1.props,
-			el1.props,
-			undefined,
-			el2.props,
-			el1.props,
-		]);
+		expect(seen).toEqual([el1.props, el2.props, el1.props]);
 		custom.render(null, customRoot);
+	});
+
+	test("adapters create nodes with their props", () => {
+		const calls: Array<string> = [];
+		const custom = new Renderer<any, any, any, any>({
+			create: ({props}) => (calls.push(`create ${props.id}`), {}),
+			patch: ({props}) => void calls.push(`patch ${props.id}`),
+		});
+		const customRoot = {};
+		custom.render(createElement("a", {id: 1}), customRoot);
+		expect(calls).toEqual(["create 1"]);
+		custom.render(createElement("a", {id: 2}), customRoot);
+		expect(calls).toEqual(["create 1", "patch 2"]);
+		custom.render(null, customRoot);
+	});
+
+	test("a parent refreshes while the props of a new element are set", () => {
+		let created = 0;
+		class NoisyElement extends HTMLElement {
+			constructor() {
+				super();
+				created++;
+			}
+
+			onnoisy: (() => void) | null = null;
+			set value(_: string) {
+				if (this.onnoisy) this.onnoisy();
+			}
+		}
+
+		customElements.define("noisy-element", NoisyElement);
+		let renders = 0;
+		function* Parent(this: Context) {
+			const onnoisy = () => {
+				if (renders < 2) this.refresh();
+			};
+			for ({} of this) {
+				renders++;
+				yield createElement(
+					"div",
+					null,
+					createElement("noisy-element", {
+						onnoisy,
+						value: "1",
+						id: `n${renders}`,
+					}),
+				);
+			}
+		}
+
+		renderer.render(createElement(Parent), root);
+		expect(renders).toBe(2);
+		expect(created).toBe(1);
+		expect(root.querySelectorAll("noisy-element").length).toBe(1);
 	});
 
 	test("a prop is removed when another one is undefined", () => {

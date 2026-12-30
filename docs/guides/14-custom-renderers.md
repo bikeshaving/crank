@@ -66,30 +66,41 @@ All methods except `read` and `finalize` receive a `data` object. Every data
 object includes `root: TRoot | undefined`, giving access to the root container.
 
 #### `create(data): TNode`
-Creates a new node when an element is rendered for the first time.
+Creates a new node, with its props, when an element is rendered for the first
+time.
 
 ```typescript
-create({tag, props, scope}) {
+create({tag, props}) {
+  let node;
   switch (tag) {
     case "sprite":
-      return new PIXI.Sprite(props.texture);
+      node = new PIXI.Sprite(props.texture);
+      break;
     case "container":
-      return new PIXI.Container();
+      node = new PIXI.Container();
+      break;
     default:
       throw new Error(`Unknown tag: ${tag}`);
   }
+
+  setProps(node, props);
+  return node;
 }
 ```
+
+`patch()` is not called for a node which was just created, so set all of its
+props here. A function which both methods call works well. `setProps()` is
+defined in the next section.
 
 **Parameters:** `tag`, `tagName`, `props`, `scope`, `root`
 
 #### `patch(data): void`
-Updates a node’s properties when props change. This is where you implement
-prop-to-attribute mapping, event listener binding, and property
-synchronization.
+Updates a node’s properties when its props change, or when it is hydrated. This
+is where you implement prop-to-attribute mapping, event listener binding, and
+property synchronization.
 
 ```typescript
-patch({node, props, oldProps}) {
+function setProps(node, props, oldProps) {
   const {children, key, ref, copy, hydrate, ...rest} = props;
   for (const [name, value] of Object.entries(rest)) {
     if (oldProps?.[name] !== value) {
@@ -103,7 +114,13 @@ patch({node, props, oldProps}) {
     }
   }
 }
+
+patch({node, props, oldProps}) {
+  setProps(node, props, oldProps);
+}
 ```
+
+`oldProps` is `undefined` when a node is hydrated.
 
 Every adapter method receives the props of the element as they are. If you loop
 over them, skip the ones which are for Crank: `children`, `key`, `ref`, `copy`

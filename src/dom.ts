@@ -323,6 +323,38 @@ function setNewProp(element: Element, name: string, value: unknown): boolean {
 	return false;
 }
 
+function setNewProps(
+	element: Element,
+	props: Record<string, any>,
+	isSVG: boolean,
+	isMathML: boolean,
+): void {
+	for (const name in props) {
+		const value = props[name];
+		if (
+			isSpecialProp(name) ||
+			// There is no class to remove.
+			(name === "class" && value == null) ||
+			(!isSVG && !isMathML && setNewProp(element, name, value))
+		) {
+			continue;
+		}
+
+		patchProp(
+			element,
+			name,
+			value,
+			undefined,
+			props,
+			isSVG,
+			isMathML,
+			undefined,
+			undefined,
+			false,
+		);
+	}
+}
+
 function patchProp(
 	element: Element,
 	name: string,
@@ -976,14 +1008,17 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 	create({
 		tag,
 		tagName,
-		scope: xmlns,
+		props,
+		scope,
 		root,
 	}: {
 		tag: string | symbol;
 		tagName: string;
+		props: Record<string, any>;
 		scope: string | undefined;
 		root: Node | undefined;
 	}): Node {
+		let xmlns = scope;
 		if (typeof tag !== "string") {
 			throw new Error(`Unknown tag: ${tagName}`);
 		} else if (tag.length === 3 && tag.toLowerCase() === "svg") {
@@ -995,7 +1030,16 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		}
 
 		const doc = getRootDocument(root);
-		return xmlns ? doc.createElementNS(xmlns, tag) : doc.createElement(tag);
+		const element = xmlns
+			? doc.createElementNS(xmlns, tag)
+			: doc.createElement(tag);
+		setNewProps(
+			element,
+			props,
+			scope === SVG_NAMESPACE || tag === "foreignObject",
+			scope === MATHML_NAMESPACE,
+		);
+		return element;
 	},
 
 	adopt({
@@ -1120,13 +1164,10 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			}
 		}
 		// Second pass: iterate props to handle additions and updates
-		const isNew = !oldProps && !isHydrating && !isSVG && !isMathML;
 		for (let name in props) {
 			if (isSpecialProp(name)) continue;
 			const value = props[name];
-			if (isNew && setNewProp(element, name, value)) {
-				continue;
-			} else if (
+			if (
 				oldProps &&
 				value === oldProps[name] &&
 				// Objects might have been mutated.
@@ -1135,14 +1176,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 				!isUnsetting &&
 				!isLiveProp(name)
 			) {
-				continue;
-			} else if (
-				!oldProps &&
-				!isHydrating &&
-				value == null &&
-				name === "class"
-			) {
-				// A new element has no class to remove.
 				continue;
 			}
 

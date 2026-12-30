@@ -707,7 +707,8 @@ export interface RenderAdapter<
 	 *
 	 * This method is called when Crank encounters a new element that needs to be
 	 * rendered for the first time. You should create and return a node appropriate
-	 * for your target environment.
+	 * for your target environment. The node should have its props, because patch()
+	 * is only called when it is updated or hydrated.
 	 *
 	 * @param data.tag - The element tag (e.g., "div", "sprite", or a symbol)
 	 * @param data.tagName - String representation of the tag for debugging
@@ -719,7 +720,9 @@ export interface RenderAdapter<
 	 * ```typescript
 	 * create: ({ tag, props, scope }) => {
 	 *   if (tag === "sprite") {
-	 *     return new PIXI.Sprite(props.texture);
+	 *     const sprite = new PIXI.Sprite(props.texture);
+	 *     sprite.position.set(props.x, props.y);
+	 *     return sprite;
 	 *   }
 	 *   throw new Error(`Unknown tag: ${tag}`);
 	 * }
@@ -861,7 +864,8 @@ export interface RenderAdapter<
 	/**
 	 * Updates a node's properties.
 	 *
-	 * Called when element props change. Should efficiently update only the
+	 * Called when element props change, and when a node is hydrated. New nodes get
+	 * their props in create(). Should efficiently update only the
 	 * properties that have changed. This is where you implement prop-to-attribute
 	 * mapping, event listener binding, and other property synchronization.
 	 *
@@ -870,7 +874,7 @@ export interface RenderAdapter<
 	 * @param data.node - The node to update
 	 * @param data.props - New props object. These are the props of the element as
 	 * they are, so skip children, key, ref, copy and hydrate, and do not mutate it
-	 * @param data.oldProps - Previous props object (undefined for initial render)
+	 * @param data.oldProps - Previous props object (undefined when hydrating)
 	 * @param data.scope - Current scope context
 	 * @param data.copyProps - Props to skip (used for copying between renderers)
 	 * @param data.isHydrating - Whether currently hydrating
@@ -3151,6 +3155,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	let childHydrationNodes: Array<TNode> | undefined;
 	let quietProps: Set<string> | undefined;
 	let hydrationMetaProp: MetaProp | undefined;
+	let isCreated = false;
 	if (!getFlag(ret, DidCommit)) {
 		if (tag === Portal) {
 			if (ret.el.props.hydrate && typeof ret.el.props.hydrate !== "string") {
@@ -3218,12 +3223,14 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			// listens for this event and refreshes.
 			if (!node) {
 				node = args.node = adapter.create(args);
+				isCreated = true;
 			}
 			ret.value = node;
 		}
 	}
 
-	if (tag !== Portal && isPatching) {
+	// Nodes which were created already have their props.
+	if (tag !== Portal && isPatching && !isCreated) {
 		args.copyProps = copyProps;
 		args.isHydrating = !!childHydrationNodes;
 		args.quietProps = quietProps;
