@@ -301,7 +301,6 @@ interface SuspenseBoundary {
 
 interface SuspenseListItem {
 	ctx: Context;
-	resolve: () => void;
 	promise: Promise<void>;
 	// The rest is for a list whose components render into boundaries.
 	/** Whether the children have rendered, or failed to. */
@@ -396,6 +395,9 @@ export function* SuspenseList(
 	let finishRegistration: () => void;
 	let registering: Promise<void> | null = null;
 	let items: Array<SuspenseListItem> = [];
+	// Resolves every item of a component, including the ones from before the
+	// list was updated, because its siblings might still be waiting for those.
+	const resolvers = new WeakMap<Context, () => void>();
 	const controller: SuspenseListController = {
 		timeout,
 		revealOrder,
@@ -407,11 +409,18 @@ export function* SuspenseList(
 					(r) => (childrenResolver = r),
 				);
 
-				items.push({
-					ctx,
-					resolve: childrenResolver!,
-					promise: childrenPromise,
+				const resolve = resolvers.get(ctx);
+				resolvers.set(ctx, () => {
+					childrenResolver();
+					if (resolve) {
+						resolve();
+					}
 				});
+				if (!resolve) {
+					ctx.cleanup(() => resolvers.get(ctx)!());
+				}
+
+				items.push({ctx, promise: childrenPromise});
 
 				// Wait for registration to complete
 				await registering;
@@ -460,13 +469,17 @@ export function* SuspenseList(
 			ctx: Context,
 			suspenseItems: Array<SuspenseListItem>,
 		) {
+			// This children content is ready
+			const resolve = resolvers.get(ctx);
+			if (resolve) {
+				resolve();
+			}
+
 			const index = suspenseItems.findIndex((item) => item.ctx === ctx);
 			if (index === -1) {
 				return;
 			}
 
-			// This children content is ready
-			suspenseItems[index].resolve();
 			// Children coordination - determine when this content should show
 			if (revealOrder === "together") {
 				await Promise.all(suspenseItems.map((item) => item.promise));
