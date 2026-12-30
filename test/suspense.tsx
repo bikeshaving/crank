@@ -935,4 +935,46 @@ test("suspense fallback and children render simultaneously", async () => {
 	);
 });
 
+test("suspenselist together loses a child while it is loading", async () => {
+	renderer.render(
+		<div>
+			<Child timeout={18} />
+			<SuspenseList revealOrder="together">
+				<i />
+				<Child timeout={5} />
+				<p>
+					<Suspense fallback="Loading A..." timeout={4}>
+						{null}
+					</Suspense>
+					<Suspense fallback="Loading B..." timeout={0}>
+						{null}
+					</Suspense>
+				</p>
+			</SuspenseList>
+		</div>,
+		document.body,
+	);
+	renderer.render(
+		<div>
+			<Child timeout={1} />
+			<SuspenseList revealOrder="together">
+				<i />
+				<Child timeout={17} />
+				<p>
+					<Suspense fallback="Loading A..." timeout={4}>
+						<b>A</b>
+					</Suspense>
+				</p>
+			</SuspenseList>
+		</div>,
+		document.body,
+	);
+
+	await new Promise((resolve) => setTimeout(resolve, 150));
+	Assert.is(
+		document.body.innerHTML,
+		"<div><span>Child 1</span><i></i><span>Child 17</span><p><b>A</b></p></div>",
+	);
+});
+
 test.run();

@@ -835,4 +835,67 @@ test("async gen with for await of rejects children passed back in catch", async 
 	);
 });
 
+test("async generator which replaces its children rejects once", async () => {
+	const error = new Error("replaced children");
+	async function Slow() {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		return <span />;
+	}
+
+	async function Fail(): Promise<never> {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		throw error;
+	}
+
+	async function* Component(this: Context) {
+		for await (const _ of this) {
+			yield <Slow />;
+			yield <Fail />;
+		}
+	}
+
+	const onUnhandledRejection = Sinon.fake((ev: any) => ev.preventDefault());
+	window.addEventListener("unhandledrejection", onUnhandledRejection);
+	try {
+		let caught: unknown;
+		try {
+			await renderer.render(<Component />, document.body);
+		} catch (err) {
+			caught = err;
+		}
+
+		Assert.is(caught, error);
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		Assert.is(onUnhandledRejection.callCount, 0);
+	} finally {
+		window.removeEventListener("unhandledrejection", onUnhandledRejection);
+	}
+});
+
+test("async generator which throws after a yield is still reported", async () => {
+	const error = new Error("after a yield");
+	async function Slow() {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		return <span />;
+	}
+
+	async function* Component(this: Context) {
+		for await (const _ of this) {
+			yield <Slow />;
+			throw error;
+		}
+	}
+
+	const onUnhandledRejection = Sinon.fake((ev: any) => ev.preventDefault());
+	window.addEventListener("unhandledrejection", onUnhandledRejection);
+	try {
+		await renderer.render(<Component />, document.body);
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		Assert.is(onUnhandledRejection.callCount, 1);
+		Assert.is(onUnhandledRejection.lastCall.args[0].reason, error);
+	} finally {
+		window.removeEventListener("unhandledrejection", onUnhandledRejection);
+	}
+});
+
 test.run();

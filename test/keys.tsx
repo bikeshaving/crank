@@ -913,4 +913,74 @@ test("keyed generator components reorder via refresh", async () => {
 	Assert.is(document.body.firstChild!.childNodes[3], spanA);
 });
 
+test("duplicate of a key which stays in place", () => {
+	const mock = Sinon.stub(console, "error");
+	const unmounted: Array<string> = [];
+	function* Child(this: Context, {id}: {id: string}) {
+		try {
+			for ({id} of this) {
+				yield <span>{id}</span>;
+			}
+		} finally {
+			unmounted.push(id);
+		}
+	}
+
+	try {
+		renderer.render(
+			<div>
+				<Child key="x" id="x" />
+				<Child key="a" id="a1" />
+			</div>,
+			document.body,
+		);
+		renderer.render(
+			<div>
+				<Child key="x" id="x" />
+				<Child key="a" id="a1" />
+				<Child key="a" id="a2" />
+			</div>,
+			document.body,
+		);
+		Assert.is(mock.callCount, 1);
+		Assert.is(
+			document.body.innerHTML,
+			"<div><span>x</span><span>a1</span><span>a2</span></div>",
+		);
+		renderer.render(
+			<div>
+				<Child key="a" id="a1" />
+			</div>,
+			document.body,
+		);
+		Assert.is(document.body.innerHTML, "<div><span>a1</span></div>");
+		Assert.equal(unmounted.sort(), ["a2", "x"]);
+		Assert.is(mock.callCount, 1);
+	} finally {
+		mock.restore();
+	}
+});
+
+test("a component keeps its state after a duplicate of its key", () => {
+	const mock = Sinon.stub(console, "error");
+	let created = 0;
+	function* Child(this: Context) {
+		const id = ++created;
+		for ({} of this) {
+			yield <span>{id}</span>;
+		}
+	}
+
+	try {
+		renderer.render([<Child key="a" />], document.body);
+		renderer.render([<Child key="a" />, <Child key="a" />], document.body);
+		Assert.is(document.body.innerHTML, "<span>1</span><span>2</span>");
+		Assert.is(mock.callCount, 1);
+		renderer.render([<b />, <Child key="a" />], document.body);
+		Assert.is(document.body.innerHTML, "<b></b><span>1</span>");
+	} finally {
+		mock.restore();
+	}
+});
+
 test.run();

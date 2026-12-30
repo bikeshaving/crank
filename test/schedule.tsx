@@ -1257,4 +1257,35 @@ test("schedule refresh with an async component", async () => {
 	Assert.is((await result1).outerHTML, "<div><span>Render 2</span></div>");
 });
 
+test("async mount with async children replacing async component", async () => {
+	renderer.render(
+		<div>
+			<AsyncComponent>Async Component</AsyncComponent>
+		</div>,
+		document.body,
+	);
+	renderer.render(
+		<div>
+			<AsyncMountingComponent key="mounting">
+				<AsyncComponent>
+					<span>Scheduling Component</span>
+				</AsyncComponent>
+			</AsyncMountingComponent>
+		</div>,
+		document.body,
+	);
+
+	AsyncComponent.resolves[0]();
+	await new Promise((resolve) => setTimeout(resolve));
+	AsyncComponent.resolves[1]();
+	await new Promise((resolve) => setTimeout(resolve));
+	Assert.is(AsyncMountingComponent.resolves.length, 1);
+	AsyncMountingComponent.resolves[0]();
+	await new Promise((resolve) => setTimeout(resolve));
+	Assert.is(
+		document.body.innerHTML,
+		"<div><span>Scheduling Component</span></div>",
+	);
+});
+
 test.run();

@@ -1192,4 +1192,37 @@ test("lingering component with async refresh during linger", async () => {
 	Assert.is(document.body.innerHTML, "<div></div>");
 });
 
+test("keyed component with async cleanup is removed", async () => {
+	const cleanup = Sinon.fake();
+	function* Child(this: Context, {name}: {name: string}) {
+		this.cleanup(() => {
+			cleanup(name);
+			return new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		for ({name} of this) {
+			yield <span>{name}</span>;
+		}
+	}
+
+	const render = (names: string) =>
+		renderer.render(
+			<div>
+				{Array.from(names, (name) => (
+					<Child key={name} name={name} />
+				))}
+			</div>,
+			document.body,
+		);
+	render("abc");
+	render("ac");
+	Assert.is(
+		document.body.innerHTML,
+		"<div><span>a</span><span>b</span><span>c</span></div>",
+	);
+	await new Promise((resolve) => setTimeout(resolve, 40));
+	Assert.is(document.body.innerHTML, "<div><span>a</span><span>c</span></div>");
+	Assert.is(cleanup.callCount, 1);
+	Assert.is(cleanup.lastCall.args[0], "b");
+});
+
 test.run();

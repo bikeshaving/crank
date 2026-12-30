@@ -1,4 +1,30 @@
 # Changelog
+## [Unreleased]
+### Fixed
+- **Elements which are reused while a render is pending are updated.** When a
+  component got new children and refreshed before they had finished rendering,
+  the old children stayed in the document. It also happened with `<Copy />`.
+- **Components which mount with an async `schedule` callback show their latest
+  children.** If the children changed or finished rendering while the callback
+  was pending, they did not appear until the next render.
+- **Keyed components with an async `cleanup` callback are removed when it
+  settles.** Their elements stayed in the document if another keyed child came
+  after them.
+- **Children of `Suspense` which fail before the fallback is shown only reject
+  the render.** The error was also reported as an unhandled rejection, which
+  stops a Node.js server.
+- **Duplicates of a key which stays in place are reported.** They were missed,
+  and a later render could leave an old component mounted, or replace one which
+  should have kept its state.
+- **An element which is reused before it was committed no longer leaves a second
+  node behind.** It could happen when three async renders overlapped.
+- **Children removed by an async render are unmounted when a later render
+  finishes first.** They stayed in the document until the parent rendered
+  again, or were never unmounted if the parent was gone by then.
+- **`SuspenseList` no longer waits for components which were removed.** If a
+  list was updated while it was loading and had fewer `Suspense` components
+  than before, the others could stay hidden or keep their old children.
+
 ## [0.7.16] - 2026-12-27
 0.7.15 was never published.
 
