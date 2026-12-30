@@ -2337,6 +2337,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			undefined,
 			undefined,
 			following,
+			isCommitted,
 		);
 	} else {
 		if (tag === Fragment) {
@@ -4897,6 +4898,7 @@ function commitComponent<TNode>(
 	old?: ArrangedNodes<TNode> | undefined,
 	isMounting = !getFlag(ctx.ret, DidCommit),
 	following = false,
+	isCommitted = false,
 ): Promise<ElementValue<TNode>> | ElementValue<TNode> {
 	if (ctx.schedule) {
 		if (getFlag(ctx.ret, IsScheduling)) {
@@ -4931,6 +4933,7 @@ function commitComponent<TNode>(
 						old,
 						isMounting,
 						false,
+						isCommitted,
 					);
 				} finally {
 					output.resume(paused);
@@ -4946,6 +4949,7 @@ function commitComponent<TNode>(
 		old,
 		isMounting,
 		following,
+		isCommitted,
 	);
 }
 
@@ -4956,6 +4960,7 @@ function commitComponentChildren<TNode>(
 	old: ArrangedNodes<TNode> | undefined,
 	isMounting: boolean,
 	following: boolean,
+	isCommitted: boolean,
 ): Promise<ElementValue<TNode>> | ElementValue<TNode> {
 	if (!isMounting && scheduleMap.has(ctx)) {
 		if (getFlag(ctx.ret, IsScheduling)) {
@@ -4981,6 +4986,7 @@ function commitComponentChildren<TNode>(
 		schedulePromises,
 		hydrationNodes,
 		following,
+		isCommitted,
 	);
 	if (following && isPromiseLike(values)) {
 		return resume(
