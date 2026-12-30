@@ -289,6 +289,40 @@ function getClassNames(value: Record<string, unknown>): string {
 		.join(" ");
 }
 
+/**
+ * Sets the most common props of a new HTML element, which has nothing to compare
+ * them with or to remove.
+ *
+ * @returns Whether the prop was set. The others are for patchProp().
+ */
+function setNewProp(element: Element, name: string, value: unknown): boolean {
+	if (typeof value === "string") {
+		if (name === "class") {
+			if (value) {
+				element.className = value;
+			}
+
+			return true;
+		} else if (
+			(name.startsWith("aria-") || name.startsWith("data-")) &&
+			!(name in element)
+		) {
+			element.setAttribute(name, value);
+			return true;
+		}
+	} else if (
+		typeof value === "function" &&
+		name.startsWith("on") &&
+		name in element &&
+		isWritableProperty(element, name)
+	) {
+		(element as any)[name] = value;
+		return true;
+	}
+
+	return false;
+}
+
 function patchProp(
 	element: Element,
 	name: string,
@@ -1086,10 +1120,13 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			}
 		}
 		// Second pass: iterate props to handle additions and updates
+		const isNew = !oldProps && !isHydrating && !isSVG && !isMathML;
 		for (let name in props) {
 			if (isSpecialProp(name)) continue;
 			const value = props[name];
-			if (
+			if (isNew && setNewProp(element, name, value)) {
+				continue;
+			} else if (
 				oldProps &&
 				value === oldProps[name] &&
 				// Objects might have been mutated.
