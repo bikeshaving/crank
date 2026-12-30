@@ -117,4 +117,27 @@ describe("Text", () => {
 		expect(root.innerHTML).toBe("<div>Hello again, Ref!</div>");
 		expect(ref.callCount).toBe(1);
 	});
+
+	test("an only child switches between text and other children", () => {
+		const render = (children: unknown) =>
+			renderer.render(<div>{children}</div>, document.body);
+		render("a");
+		const div = document.body.firstChild!;
+		const text = div.firstChild!;
+		render(1);
+		expect(div.firstChild).toBe(text);
+		expect(document.body.innerHTML).toBe("<div>1</div>");
+		render(["b", <b />]);
+		expect(div.firstChild).toBe(text);
+		expect(document.body.innerHTML).toBe("<div>b<b></b></div>");
+		render(<i />);
+		expect(document.body.innerHTML).toBe("<div><i></i></div>");
+		render("c");
+		expect(document.body.innerHTML).toBe("<div>c</div>");
+		render(null);
+		expect(document.body.innerHTML).toBe("<div></div>");
+		render("");
+		render("d");
+		expect(document.body.innerHTML).toBe("<div>d</div>");
+	});
 });
