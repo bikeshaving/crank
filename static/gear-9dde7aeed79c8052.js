@@ -1,1 +1,0 @@
-var e=document.getElementById("gears");e&&Promise.all([import("./standalone-NZZB5AMI.js"),import("./dom-4SWKPTJE.js"),import("./gears-CX2NO3UQ.js")]).then(([{jsx:t},{renderer:o},{GearInteractive:r}])=>{o.render(t`<${r} />`,e)});
