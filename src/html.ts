@@ -836,26 +836,6 @@ function joinRawText(
 	);
 }
 
-/**
- * New nodes are patched right away, which writes what comes before their
- * children to a stream.
- */
-function createNode(
-	adapter: typeof impl,
-	data: Parameters<NonNullable<typeof impl.create>>[0],
-): TextNode {
-	const node: TextNode = {value: ""};
-	adapter.patch!({
-		...data,
-		node,
-		oldProps: undefined,
-		copyProps: undefined,
-		quietProps: undefined,
-		isHydrating: false,
-	});
-	return node;
-}
-
 export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 	{
 		scope({
@@ -886,8 +866,8 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			return scope;
 		},
 
-		create(data): TextNode {
-			return createNode(impl, data);
+		create(): TextNode {
+			return {value: ""};
 		},
 
 		text({
@@ -1246,11 +1226,8 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 			return `<!--crank-element:${nonce}:${id}-->`;
 		}
 
-		const adapter: typeof impl = {
+		super({
 			...impl,
-			create(data) {
-				return createNode(adapter, data);
-			},
 			patch(data) {
 				const {tag, node, props, scope, root} = data;
 				const definition = getDefinition(tag, scope);
@@ -1321,8 +1298,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 
 				impl.remove?.(data);
 			},
-		};
-		super(adapter);
+		});
 		states.set(this, {
 			registry,
 			placeholders,

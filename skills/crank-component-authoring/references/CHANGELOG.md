@@ -15,10 +15,6 @@
   The `props` and `oldProps` of the adapter methods used to be a copy without
   `children`, `key`, `ref`, `copy` and `hydrate`. Skip these if you loop over
   the props.
-- **Custom renderers set the props of new nodes in `create()`**
-  `patch()` is only called when a node is updated or hydrated. It used to be
-  called for new nodes too, so an adapter which only sets props in `patch()` has
-  to set them in `create()` as well.
 
 ### Added
 - **Async `schedule()` callbacks defer updates** (#298)
