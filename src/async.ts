@@ -395,9 +395,16 @@ export function* SuspenseList(
 	let finishRegistration: () => void;
 	let registering: Promise<void> | null = null;
 	let items: Array<SuspenseListItem> = [];
-	// Resolves every item of a component, including the ones from before the
-	// list was updated, because its siblings might still be waiting for those.
-	const resolvers = new WeakMap<Context, () => void>();
+	// The resolvers of each component include the ones from before the list was
+	// updated, because its siblings might still be waiting for those.
+	const resolvers = new WeakMap<Context, Array<() => void>>();
+	const resolve = (ctx: Context) => {
+		const resolvers1 = resolvers.get(ctx);
+		if (resolvers1) {
+			resolvers1.splice(0).forEach((resolver) => resolver());
+		}
+	};
+
 	const controller: SuspenseListController = {
 		timeout,
 		revealOrder,
@@ -409,15 +416,12 @@ export function* SuspenseList(
 					(r) => (childrenResolver = r),
 				);
 
-				const resolve = resolvers.get(ctx);
-				resolvers.set(ctx, () => {
-					childrenResolver();
-					if (resolve) {
-						resolve();
-					}
-				});
-				if (!resolve) {
-					ctx.cleanup(() => resolvers.get(ctx)!());
+				const resolvers1 = resolvers.get(ctx);
+				if (resolvers1) {
+					resolvers1.push(childrenResolver);
+				} else {
+					resolvers.set(ctx, [childrenResolver]);
+					ctx.cleanup(() => resolve(ctx));
 				}
 
 				items.push({ctx, promise: childrenPromise});
@@ -470,11 +474,7 @@ export function* SuspenseList(
 			suspenseItems: Array<SuspenseListItem>,
 		) {
 			// This children content is ready
-			const resolve = resolvers.get(ctx);
-			if (resolve) {
-				resolve();
-			}
-
+			resolve(ctx);
 			const index = suspenseItems.findIndex((item) => item.ctx === ctx);
 			if (index === -1) {
 				return;
