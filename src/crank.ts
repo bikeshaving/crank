@@ -2659,7 +2659,7 @@ function commitChildren<
 		);
 	}
 
-	let values: Array<TNode> = [];
+	let values: Array<TNode> | undefined;
 	// A newer diff, or a child which is not done, might still have to be
 	// committed.
 	let needsCommit = isDiffing(parent);
@@ -2734,7 +2734,10 @@ function commitChildren<
 		}
 
 		needsCommit = needsCommit || getFlag(child, NeedsCommit);
-		if (Array.isArray(value)) {
+		if (!values) {
+			// An array which starts out empty allocates more than it needs.
+			values = Array.isArray(value) ? value.slice() : value ? [value] : values;
+		} else if (Array.isArray(value)) {
 			for (let j = 0; j < value.length; j++) {
 				values.push(value[j]);
 			}
@@ -2755,7 +2758,7 @@ function commitChildren<
 		values = getChildValues(parent);
 	}
 
-	return values;
+	return values || [];
 }
 
 /**
@@ -3072,6 +3075,22 @@ function commitRaw<TNode, TScope, TRoot extends TNode | undefined>(
 	return ret.value;
 }
 
+/** What is passed to the create, patch and arrange methods of the adapter. */
+interface HostArgs<TNode, TScope, TRoot> {
+	tag: string | symbol;
+	tagName: string;
+	node: TNode;
+	props: Record<string, any>;
+	oldProps: Record<string, any> | undefined;
+	scope: TScope | undefined;
+	root: TRoot | undefined;
+	copyProps: Set<string> | undefined;
+	quietProps: Set<string> | undefined;
+	isHydrating: boolean;
+	children: Array<TNode>;
+	isArranged: boolean;
+}
+
 function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, unknown>,
 	ret: Retainer<TNode, TScope>,
@@ -3124,6 +3143,21 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	}
 
 	const scope = ret.scope;
+	// The adapter methods share their arguments, because there are many hosts.
+	const args: HostArgs<TNode, TScope, TRoot> = {
+		tag,
+		tagName,
+		node,
+		props,
+		oldProps,
+		scope,
+		root,
+		copyProps: undefined,
+		quietProps: undefined,
+		isHydrating: false,
+		children: undefined!,
+		isArranged: false,
+	};
 	let childHydrationNodes: Array<TNode> | undefined;
 	let quietProps: Set<string> | undefined;
 	let hydrationMetaProp: MetaProp | undefined;
@@ -3176,7 +3210,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 				});
 
 				if (childHydrationNodes) {
-					node = nextChild!;
+					node = args.node = nextChild!;
 					for (let i = 0; i < childHydrationNodes.length; i++) {
 						adapter.remove({
 							node: childHydrationNodes[i],
@@ -3193,31 +3227,17 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			// where a child dispatches an event in a schedule callback, the parent
 			// listens for this event and refreshes.
 			if (!node) {
-				node = adapter.create({
-					tag,
-					tagName,
-					props,
-					scope,
-					root,
-				});
+				node = args.node = adapter.create(args);
 			}
 			ret.value = node;
 		}
 	}
 
 	if (tag !== Portal && isPatching) {
-		adapter.patch({
-			tag,
-			tagName,
-			node,
-			props,
-			oldProps,
-			scope,
-			root,
-			copyProps,
-			isHydrating: !!childHydrationNodes,
-			quietProps,
-		});
+		args.copyProps = copyProps;
+		args.isHydrating = !!childHydrationNodes;
+		args.quietProps = quietProps;
+		adapter.patch(args);
 	}
 
 	const children = copyChildren
@@ -3251,8 +3271,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			commitHostEnd<TNode, TScope, TRoot>,
 			adapter,
 			ret,
-			props,
-			root,
+			args,
 		);
 	}
 
@@ -3260,8 +3279,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 		children as Array<TNode> | undefined,
 		adapter,
 		ret,
-		props,
-		root,
+		args,
 	);
 }
 
@@ -3292,29 +3310,19 @@ function commitHostEnd<TNode, TScope, TRoot extends TNode | undefined>(
 	children: Array<TNode> | undefined,
 	adapter: RenderAdapter<TNode, TScope, TRoot, unknown>,
 	ret: Retainer<TNode, TScope>,
-	props: Record<string, any>,
-	root: TRoot | undefined,
+	args: HostArgs<TNode, TScope, TRoot>,
 ): ElementValue<TNode> {
-	const tag = ret.el.tag as string | symbol;
-	const node = ret.value as TNode;
+	const {tag, node} = args;
 	if (children) {
 		// The root of a portal can change.
-		const isArranged = tag !== Portal && !getFlag(ret, NeedsArrange);
-		adapter.arrange({
-			tag,
-			tagName: getTagName(tag),
-			node,
-			props,
-			children,
-			oldProps: ret.oldProps,
-			scope: ret.scope,
-			root,
-			isArranged,
-		});
+		args.isArranged = tag !== Portal && !getFlag(ret, NeedsArrange);
+		args.children = children;
+		args.oldProps = ret.oldProps;
+		adapter.arrange(args);
 		setFlag(ret, NeedsArrange, false);
 	}
 
-	ret.oldProps = props;
+	ret.oldProps = args.props;
 	if (tag === Portal) {
 		flush(adapter, ret.value as TRoot);
 		// The root passed to Portal elements are opaque to parents so we return

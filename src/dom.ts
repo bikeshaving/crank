@@ -20,8 +20,9 @@ const TEXT_NODE = 3;
 const DOCUMENT_NODE = 9;
 
 function getRootDocument(root: Node | undefined): Document {
-	if (root && root.ownerDocument) {
-		return root.ownerDocument;
+	const doc = root && root.ownerDocument;
+	if (doc) {
+		return doc;
 	}
 
 	if (root && root.nodeType === DOCUMENT_NODE) {
@@ -278,6 +279,13 @@ function emitHydrationWarning(
 			);
 		}
 	}
+}
+
+// A closure in patchProp() would make every call allocate a scope for it.
+function getClassNames(value: Record<string, unknown>): string {
+	return Object.keys(value)
+		.filter((name) => value[name])
+		.join(" ");
 }
 
 function patchProp(
@@ -569,15 +577,18 @@ function patchProp(
 					emitHydrationWarning(
 						name,
 						quietProps,
-						Object.keys(value)
-							.filter((k) => value[k])
-							.join(" "),
+						getClassNames(value),
 						hydratingClassName || "",
 						element,
 					);
 				}
 			} else if (!isSVG && !isMathML) {
-				if (element.className !== value) {
+				// Reading from the DOM is as slow as writing, so it is only done if the
+				// value might be there already.
+				if (
+					(value && value !== oldValue && !isHydrating) ||
+					element.className !== value
+				) {
 					if (isHydrating) {
 						emitHydrationWarning(
 							name,
@@ -759,7 +770,10 @@ function patchProp(
 				value = String(value);
 			}
 
-			if (element.getAttribute(attrName) !== value) {
+			if (
+				(value !== oldValue && !isHydrating) ||
+				element.getAttribute(attrName) !== value
+			) {
 				if (isHydrating) {
 					emitHydrationWarning(
 						name,
@@ -936,9 +950,9 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 	}): Node {
 		if (typeof tag !== "string") {
 			throw new Error(`Unknown tag: ${tagName}`);
-		} else if (tag.toLowerCase() === "svg") {
+		} else if (tag.length === 3 && tag.toLowerCase() === "svg") {
 			xmlns = SVG_NAMESPACE;
-		} else if (tag.toLowerCase() === "math") {
+		} else if (tag.length === 4 && tag.toLowerCase() === "math") {
 			xmlns = MATHML_NAMESPACE;
 		} else if (tag === "foreignObject") {
 			xmlns = SVG_NAMESPACE;
@@ -1039,10 +1053,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		quietProps: Set<string> | undefined;
 		isHydrating: boolean;
 	}): void {
-		if (!oldProps && node.nodeType !== ELEMENT_NODE) {
-			throw new TypeError(`Cannot patch node: ${String(node)}`);
-		}
-
 		const element = node as Element;
 		const isSVG = xmlns === SVG_NAMESPACE || tag === "foreignObject";
 		const isMathML = xmlns === MATHML_NAMESPACE;
@@ -1056,6 +1066,8 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 				}
 
 				if (props[name] !== undefined || name in props) continue;
+				// A class which is null still takes the place of className.
+				isUnsetting = true;
 				patchProp(
 					element,
 					name,
@@ -1082,6 +1094,14 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 				!isUnsetting &&
 				!isLiveProp(name)
 			) {
+				continue;
+			} else if (
+				!oldProps &&
+				!isHydrating &&
+				value == null &&
+				name === "class"
+			) {
+				// A new element has no class to remove.
 				continue;
 			}
 
