@@ -883,23 +883,6 @@ function isLiveProp(name: string): boolean {
 	return LIVE_PROPS.has(name) || name.startsWith("prop:");
 }
 
-/** Elements with state which is not in their attributes and children. */
-const UNCLONEABLE_TAGS = new Set([
-	"audio",
-	"canvas",
-	"dialog",
-	"embed",
-	"iframe",
-	"input",
-	"object",
-	"option",
-	"script",
-	"select",
-	"template",
-	"textarea",
-	"video",
-]);
-
 export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 	scope({
 		scope: xmlns,
@@ -1248,49 +1231,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 				parentNode.removeChild(node);
 			}
 		}
-	},
-
-	isCloneable({
-		tag,
-		node,
-		props,
-	}: {
-		tag: string | symbol;
-		node: Node;
-		props: Record<string, any>;
-	}): boolean {
-		if (UNCLONEABLE_TAGS.has(tag as string) || (tag as string).includes("-")) {
-			return false;
-		}
-
-		for (const name in props) {
-			const value = props[name];
-			if (name === "innerHTML" || name.includes(":")) {
-				return false;
-			} else if (
-				name !== "class" &&
-				name !== "style" &&
-				typeof value !== "function" &&
-				value != null &&
-				value !== false &&
-				(typeof value === "object" ||
-					name === "is" ||
-					!(node as Element).hasAttribute(name))
-			) {
-				// The prop is not in an attribute.
-				return false;
-			}
-		}
-
-		return true;
-	},
-
-	clone({node, root}: {node: Node; root: Node | undefined}): Node {
-		return getRootDocument(root).importNode(node, true);
-	},
-
-	walk(node: Node, isNext: boolean): Node {
-		return (isNext ? node.nextSibling : node.firstChild)!;
 	},
 
 	text({
