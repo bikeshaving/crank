@@ -9,6 +9,7 @@ import {
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
 import {fromReactName, fromReactValue, hasInnerHTML} from "./_react.js";
+import {isSpecialProp} from "./_utils.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const MATHML_NAMESPACE = "http://www.w3.org/1998/Math/MathML";
@@ -804,6 +805,7 @@ function findAlias(
 	for (const name in props) {
 		if (
 			name !== propName &&
+			!isSpecialProp(name) &&
 			props[name] != null &&
 			getAttributeName(
 				fromReactName(name, isSVG, typeof props[name] === "function"),
@@ -1061,6 +1063,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		if (oldProps) {
 			// V8 is much slower at reading the other props in a for...in loop here.
 			for (const name of Object.keys(oldProps)) {
+				if (isSpecialProp(name)) continue;
 				if (props[name] == null && oldProps[name] != null) {
 					isUnsetting = true;
 				}
@@ -1084,6 +1087,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		}
 		// Second pass: iterate props to handle additions and updates
 		for (let name in props) {
+			if (isSpecialProp(name)) continue;
 			const value = props[name];
 			if (
 				oldProps &&

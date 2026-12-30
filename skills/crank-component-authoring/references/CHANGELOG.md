@@ -11,6 +11,10 @@
 - **`schedule()` callbacks run before the elements on the page are updated** (#298)
   When a component updates, elements which stay still have their old props and
   children in the callback. Use `after()` to read the updated DOM.
+- **Custom renderers receive the props of elements as they are**
+  The `props` and `oldProps` of the adapter methods used to be a copy without
+  `children`, `key`, `ref`, `copy` and `hydrate`. Skip these if you loop over
+  the props.
 
 ### Added
 - **Async `schedule()` callbacks defer updates** (#298)

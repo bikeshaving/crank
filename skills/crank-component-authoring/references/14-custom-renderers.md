@@ -90,19 +90,24 @@ synchronization.
 
 ```typescript
 patch({node, props, oldProps}) {
-  for (const [key, value] of Object.entries(props)) {
-    if (oldProps?.[key] !== value) {
-      if (key.startsWith("on")) {
-        const eventName = key.slice(2).toLowerCase();
+  const {children, key, ref, copy, hydrate, ...rest} = props;
+  for (const [name, value] of Object.entries(rest)) {
+    if (oldProps?.[name] !== value) {
+      if (name.startsWith("on")) {
+        const eventName = name.slice(2).toLowerCase();
         node.removeAllListeners(eventName);
         if (value) node.on(eventName, value);
       } else {
-        node[key] = value;
+        node[name] = value;
       }
     }
   }
 }
 ```
+
+Every adapter method receives the props of the element as they are. If you loop
+over them, skip the ones which are for Crank: `children`, `key`, `ref`, `copy`
+and `hydrate`. Do not change the object, because it belongs to the element.
 
 **Parameters:** `tag`, `tagName`, `node`, `props`, `oldProps`, `scope`, `root`,
 `copyProps`, `isHydrating`, `quietProps`
@@ -360,7 +365,7 @@ const canvasAdapter: RenderAdapter<CanvasNode, CanvasScope, HTMLCanvasElement> =
     node.y = (props.y || 0) + (scope?.offsetY || 0);
 
     // Update other properties
-    Object.assign(node.props, props);
+    node.props = props;
 
     if (node.type === "rect") {
       node.width = props.width || node.width;

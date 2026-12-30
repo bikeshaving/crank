@@ -8,6 +8,7 @@ import {
 	arrayify,
 	isIteratorLike,
 	isPromiseLike,
+	isSpecialProp,
 	markStart,
 	measureMark,
 	safeRace,
@@ -237,17 +238,14 @@ export function createElement<TTag extends Tag>(
 	props?: TagProps<TTag> | null | undefined,
 	...children: Array<unknown>
 ): Element<TTag> {
-	if (props == null) {
-		props = {} as TagProps<TTag>;
-	}
-
-	// Spread into a fresh object rather than mutating the caller's props, but only
-	// when there are children to assign. Mutating breaks callers that reuse a
-	// props object across calls (e.g. proxy-based hyperscript DSLs). (#356)
+	// Spread into a fresh object, because callers can reuse a props object across
+	// calls (e.g. proxy-based hyperscript DSLs) or change it. (#356)
 	if (children.length > 1) {
 		props = {...(props as TagProps<TTag>), children};
 	} else if (children.length === 1) {
 		props = {...(props as TagProps<TTag>), children: children[0]};
+	} else {
+		props = {...(props as TagProps<TTag>)};
 	}
 
 	return new Element(tag, props as TagProps<TTag>);
@@ -676,24 +674,6 @@ function getChildValues<TNode>(ret: Retainer<TNode>): Array<TNode> {
 	return values;
 }
 
-function stripSpecialProps(props: Record<string, any>): Record<string, any> {
-	const result: Record<string, any> = {};
-	for (const name in props) {
-		switch (name) {
-			case "key":
-			case "ref":
-			case "copy":
-			case "hydrate":
-			case "children":
-				break;
-			default:
-				result[name] = props[name];
-		}
-	}
-
-	return result;
-}
-
 /**
  * Interface for adapting the rendering process to a specific target environment.
  *
@@ -888,7 +868,8 @@ export interface RenderAdapter<
 	 * @param data.tag - The element tag
 	 * @param data.tagName - String representation of the tag
 	 * @param data.node - The node to update
-	 * @param data.props - New props object
+	 * @param data.props - New props object. These are the props of the element as
+	 * they are, so skip children, key, ref, copy and hydrate, and do not mutate it
 	 * @param data.oldProps - Previous props object (undefined for initial render)
 	 * @param data.scope - Current scope context
 	 * @param data.copyProps - Props to skip (used for copying between renderers)
@@ -898,12 +879,13 @@ export interface RenderAdapter<
 	 * @example
 	 * ```typescript
 	 * patch: ({ node, props, oldProps }) => {
-	 *   for (const [key, value] of Object.entries(props)) {
-	 *     if (oldProps?.[key] !== value) {
-	 *       if (key.startsWith("on")) {
-	 *         node.addEventListener(key.slice(2), value);
+	 *   const {children, key, ref, copy, hydrate, ...rest} = props;
+	 *   for (const [name, value] of Object.entries(rest)) {
+	 *     if (oldProps?.[name] !== value) {
+	 *       if (name.startsWith("on")) {
+	 *         node.addEventListener(name.slice(2), value);
 	 *       } else {
-	 *         node[key] = value;
+	 *         node[name] = value;
 	 *       }
 	 *     }
 	 *   }
@@ -1260,7 +1242,7 @@ function getRootRetainer<
 		ret.scope = adapter.scope({
 			tag: Portal,
 			tagName: getTagName(Portal),
-			props: stripSpecialProps(ret.el.props),
+			props: ret.el.props,
 			scope: undefined,
 			root,
 		});
@@ -1611,32 +1593,28 @@ function isUnchanged<TNode>(
 
 	let size = 0;
 	for (const name in el.props) {
-		switch (name) {
-			case "key":
-			case "ref":
-			case "hydrate":
-			case "children":
-				break;
-			case "copy":
+		if (name === "copy") {
+			return false;
+		} else if (!isSpecialProp(name)) {
+			const value = el.props[name];
+			if (
+				value !== ret.oldProps[name] ||
+				(value === undefined && !(name in ret.oldProps)) ||
+				// Objects might have been mutated.
+				(typeof value === "object" && value !== null) ||
+				adapter.isLiveProp(name)
+			) {
 				return false;
-			default: {
-				const value = el.props[name];
-				if (
-					value !== ret.oldProps[name] ||
-					// Objects might have been mutated.
-					(typeof value === "object" && value !== null) ||
-					adapter.isLiveProp(name)
-				) {
-					return false;
-				}
-
-				size++;
 			}
+
+			size++;
 		}
 	}
 
-	for (const _ in ret.oldProps) {
-		size--;
+	for (const name in ret.oldProps) {
+		if (!isSpecialProp(name)) {
+			size--;
+		}
 	}
 
 	return size === 0;
@@ -1670,7 +1648,7 @@ function matchChild<TNode, TScope>(
 		}
 
 		return new Retainer<TNode, TScope>(
-			createElement(Text, {value: child}),
+			new Element(Text, {value: child}),
 			parent,
 		);
 	} else if (!child) {
@@ -1693,6 +1671,9 @@ function matchChild<TNode, TScope>(
 		} else if (typeof child.tag !== "function") {
 			if (!isUnchanged(adapter, ret, child)) {
 				setFlag(ret, NeedsCommit | NeedsPatch);
+			} else if (ret.oldProps) {
+				// The old props would keep the old children in memory.
+				ret.oldProps = child.props;
 			}
 		}
 
@@ -3071,7 +3052,7 @@ function commitRaw<TNode, TScope, TRoot extends TNode | undefined>(
 		});
 	}
 
-	ret.oldProps = stripSpecialProps(ret.el.props);
+	ret.oldProps = ret.el.props;
 	return ret.value;
 }
 
@@ -3105,14 +3086,23 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	const tagName = getTagName(tag);
 	const oldProps = ret.oldProps;
 	const isPatching = !oldProps || getFlag(ret, NeedsPatch);
-	const props = isPatching ? stripSpecialProps(ret.el.props) : oldProps;
+	let props = isPatching ? ret.el.props : oldProps;
 	let node = ret.value as TNode;
 
 	let copyProps: Set<string> | undefined;
 	let copyChildren = false;
 	if (oldProps && isPatching) {
+		const isCopying = typeof ret.el.props.copy === "string";
+		if (isCopying) {
+			props = {...props};
+		}
+
 		for (const propName in props) {
-			if (props[propName] === Copy) {
+			if (props[propName] === Copy && !isSpecialProp(propName)) {
+				if (props === ret.el.props) {
+					props = {...props};
+				}
+
 				// The Copy tag can be used to skip the patching of a prop.
 				//   <div class={shouldPatchClass ? "class-name" : Copy} />
 				props[propName] = oldProps[propName];
@@ -3120,18 +3110,18 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			}
 		}
 
-		if (typeof ret.el.props.copy === "string") {
+		if (isCopying) {
 			const copyMetaProp = new MetaProp("copy", ret.el.props.copy);
 			if (copyMetaProp.include) {
 				for (const propName of copyMetaProp.props) {
-					if (propName in oldProps) {
+					if (propName in oldProps && !isSpecialProp(propName)) {
 						props[propName] = oldProps[propName];
 						(copyProps = copyProps || new Set()).add(propName);
 					}
 				}
 			} else {
 				for (const propName in oldProps) {
-					if (!copyMetaProp.props.has(propName)) {
+					if (!copyMetaProp.props.has(propName) && !isSpecialProp(propName)) {
 						props[propName] = oldProps[propName];
 						(copyProps = copyProps || new Set()).add(propName);
 					}
@@ -5454,7 +5444,7 @@ function propagateComponent<TNode>(
 		return;
 	}
 
-	const props = stripSpecialProps(host.el.props);
+	const {props} = host.el;
 	const hostChildren = getChildValues(host);
 
 	ctx.adapter.arrange({

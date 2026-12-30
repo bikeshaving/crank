@@ -9,7 +9,7 @@ import type {
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
 import {fromReactName, fromReactValue, hasInnerHTML} from "./_react.js";
-import {wrap} from "./_utils.js";
+import {isSpecialProp, wrap} from "./_utils.js";
 
 const voidTags = new Set([
 	"area",
@@ -91,6 +91,10 @@ function printAttrs(
 ): string {
 	const attrs: string[] = [];
 	for (let [name, value] of Object.entries(props)) {
+		if (isSpecialProp(name)) {
+			continue;
+		}
+
 		const domName = fromReactName(name, !!isSVG, false);
 		if (domName !== name) {
 			if (props[domName] != null) {
