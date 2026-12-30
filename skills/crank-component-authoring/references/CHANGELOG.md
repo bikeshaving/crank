@@ -128,12 +128,9 @@
   they might have been mutated.
 - **Reordering children makes the fewest DOM moves**
   Moving a block of rows used to move many of the rows around it as well.
-- **Elements which have not changed are skipped as a whole**
-  An element is only committed if its props changed or something in it did.
-  Custom renderers can opt in with the new `isLiveProp()` method.
 - **A component which refreshes with new nodes does not go through its siblings**
-  The nodes are inserted next to the ones before them. Custom renderers can do
-  this too with the new `insert()` method.
+  The nodes are inserted before the next one. Custom renderers can do this too
+  with the new `insert()` method.
 - **Components use less memory and unmount faster**
   The nodes of a component are only tracked for event listeners once it has one.
 - **`arrange()` in custom renderers is passed `isArranged`**

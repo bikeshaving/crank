@@ -1124,8 +1124,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		}
 	},
 
-	isLiveProp,
-
 	arrange({
 		tag,
 		node,
@@ -1191,31 +1189,23 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 
 		arrangeSelected(tag, node);
 	},
-	insert({
-		tag,
-		node,
-		props,
-		children,
-		previous,
-	}: {
-		tag: string | symbol;
-		node: Node;
-		props: Record<string, any>;
-		children: Array<Node>;
-		previous: Node | undefined;
-	}): void {
-		if (!hasInnerHTML(props)) {
-			let next = previous ? previous.nextSibling : node.firstChild;
-			for (const child of children) {
-				if (child === next) {
-					next = next.nextSibling;
-				} else {
-					node.insertBefore(child, next);
-				}
-			}
-		}
 
-		arrangeSelected(tag, node);
+	insert({
+		node,
+		parentNode,
+		nextNode,
+	}: {
+		node: Node;
+		parentNode: Node;
+		nextNode: Node;
+		root: Node | undefined;
+	}): void {
+		// The next node has no parent if the props of its parent have innerHTML,
+		// and another one if it was moved from outside.
+		if (nextNode.parentNode) {
+			nextNode.parentNode.insertBefore(node, nextNode);
+			arrangeSelected((parentNode as Element).localName, parentNode);
+		}
 	},
 
 	remove({
@@ -1230,30 +1220,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 	}): void {
 		if (!isNested && node.parentNode === parentNode) {
 			parentNode.removeChild(node);
-		}
-	},
-
-	removeAll({
-		nodes,
-		parentNode,
-	}: {
-		nodes: Array<Node>;
-		parentNode: Node;
-		root: Node | undefined;
-	}): void {
-		if (
-			nodes.length > 1 &&
-			parentNode.childNodes.length === nodes.length &&
-			nodes.every((node) => node.parentNode === parentNode)
-		) {
-			parentNode.textContent = "";
-			return;
-		}
-
-		for (const node of nodes) {
-			if (node.parentNode === parentNode) {
-				parentNode.removeChild(node);
-			}
 		}
 	},
 

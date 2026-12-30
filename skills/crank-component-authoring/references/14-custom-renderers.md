@@ -118,22 +118,6 @@ and `hydrate`. Do not change the object, because it belongs to the element.
 - `quietProps`: A set of props to suppress hydration warnings for because the
   user provided a hydrate with meta-prop syntax.
 
-#### `isLiveProp(name): boolean`
-Lets Crank skip elements which have not changed. Without this method, every
-element is patched and arranged in every render.
-
-With it, an element is skipped if it has the same props and children as in the
-last render. Return true for props which can change without being rendered, like
-the value of an input, so that elements which have them are always patched.
-
-```typescript
-isLiveProp(name) {
-  return name === "value";
-}
-```
-
-If no prop is like that, return false.
-
 #### `arrange(data): void`
 Organizes child nodes within their parent after child elements are rendered.
 The `remove` method handles node removal, so this method is primarily about
@@ -156,21 +140,20 @@ When a component refreshes and its nodes stay the same, `arrange` is not called
 for its parent.
 
 #### `insert(data): void`
-Optional. Inserts the nodes of a component which refreshed, so that `arrange`
-does not have to go through all of its siblings. `children` has only the nodes
-of the component, and `previous` is the node before them, or `undefined` if they
-come first. Some of them might already be in place.
+Optional. Inserts a new node before another child of its parent. It is called
+when a component refreshes and all of its nodes are new, so that `arrange` does
+not have to go through the siblings of the component.
 
 ```typescript
-insert({node, children, previous}) {
-  let index = previous ? node.children.indexOf(previous) + 1 : 0;
-  for (const child of children) {
-    node.insertAt(child, index++);
-  }
+insert({node, parentNode, nextNode}) {
+  parentNode.addChildAt(node, parentNode.getChildIndex(nextNode));
 }
 ```
 
-Without this method, `arrange` is called with all children.
+**Parameters:** `node`, `parentNode`, `nextNode`, `root`
+
+`arrange` is called with all children instead if this method is left out, or if
+there is no node after the component.
 
 #### `remove(data): void`
 Removes a node when an element is unmounted.

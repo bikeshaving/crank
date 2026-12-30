@@ -577,36 +577,6 @@ describe("dom", () => {
 		expect(document.body.innerHTML).toBe("<div><b></b></div>");
 	});
 
-	test("elements whose props have not changed are not patched", () => {
-		const root = {children: [] as Array<any>};
-		const patched: Array<string> = [];
-		const renderer1 = new Renderer<any, any>({
-			create: ({tag}) => ({tag}),
-			text: ({value}) => value,
-			isLiveProp: (name) => name === "live",
-			patch: ({tag, props}) => void patched.push(`${String(tag)} ${props.id}`),
-		});
-		const render = (id: number, text: string) => {
-			patched.length = 0;
-			renderer1.render(
-				<main id="0">
-					<a id={id}>text</a>
-					<b id="0">
-						<i id="0">{text}</i>
-					</b>
-					<u id="0">text</u>
-					<s id="0" live="1" />
-				</main>,
-				root,
-			);
-			return patched.join(", ");
-		};
-		render(0, "a");
-		expect(render(0, "a")).toBe("s 0");
-		expect(render(1, "a")).toBe("a 1, s 0");
-		expect(render(1, "b")).toBe("s 0");
-	});
-
 	test("a component which refreshes with a new node is inserted", () => {
 		let ctx!: Context;
 		let tag = "b";
@@ -651,7 +621,7 @@ describe("dom", () => {
 
 	test("custom renderers can insert the nodes of a refreshed component", () => {
 		let ctx!: Context;
-		let tags = ["b"];
+		let tags: Array<string> = [];
 		function* Component(this: Context): Generator<Children> {
 			ctx = this;
 			for ({} of this) {
@@ -664,28 +634,67 @@ describe("dom", () => {
 			create: ({tag}) => String(tag),
 			arrange: ({node, children}) =>
 				void calls.push(`arrange ${node}: ${children.join()}`),
-			insert: ({node, children, previous}) =>
-				void calls.push(`insert ${node}: ${children.join()} after ${previous}`),
+			insert: ({node, parentNode, nextNode}) =>
+				void calls.push(`insert ${node} in ${parentNode} before ${nextNode}`),
 		});
-		const render = (el: Children) => {
-			renderer1.render(<main>{el}</main>, {});
+		const render = (el: Children) => renderer1.render(<main>{el}</main>, {});
+		const refresh = (...tags1: Array<string>) => {
 			calls.length = 0;
+			tags = tags1;
+			ctx.refresh();
+			return calls.filter((call) => call.includes("main"));
 		};
-		render([<i key="i" />, <Component key="c" />, <u key="u" />]);
-		tags = ["s", "b"];
-		ctx.refresh();
-		expect(calls.filter((call) => call.includes("main"))).toEqual([
-			"insert main: s,b after i",
+		render([
+			<i key="i" />,
+			<Fragment key="f">
+				<Component />
+				{null}
+			</Fragment>,
+			<Fragment key="g">{[<u />]}</Fragment>,
 		]);
-		calls.length = 0;
-		ctx.refresh();
-		expect(calls.filter((call) => call.includes("main"))).toEqual([]);
+		expect(refresh("a", "b")).toEqual([
+			"insert b in main before u",
+			"insert a in main before b",
+		]);
+		expect(refresh("a", "b")).toEqual([]);
+		expect(refresh("b", "a")).toEqual(["arrange main: i,b,a,u"]);
+		expect(refresh("s")).toEqual(["insert s in main before u"]);
 
-		tags = ["b"];
-		render([<Component key="c" />, <u key="u" />]);
-		tags = ["b", "a"];
+		render([<i key="i" />, <Component key="c" />]);
+		expect(refresh("b")).toEqual(["arrange main: i,b"]);
+	});
+
+	test("a component which refreshes leaves the nodes of others in place", () => {
+		let ctx!: Context;
+		let isShown = false;
+		function* Component(this: Context): Generator<Children> {
+			ctx = this;
+			for ({} of this) {
+				yield isShown && <b />;
+			}
+		}
+
+		document.body.innerHTML = "<script></script>";
+		renderer.render([<i />, <Component />], document.body);
+		expect(document.body.innerHTML).toBe("<i></i><script></script>");
+		isShown = true;
 		ctx.refresh();
-		expect(calls[calls.length - 1]).toBe("insert main: b,a after undefined");
+		expect(document.body.innerHTML).toBe("<i></i><b></b><script></script>");
+
+		renderer.render([<i />, <Component />, <u />], document.body);
+		isShown = false;
+		ctx.refresh();
+		document.body.insertBefore(
+			document.createElement("s"),
+			document.body.querySelector("u"),
+		);
+		isShown = true;
+		ctx.refresh();
+		expect(document.body.innerHTML).toBe(
+			"<i></i><s></s><b></b><u></u><script></script>",
+		);
+		document.body.querySelector("s")!.remove();
+		document.body.querySelector("script")!.remove();
 	});
 
 	test("refreshing a component leaves its siblings alone", () => {

@@ -906,16 +906,6 @@ export interface RenderAdapter<
 	}): void;
 
 	/**
-	 * Checks whether a prop can change without being rendered, like the value of
-	 * an input.
-	 *
-	 * Elements are skipped if neither their props nor their children changed. They
-	 * are still patched if they have such a prop. If this method is left out,
-	 * elements are patched and arranged in every render.
-	 */
-	isLiveProp?(name: string): boolean;
-
-	/**
 	 * Arranges child nodes within their parent.
 	 *
 	 * Called after child elements are rendered to organize them within their
@@ -956,19 +946,16 @@ export interface RenderAdapter<
 	}): void;
 
 	/**
-	 * Inserts the nodes of a component which refreshed after the previous node, or
-	 * at the start if there is none. Some of them might already be in place.
+	 * Inserts a new node before another child of the parent.
 	 *
-	 * If this method is left out, arrange() is called with all children.
+	 * Called when a component refreshes and all of its nodes are new, so that
+	 * arrange() does not have to go through its siblings. arrange() is called
+	 * instead if this method is left out, or if there is no next node.
 	 */
 	insert?(data: {
-		tag: string | symbol;
-		tagName: string;
 		node: TNode;
-		props: Record<string, any>;
-		children: Array<TNode>;
-		previous: TNode | undefined;
-		scope: TScope | undefined;
+		parentNode: TNode;
+		nextNode: TNode;
 		root: TRoot | undefined;
 	}): void;
 
@@ -998,18 +985,6 @@ export interface RenderAdapter<
 		node: TNode;
 		parentNode: TNode;
 		isNested: boolean;
-		root: TRoot | undefined;
-	}): void;
-
-	/**
-	 * Removes nodes which have the same parent at once.
-	 *
-	 * Only needed by renderers for which this is faster than calling remove() for
-	 * each node.
-	 */
-	removeAll?(data: {
-		nodes: Array<TNode>;
-		parentNode: TNode;
 		root: TRoot | undefined;
 	}): void;
 
@@ -1572,54 +1547,6 @@ function replaceRetainer<TNode, TScope>(
 	return new Retainer<TNode, TScope>(child, parent);
 }
 
-/** Checks whether an element can be skipped if its children do not change. */
-function isUnchanged<TNode>(
-	adapter: RenderAdapter<TNode, any, any, any>,
-	ret: Retainer<TNode>,
-	el: Element,
-): boolean {
-	if (el.tag === Fragment) {
-		return true;
-	} else if (
-		!adapter.isLiveProp ||
-		!ret.oldProps ||
-		typeof el.tag === "function" ||
-		el.tag === Portal ||
-		el.tag === Raw ||
-		el.tag === Text
-	) {
-		return false;
-	}
-
-	let size = 0;
-	for (const name in el.props) {
-		if (name === "copy") {
-			return false;
-		} else if (!isSpecialProp(name)) {
-			const value = el.props[name];
-			if (
-				value !== ret.oldProps[name] ||
-				(value === undefined && !(name in ret.oldProps)) ||
-				// Objects might have been mutated.
-				(typeof value === "object" && value !== null) ||
-				adapter.isLiveProp(name)
-			) {
-				return false;
-			}
-
-			size++;
-		}
-	}
-
-	for (const name in ret.oldProps) {
-		if (!isSpecialProp(name)) {
-			size--;
-		}
-	}
-
-	return size === 0;
-}
-
 /** Skips committing text which has not changed. */
 function diffText(ret: Retainer<unknown>, value: string): void {
 	if (ret.el.props.value !== value) {
@@ -1668,13 +1595,8 @@ function matchChild<TNode, TScope>(
 	} else {
 		if (child.props.copy && typeof child.props.copy !== "string") {
 			isCopied = true;
-		} else if (typeof child.tag !== "function") {
-			if (!isUnchanged(adapter, ret, child)) {
-				setFlag(ret, NeedsCommit | NeedsPatch);
-			} else if (ret.oldProps) {
-				// The old props would keep the old children in memory.
-				ret.oldProps = child.props;
-			}
+		} else if (typeof child.tag !== "function" && child.tag !== Fragment) {
+			setFlag(ret, NeedsCommit | NeedsPatch);
 		}
 
 		ret.el = child;
@@ -2647,13 +2569,6 @@ function commitChildren<
 	// Whether the children which are shown might not be the shown version.
 	let hasOld = false;
 	const isDropped = dropVersions(parent);
-	// Adapters which insert nodes do not have to arrange a host again when neither
-	// it nor its children have changed.
-	const isLazy =
-		parent === host &&
-		adapter.insert !== undefined &&
-		!(host.f & (NeedsArrange | NeedsPatch));
-	let isPartial = false;
 	for (let child = parent.children; child; child = child.fallback) {
 		if (!(child.mask & 1)) {
 			hasOld = true;
@@ -2662,14 +2577,6 @@ function commitChildren<
 
 		if (child === next) {
 			isCommitted = false;
-		}
-
-		if (
-			isLazy &&
-			(child.f & (DidCommit | NeedsCommit | IsScheduling)) === DidCommit
-		) {
-			isPartial = true;
-			continue;
 		}
 
 		const wasScheduling = getFlag(child, IsScheduling);
@@ -2733,9 +2640,7 @@ function commitChildren<
 		prune(adapter, host, ctx, root, parent);
 	}
 
-	if (isPartial && !hasOld && !getFlag(host, NeedsArrange)) {
-		return;
-	} else if (hasOld || isPartial) {
+	if (hasOld) {
 		values = getChildValues(parent);
 	}
 
@@ -2904,9 +2809,6 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 		}
 	}
 
-	const removing1 = removing;
-	const nodes: Array<TNode> = [];
-	removing = adapter.removeAll && {host, nodes};
 	let previous: Retainer<TNode, TScope> | undefined;
 	let next: Retainer<TNode, TScope> | undefined;
 	for (let child = parent.children; child; child = next) {
@@ -2947,15 +2849,7 @@ function prune<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 		previous = child;
 	}
-
-	removing = removing1;
-	if (nodes.length) {
-		adapter.removeAll!({nodes, parentNode: host.value as TNode, root});
-	}
 }
-
-/** The nodes which are going to be removed from a host all at once. */
-let removing: {host: Retainer<any>; nodes: Array<any>} | undefined;
 
 /**
  * Keeps showing a child until its async cleanup callbacks have settled.
@@ -3495,10 +3389,6 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 
 			if (!isNested) {
 				setFlag(host, NeedsArrange);
-				if (removing && removing.host === host) {
-					removing.nodes.push(ret.value);
-					isNested = true;
-				}
 			}
 
 			adapter.remove({
@@ -5337,57 +5227,68 @@ interface ArrangedNodes<TNode> {
 	isArranged: boolean;
 }
 
-/** Finds the last node of the children in front of another one. */
-function getLastNode<TNode>(
-	parent: Retainer<TNode>,
-	end: Retainer<TNode> | undefined,
+/** Finds the first node of a retainer and the ones after it. */
+function getFirstNode<TNode>(
+	ret: Retainer<TNode> | undefined,
 ): TNode | undefined {
-	let node: TNode | undefined;
-	for (
-		let child = parent.children;
-		child && child !== end;
-		child = child.fallback
-	) {
-		if (!isShown(child) || getFlag(child, IsScheduling)) {
+	for (; ret; ret = ret.fallback) {
+		if (!isShown(ret) || getFlag(ret, IsScheduling) || ret.el.tag === Portal) {
 			continue;
-		} else if (
-			child.el.tag === Fragment ||
-			typeof child.el.tag === "function"
-		) {
-			node = getLastNode(child, undefined) || node;
-		} else if (child.el.tag !== Portal) {
-			const value = child.value;
-			node = (Array.isArray(value) ? value[value.length - 1] : value) || node;
+		}
+
+		const node =
+			ret.el.tag === Fragment || typeof ret.el.tag === "function"
+				? getFirstNode(ret.children)
+				: Array.isArray(ret.value)
+					? ret.value[0]
+					: ret.value;
+		if (node) {
+			return node as TNode;
 		}
 	}
-
-	return node;
 }
 
 /**
  * Inserts the nodes of a component which refreshed without arranging its
  * siblings.
+ *
+ * @returns Whether the nodes are in place.
  */
 function insertValues<TNode>(
 	ctx: ContextState<TNode>,
 	values: Array<TNode>,
-): void {
+	old: ArrangedNodes<TNode>,
+): boolean {
 	const {adapter, host} = ctx;
-	let previous: TNode | undefined;
-	for (let ret = ctx.ret; ret !== host && !previous; ret = ret.parent!) {
-		previous = getLastNode(ret.parent!, ret);
+	if (!adapter.insert || !old.isArranged) {
+		return false;
 	}
 
-	adapter.insert!({
-		tag: host.el.tag as string | symbol,
-		tagName: getTagName(host.el.tag),
-		node: host.value as TNode,
-		props: host.el.props,
-		children: values,
-		previous,
-		scope: host.scope,
-		root: ctx.root,
-	});
+	const oldValues = new Set(old.values);
+	if (values.some((value) => oldValues.has(value))) {
+		return false;
+	}
+
+	let nextNode: TNode | undefined;
+	for (let ret = ctx.ret; ret !== host && !nextNode; ret = ret.parent!) {
+		nextNode = getFirstNode(ret.fallback);
+	}
+
+	if (!nextNode) {
+		return false;
+	}
+
+	for (let i = values.length - 1; i >= 0; i--) {
+		adapter.insert({
+			node: values[i],
+			parentNode: host.value as TNode,
+			nextNode,
+			root: ctx.root,
+		});
+		nextNode = values[i];
+	}
+
+	return true;
 }
 
 /**
@@ -5434,8 +5335,7 @@ function propagateComponent<TNode>(
 		return;
 	}
 
-	if (old && old.isArranged && ctx.adapter.insert) {
-		insertValues(ctx, values);
+	if (old && insertValues(ctx, values, old)) {
 		setFlag(host, NeedsArrange, false);
 		if (isInRoot(host)) {
 			flush(ctx.adapter, ctx.root, ctx);
