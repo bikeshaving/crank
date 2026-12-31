@@ -1,6 +1,6 @@
 import type {Children, Component, Context} from "./crank.js";
 import {createElement} from "./crank.js";
-import {streamFallback} from "./html.js";
+import {isStreaming, StreamFallback, StreamReplacement} from "./html.js";
 
 /**
  * Creates a lazy-loaded component from an initializer function.
@@ -104,6 +104,8 @@ export async function* Suspense(
 	}: {children: Children; fallback: Children; timeout?: number},
 ): AsyncGenerator<Children> {
 	const controller = this.consume(SuspenseListController);
+	// What is in a stream is not held back for the rest of a list.
+	const isAlone = !controller || isStreaming(this);
 	this.provide(SuspenseListController, undefined);
 	for await ({children, fallback, timeout} of this) {
 		if (timeout == null) {
@@ -117,22 +119,20 @@ export async function* Suspense(
 		if (this.isHydrating) {
 			// The document already has the children, so a fallback would only
 			// replace them.
-			yield children;
+			yield isAlone
+				? createElement(StreamReplacement, {children})
+				: createElement(SuspenseChildren, {children, schedule: () => {}});
 			continue;
 		}
 
-		const marked = streamFallback(this, fallback, children);
-		if (marked) {
-			[fallback, children] = marked;
-		}
-
-		if (marked || !controller) {
+		if (isAlone) {
+			const id = {};
 			yield createElement(SuspenseFallback, {
 				timeout: timeout!,
-				children: fallback,
+				children: createElement(StreamFallback, {id, children: fallback}),
 				schedule: () => {},
 			});
-			yield children;
+			yield createElement(StreamReplacement, {id, children});
 			continue;
 		}
 

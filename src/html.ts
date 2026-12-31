@@ -266,8 +266,8 @@ class StreamRoot {
 	/** What has been written but not flushed to the stream. */
 	declare buffer: string;
 	declare timer: ReturnType<typeof setTimeout> | undefined;
-	/** The number of placeholders which have been created. */
-	declare placeholders: number;
+	/** The fallbacks by the id prop of their component. */
+	declare fallbacks: Map<unknown, FallbackState>;
 	/** Whether the script which replaces placeholders has been written. */
 	declare hasScript: boolean;
 	/**
@@ -293,7 +293,7 @@ class StreamRoot {
 		this.stop = undefined;
 		this.buffer = "";
 		this.timer = undefined;
-		this.placeholders = 0;
+		this.fallbacks = new Map();
 		this.hasScript = false;
 		this.nonce = undefined;
 	}
@@ -454,37 +454,20 @@ class StreamRoot {
 		}
 	}
 
-	/** See the streamFallback() function. */
-	streamFallback(fallback: Children, children: Children): [Children, Children] {
-		const name = "crank-" + this.placeholders++;
-		const state = {isLate: false, isShown: false, isWritten: false};
-		const start: TextNode = {
-			value: `<?start name="${name}">`,
-			write() {
-				state.isWritten = true;
-				return this.value!;
-			},
-		};
-		// These are only written if the fallback was.
-		const before: TextNode = {
-			isTemplate: true,
-			write: () => (state.isWritten ? `<template for="${name}">` : ""),
-		};
-		const after: TextNode = {
-			isTemplate: false,
-			write: () => (state.isWritten ? this.printEnd(name) : ""),
-		};
-		return [
-			createElement(MarkedFallback, {state, start, children: fallback}),
-			createElement(MarkedChildren, {
-				stream: this,
-				state,
-				before,
-				after,
-				fallback,
-				children,
-			}),
-		];
+	getFallback(id: unknown): FallbackState {
+		let state = this.fallbacks.get(id);
+		if (!state) {
+			state = {
+				name: "crank-" + this.fallbacks.size,
+				children: undefined,
+				isLate: false,
+				isShown: false,
+				isWritten: false,
+			};
+			this.fallbacks.set(id, state);
+		}
+
+		return state;
 	}
 
 	printEnd(name: string): string {
@@ -588,36 +571,9 @@ const PATCH_SCRIPT =
 	"s.replaceWith(...(t.content||t).childNodes);" +
 	"t.remove()" +
 	"}";
-// This is only used by StreamProvider and streamFallback().
-const Stream = Symbol.for("crank.Stream") as any;
-
-/**
- * Marks a fallback and the children which replace it, for components which
- * show a fallback first. What has been sent to a stream cannot be removed, so
- * the browser replaces the fallback when the children arrive.
- *
- * @param ctx - The context of the component.
- * @returns The fallback and the children to render instead, or undefined if
- * the component is not being rendered to a stream.
- */
-export function streamFallback(
-	ctx: Context,
-	fallback: Children,
-	children: Children,
-): [Children, Children] | undefined {
-	const stream: StreamRoot | undefined = ctx.consume(Stream);
-	return stream && stream.streamFallback(fallback, children);
-}
-
-function StreamProvider(
-	this: Context,
-	{stream, children}: {stream: StreamRoot; children: Children},
-): Children {
-	this.provide(Stream, stream);
-	return children;
-}
-
-interface MarkState {
+interface FallbackState {
+	name: string;
+	children: Children;
 	/** Whether the fallback has been asked for. */
 	isLate: boolean;
 	/** Whether the fallback has been rendered. */
@@ -626,16 +582,41 @@ interface MarkState {
 	isWritten: boolean;
 }
 
-function MarkedFallback(
+// This is only used in this module.
+const Stream = Symbol.for("crank.Stream") as any;
+
+/** Returns whether a component is being rendered to a stream. */
+export function isStreaming(ctx: Context): boolean {
+	return !!ctx.consume(Stream);
+}
+
+/**
+ * Renders its children, for components which show a fallback first. What has
+ * been sent to a stream cannot be removed, so the browser replaces them with
+ * the children of the StreamReplacement which has the same id. Outside of a
+ * stream, it only renders its children.
+ *
+ * @param id - Any value which is unique to the fallback, like an object.
+ */
+export function StreamFallback(
 	this: Context,
-	{
-		state,
-		start,
-		children,
-	}: {state: MarkState; start: TextNode; children: Children},
+	{id, children}: {id: unknown; children?: Children},
 ): Children {
+	const stream: StreamRoot | undefined = this.consume(Stream);
+	if (!stream) {
+		return children;
+	}
+
+	const state = stream.getFallback(id);
+	state.children = children;
 	state.isLate = true;
 	this.schedule(() => (state.isShown = true));
+	const start: TextNode = {
+		write() {
+			state.isWritten = true;
+			return `<?start name="${state.name}">`;
+		},
+	};
 	return [
 		createElement(Raw, {value: start}),
 		children,
@@ -643,25 +624,30 @@ function MarkedFallback(
 	];
 }
 
-function* MarkedChildren(
+/**
+ * Renders its children. In a stream, they replace the StreamFallback which has
+ * the same id, if it has been sent.
+ */
+export function* StreamReplacement(
 	this: Context,
-	{
-		stream,
-		state,
-		before,
-		after,
-		fallback,
-		children,
-	}: {
-		stream: StreamRoot;
-		state: MarkState;
-		before: TextNode;
-		after: TextNode;
-		fallback: Children;
-		children: Children;
-	},
+	{id, children}: {id: unknown; children?: Children},
 ): Generator<Children> {
-	for ({state, before, after, fallback, children, stream} of this) {
+	const stream: StreamRoot | undefined = this.consume(Stream);
+	for ({id, children} of this) {
+		if (!stream) {
+			yield children;
+			continue;
+		}
+
+		const state = stream.getFallback(id);
+		const before: TextNode = {
+			isTemplate: true,
+			write: () => (state.isWritten ? `<template for="${state.name}">` : ""),
+		};
+		const after: TextNode = {
+			isTemplate: false,
+			write: () => (state.isWritten ? stream.printEnd(state.name) : ""),
+		};
 		try {
 			yield [
 				createElement(Raw, {value: before}),
@@ -679,9 +665,17 @@ function* MarkedChildren(
 				stream.error = err;
 			}
 
-			yield state.isShown ? null : fallback;
+			yield state.isShown ? null : state.children;
 		}
 	}
+}
+
+function StreamProvider(
+	this: Context,
+	{stream, children}: {stream: StreamRoot; children: Children},
+): Children {
+	this.provide(Stream, stream);
+	return children;
 }
 
 /**
