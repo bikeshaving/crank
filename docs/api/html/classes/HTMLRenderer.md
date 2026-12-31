@@ -219,19 +219,26 @@ A [SuspenseList](/api/async/components/SuspenseList) does not coordinate its `Su
 
 A stream can only be added to. When a component renders again after it has been written, its elements are written again. They are written in the same parent if it is still open, once nothing else in it is, and after the document otherwise, so they never end up in an element which they are not in. Use [`<Copy />`](/api/core/components/Copy) for the parts which should not be. This is true for refreshes, for `schedule()` callbacks which refresh their component, and for each `yield` of an async generator component. The stream stays open until async generator components have nothing left to render, so one which never stops, like a clock, keeps the stream open.
 
-`Suspense` is written with this. This component does the same by hand, for pages which are not hydrated and browsers which support `<template for>`:
+A component which shows something before its children can have the browser replace it, like `Suspense` does. When it renders to a stream, the renderer provides a function under the `Placeholder` key. It takes a fallback and children, and returns them with the HTML which marks them. In other renders, nothing is provided:
 
 ```tsx
-async function* Later({name, fallback, children}) {
-  for await ({name, fallback, children} of this) {
-    yield (
-      <>
-        <Raw value={`<?start name="${name}">`} />
-        {fallback}
-        <Raw value="<?end>" />
-      </>
-    );
-    yield <template for={name}>{children}</template>;
+import {Placeholder} from "@b9g/crank/html";
+
+async function* Loading({fallback, children}) {
+  const mark = this.consume(Placeholder);
+  for await ({fallback, children} of this) {
+    if (this.isHydrating) {
+      // The document already has the children.
+      yield children;
+      continue;
+    }
+
+    if (mark) {
+      [fallback, children] = mark(fallback, children);
+    }
+
+    yield fallback;
+    yield children;
   }
 }
 ```

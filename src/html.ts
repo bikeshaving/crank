@@ -1,4 +1,4 @@
-import {createElement, Portal, Renderer} from "./crank.js";
+import {createElement, Portal, Raw, Renderer} from "./crank.js";
 import type {Children, Context, ElementValue, RenderAdapter} from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
@@ -454,38 +454,37 @@ class StreamRoot {
 		}
 	}
 
-	/**
-	 * Creates the HTML which stands in for something which is late, and the HTML
-	 * which goes around it when it is written.
-	 */
-	placeholder(): Placeholder {
+	/** See Placeholder. */
+	mark(fallback: Children, children: Children): [Children, Children] {
 		const name = "crank-" + this.placeholders++;
-		let isWritten = false;
-		return {
-			isLate: false,
-			isShown: false,
-			fail: (err) => {
-				if (this.error === undefined) {
-					this.error = err;
-				}
-			},
-			start: {
-				value: `<?start name="${name}">`,
-				write() {
-					isWritten = true;
-					return this.value!;
-				},
-			},
-			end: {value: "<?end>"},
-			before: {
-				isTemplate: true,
-				write: () => (isWritten ? `<template for="${name}">` : ""),
-			},
-			after: {
-				isTemplate: false,
-				write: () => (isWritten ? this.printEnd(name) : ""),
+		const state = {isLate: false, isShown: false, isWritten: false};
+		const start: TextNode = {
+			value: `<?start name="${name}">`,
+			write() {
+				state.isWritten = true;
+				return this.value!;
 			},
 		};
+		// These are only written if the fallback was.
+		const before: TextNode = {
+			isTemplate: true,
+			write: () => (state.isWritten ? `<template for="${name}">` : ""),
+		};
+		const after: TextNode = {
+			isTemplate: false,
+			write: () => (state.isWritten ? this.printEnd(name) : ""),
+		};
+		return [
+			createElement(MarkedFallback, {state, start, children: fallback}),
+			createElement(MarkedChildren, {
+				stream: this,
+				state,
+				before,
+				after,
+				fallback,
+				children,
+			}),
+		];
 	}
 
 	printEnd(name: string): string {
@@ -589,29 +588,100 @@ const PATCH_SCRIPT =
 	"s.replaceWith(...(t.content||t).childNodes);" +
 	"t.remove()" +
 	"}";
-interface Placeholder {
-	/** Set when the timeout has passed. */
-	isLate: boolean;
-	/** Set when the fallback has been rendered. */
-	isShown: boolean;
-	/** Makes the render reject once the document is finished. */
-	fail(err: unknown): void;
-	start: TextNode;
-	end: TextNode;
-	/** Nodes which are only written if the placeholder was. */
-	before: TextNode;
-	after: TextNode;
+/**
+ * The key of a provision which the HTML renderer adds when it renders to a
+ * stream. What has been sent cannot be removed, so a component which shows a
+ * fallback before its children passes both to the function which is provided,
+ * and renders what it returns instead. The browser replaces the fallback when
+ * the children arrive.
+ */
+export const Placeholder = Symbol.for("crank.Placeholder");
+
+declare global {
+	namespace Crank {
+		interface ProvisionMap {
+			[Placeholder]:
+				| ((fallback: Children, children: Children) => [Children, Children])
+				| undefined;
+		}
+	}
 }
 
-const Placeholders = Symbol.for("crank.Placeholders");
-
-/** Provides the HTML which Suspense components show while they wait. */
 function PlaceholderProvider(
 	this: Context,
 	{stream, children}: {stream: StreamRoot; children: Children},
 ): Children {
-	this.provide(Placeholders as any, () => stream.placeholder());
+	this.provide(Placeholder, (fallback, children) =>
+		stream.mark(fallback, children),
+	);
 	return children;
+}
+
+interface MarkState {
+	/** Whether the fallback has been asked for. */
+	isLate: boolean;
+	/** Whether the fallback has been rendered. */
+	isShown: boolean;
+	/** Whether the fallback has been written. */
+	isWritten: boolean;
+}
+
+function MarkedFallback(
+	this: Context,
+	{
+		state,
+		start,
+		children,
+	}: {state: MarkState; start: TextNode; children: Children},
+): Children {
+	state.isLate = true;
+	this.schedule(() => (state.isShown = true));
+	return [
+		createElement(Raw, {value: start}),
+		children,
+		createElement(Raw, {value: "<?end>"}),
+	];
+}
+
+function* MarkedChildren(
+	this: Context,
+	{
+		stream,
+		state,
+		before,
+		after,
+		fallback,
+		children,
+	}: {
+		stream: StreamRoot;
+		state: MarkState;
+		before: TextNode;
+		after: TextNode;
+		fallback: Children;
+		children: Children;
+	},
+): Generator<Children> {
+	for ({state, before, after, fallback, children, stream} of this) {
+		try {
+			yield [
+				createElement(Raw, {value: before}),
+				children,
+				createElement(Raw, {value: after}),
+			];
+		} catch (err) {
+			if (!state.isLate) {
+				throw err;
+			}
+
+			// The rest of the document does not need the children. The render
+			// rejects when it is finished.
+			if (stream.error === undefined) {
+				stream.error = err;
+			}
+
+			yield state.isShown ? null : fallback;
+		}
+	}
 }
 
 /**
@@ -1348,7 +1418,9 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 	}
 }
 
-export const renderer = new HTMLRenderer();
+// Suspense imports from this module, so the renderer has to be dropped from
+// bundles which do not use it.
+export const renderer = /* @__PURE__ */ new HTMLRenderer();
 
 declare global {
 	module Crank {

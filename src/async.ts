@@ -1,5 +1,6 @@
 import type {Children, Component, Context} from "./crank.js";
-import {createElement, Raw} from "./crank.js";
+import {createElement} from "./crank.js";
+import {Placeholder} from "./html.js";
 
 /**
  * Creates a lazy-loaded component from an initializer function.
@@ -76,53 +77,6 @@ function SuspenseChildren(
 	return children;
 }
 
-/** Renders a fallback with the HTML which marks where it is. */
-async function StreamedFallback(
-	this: Context,
-	{
-		children,
-		timeout,
-		placeholder,
-	}: {children: Children; timeout: number; placeholder: Placeholder},
-): Promise<Children> {
-	this.schedule(() => (placeholder.isShown = true));
-	await new Promise((resolve) => setTimeout(resolve, timeout));
-	placeholder.isLate = true;
-	return [
-		createElement(Raw, {value: placeholder.start}),
-		children,
-		createElement(Raw, {value: placeholder.end}),
-	];
-}
-
-/** Renders children in a template if their fallback has been written. */
-function* StreamedChildren(
-	this: Context,
-	{
-		children,
-		fallback,
-		placeholder,
-	}: {children: Children; fallback: Children; placeholder: Placeholder},
-): Generator<Children> {
-	for ({children, fallback, placeholder} of this) {
-		try {
-			yield [
-				createElement(Raw, {value: placeholder.before}),
-				children,
-				createElement(Raw, {value: placeholder.after}),
-			];
-		} catch (err) {
-			if (!placeholder.isLate) {
-				throw err;
-			}
-
-			// The rest of the document does not need the children.
-			placeholder.fail(err);
-			yield placeholder.isShown ? null : fallback;
-		}
-	}
-}
-
 /**
  * A component that displays a fallback while its children are loading.
  *
@@ -150,7 +104,7 @@ export async function* Suspense(
 	}: {children: Children; fallback: Children; timeout?: number},
 ): AsyncGenerator<Children> {
 	const controller = this.consume(SuspenseListController);
-	const createPlaceholder = this.consume(Placeholders);
+	const mark = this.consume(Placeholder);
 	this.provide(SuspenseListController, undefined);
 	for await ({children, fallback, timeout} of this) {
 		if (timeout == null) {
@@ -166,18 +120,15 @@ export async function* Suspense(
 			// replace them.
 			yield children;
 			continue;
-		} else if (createPlaceholder) {
-			// The children cannot replace the fallback in a stream, but the browser
-			// can do it.
-			const placeholder = createPlaceholder();
-			yield createElement(StreamedFallback, {
-				timeout: timeout!,
-				placeholder,
-				children: fallback,
-			});
-			yield createElement(StreamedChildren, {placeholder, fallback, children});
-			continue;
-		} else if (!controller) {
+		}
+
+		if (mark) {
+			// The fallback cannot be removed from a stream, so it is marked for the
+			// browser to replace.
+			[fallback, children] = mark(fallback, children);
+		}
+
+		if (mark || !controller) {
 			yield createElement(SuspenseFallback, {
 				timeout: timeout!,
 				children: fallback,
@@ -211,24 +162,6 @@ export async function* Suspense(
 
 const SuspenseListController = Symbol.for("SuspenseListController");
 
-/** Provided when rendering to a stream. */
-const Placeholders = Symbol.for("crank.Placeholders");
-
-interface Placeholder {
-	/** Set when the timeout has passed. */
-	isLate: boolean;
-	/** Set when the fallback has been rendered. */
-	isShown: boolean;
-	/** Makes the render reject once the document is finished. */
-	fail(err: unknown): void;
-	/** What is rendered around the fallback. */
-	start: object;
-	end: object;
-	/** What is rendered around the children. */
-	before: object;
-	after: object;
-}
-
 interface SuspenseListItem {
 	ctx: Context;
 	promise: Promise<void>;
@@ -248,7 +181,6 @@ declare global {
 	namespace Crank {
 		interface ProvisionMap {
 			[SuspenseListController]: SuspenseListController;
-			[Placeholders]: () => Placeholder;
 		}
 	}
 }
