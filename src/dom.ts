@@ -842,12 +842,14 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		tagName,
 		node,
 		props,
+		scope,
 		root,
 	}: {
 		tag: string | symbol;
 		tagName: string;
 		node: Node | undefined;
 		props: Record<string, any>;
+		scope: string | undefined;
 		root: Node | undefined;
 	}): Array<Node> | undefined {
 		if (typeof tag !== "string" && tag !== Portal) {
@@ -890,6 +892,17 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 				(props.value != null || props.defaultValue != null))
 		) {
 			// What is in the element comes from a prop and not from children.
+			return [];
+		}
+
+		if (
+			typeof tag === "string" &&
+			tag.includes("-") &&
+			scope === undefined &&
+			props.children == null
+		) {
+			// A custom element which is not passed children renders its own, so
+			// what is in it is not for this tree to remove.
 			return [];
 		}
 
