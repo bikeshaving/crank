@@ -97,7 +97,8 @@
   renders is sent in one piece, and the children after it as they are ready.
   A stream can only be added to, so what a component renders after it has been
   written, like the next `yield` of an async generator component, is written
-  after everything else.
+  again, in the same element if that is still open and after the document
+  otherwise.
 
 - **Out-of-order streaming for `Suspense`** (#403)
   When a `Suspense` component is rendered into a stream and its children take

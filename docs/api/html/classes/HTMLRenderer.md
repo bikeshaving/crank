@@ -176,7 +176,7 @@ The response is ended when the render finishes, and destroyed if the render fail
 
 #### Suspense
 
-A slow component holds back everything after it, unless it is inside a [Suspense](/api/async/components/Suspense) component. When the children of a `Suspense` component take longer than its timeout, the fallback is written in their place and the rest of the document carries on. The children are written when they are ready, after whatever has been written by then, and the browser puts them where the fallback was.
+A slow component holds back everything after it, unless it is inside a [Suspense](/api/async/components/Suspense) component. When the children of a `Suspense` component take longer than its timeout, the fallback is written in their place and the rest of the document carries on. The children are written when they are ready, and the browser puts them where the fallback was.
 
 ```tsx
 <body>
@@ -200,6 +200,8 @@ If `Posts` is slow, this is what is sent, with the last line arriving when `Post
 ```
 
 - Browsers which support [`<template for>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/template#out-of-order_patching) replace the fallback themselves. A small inline script, written after each template, does it in the others. The script is written with the `nonce` of the first `<script>` element in the document which has one, so that it runs under a content security policy which requires a nonce.
+- Children which are ready while something slow is still being written wait for it. If that takes too long, put what is slow in a `Suspense` component too.
+- `Suspense` components inside `<svg>` and `<math>` elements are not supported in a stream, because the contents of a template are parsed as HTML. Put the `Suspense` component around the `<svg>` element.
 - If the children are ready within the timeout, they are written in place and there is no fallback or template.
 - If the children fail after the fallback has been written, the document is finished without them and the stream is closed normally, and the promise returned by `render()` rejects with the error. When the document is hydrated, the browser renders the children and replaces the fallback, with a hydration warning because they do not match it.
 - The promise resolves to everything which was written, including the templates.
@@ -215,9 +217,9 @@ A [SuspenseList](/api/async/components/SuspenseList) does not coordinate its `Su
 
 #### Components which render again
 
-A stream can only be added to. When a component renders again after it has been written, its elements are written again, after whatever has been written by then. Use [`<Copy />`](/api/core/components/Copy) for the parts which should not be. This is true for refreshes, for `schedule()` callbacks which refresh their component, and for each `yield` of an async generator component. The stream stays open until async generator components have nothing left to render, so one which never stops, like a clock, keeps the stream open.
+A stream can only be added to. When a component renders again after it has been written, its elements are written again. They are written in the same parent if it is still open, once nothing else in it is, and after the document otherwise, so they never end up in an element which they are not in. Use [`<Copy />`](/api/core/components/Copy) for the parts which should not be. This is true for refreshes, for `schedule()` callbacks which refresh their component, and for each `yield` of an async generator component. The stream stays open until async generator components have nothing left to render, so one which never stops, like a clock, keeps the stream open.
 
-`Suspense` is written with this, and other components can do the same. This one writes its own placeholder, and then the template which replaces it, for browsers which support `<template for>`:
+`Suspense` is written with this. This component does the same by hand, for pages which are not hydrated and browsers which support `<template for>`:
 
 ```tsx
 async function* Later({name, fallback, children}) {

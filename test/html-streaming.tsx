@@ -421,7 +421,7 @@ describe("html streaming", () => {
 		expect(stream.text()).toBe(result);
 	});
 
-	test("held contents are written with the closing tag", async () => {
+	test("the contents of style elements are written with the tags", async () => {
 		const stream = record();
 		const p = renderer.render(
 			<head>
@@ -434,7 +434,7 @@ describe("html streaming", () => {
 		);
 
 		await delay(10);
-		expect(stream.text()).toBe("<head><style>");
+		expect(stream.text()).toBe("<head>");
 		const result = await p;
 		expect(result).toBe(
 			"<head><style>a > b {}</style><title>Title</title></head>",
@@ -604,13 +604,181 @@ describe("html streaming", () => {
 		}
 	});
 
+	test("updates are written when nothing else is open", async () => {
+		async function* Loader(this: Context): AsyncGenerator<Children> {
+			for await ({} of this) {
+				yield <p>old</p>;
+				await delay(10);
+				yield (
+					<p>
+						new
+						<br />
+					</p>
+				);
+			}
+		}
+
+		// Elements are parsed differently in some of these.
+		for (const [tag, props] of [
+			["footer", {}],
+			["title", {}],
+			["svg", {}],
+			["template", {}],
+			["table", {}],
+		] as Array<[string, Record<string, unknown>]>) {
+			const stream = record();
+			const result = await renderer.render(
+				<body>
+					<Loader />
+					{createElement(tag, props, <Delay ms={40}>slow</Delay>)}
+				</body>,
+				stream.writable,
+			);
+			expect(result).toBe(
+				`<body><p>old</p><${tag}>slow</${tag}><p>new<br></p></body>`,
+			);
+			expect(stream.text()).toBe(result);
+		}
+
+		// These are written as a whole, so nothing is open.
+		for (const tag of ["style", "textarea"]) {
+			const stream = record();
+			await renderer.render(
+				<body>
+					<Loader />
+					{createElement(tag, {}, <Delay ms={40}>slow</Delay>)}
+				</body>,
+				stream.writable,
+			);
+			expect(stream.text()).toBe(
+				`<body><p>old</p><p>new<br></p><${tag}>slow</${tag}></body>`,
+			);
+		}
+	});
+
+	test("an element which is updated before it is written is written once", async () => {
+		async function* Loader(this: Context): AsyncGenerator<Children> {
+			for await ({} of this) {
+				yield <p>0</p>;
+				await delay(10);
+				yield <p>1</p>;
+				await delay(10);
+				yield (
+					<p>
+						<b>2</b>
+					</p>
+				);
+				await delay(10);
+				yield <i>3</i>;
+				await delay(10);
+				yield "4";
+				await delay(10);
+				yield (
+					<p>
+						<b>5</b>
+					</p>
+				);
+			}
+		}
+
+		const stream = record();
+		await renderer.render(
+			<body>
+				<Loader />
+				<footer>
+					<Delay ms={120}>slow</Delay>
+				</footer>
+			</body>,
+			stream.writable,
+		);
+		expect(stream.text()).toBe(
+			"<body><p>0</p><footer>slow</footer><p><b>2</b></p><i>3</i>4<p><b>5</b></p></body>",
+		);
+	});
+
+	test("updates in an element which has not been written are not repeated", async () => {
+		function* Timer(this: Context): Generator<Children> {
+			let i = 0;
+			setTimeout(() => this.refresh(), 10);
+			for ({} of this) {
+				yield i++ ? "new " : "old ";
+			}
+		}
+
+		const stream = record();
+		await renderer.render(
+			<body>
+				<style>
+					<Timer />
+					<Delay ms={40}>slow</Delay>
+				</style>
+			</body>,
+			stream.writable,
+		);
+		expect(stream.text()).toBe("<body><style>new slow</style></body>");
+	});
+
+	test("an element which is updated with copied children", async () => {
+		function* Timer(this: Context): Generator<Children> {
+			let i = 0;
+			setTimeout(() => this.refresh(), 10);
+			setTimeout(() => this.refresh(), 20);
+			for ({} of this) {
+				yield i++ === 1 ? (
+					<p class="b" copy="children">
+						1
+					</p>
+				) : (
+					<p class="a">{i}</p>
+				);
+			}
+		}
+
+		const stream = record();
+		await renderer.render(
+			<body>
+				<Timer />
+				<Delay ms={40}>slow</Delay>
+			</body>,
+			stream.writable,
+		);
+		expect(stream.text()).toBe(
+			'<body><p class="a">1</p><p class="a">3</p>slow</body>',
+		);
+	});
+
+	test("the render rejects when the stream fails while components are running", async () => {
+		async function* Loader(this: Context): AsyncGenerator<Children> {
+			for await ({} of this) {
+				yield <p>loading</p>;
+				await new Promise(() => {});
+			}
+		}
+
+		let error: any;
+		try {
+			await renderer.render(
+				<Loader />,
+				new WritableStream({
+					write() {
+						throw new Error("disconnected");
+					},
+				}),
+			);
+		} catch (err) {
+			error = err;
+		}
+
+		expect(error.message).toBe("disconnected");
+	});
+
 	test("the stream is open until async generator components are done", async () => {
 		async function* Loader(this: Context): AsyncGenerator<Children> {
 			for await ({} of this) {
 				yield <p>loading</p>;
 				await delay(20);
 				yield <Delay ms={10}>one</Delay>;
-				await delay(10);
+				await delay(40);
 				yield <b>two</b>;
 			}
 		}
@@ -923,7 +1091,8 @@ describe("html streaming suspense", () => {
 			</div>,
 			stream.writable,
 		);
-		// They are written as soon as they are ready, wherever that is.
+		// They are written as soon as they are ready, because nothing is open in
+		// the element which they are in.
 		expect(stripScripts(result)).toBe(
 			`<div>${placeholder("0", "loading")}${template("0", "<p>content</p>")}<footer></footer></div>`,
 		);
@@ -1060,6 +1229,148 @@ describe("html streaming suspense", () => {
 		`<template for="crank-${name}">${contents}</template>[script]`;
 	const placeholder = (name: string, fallback = "") =>
 		`<?start name="crank-${name}">${fallback}<?end>`;
+
+	test("children which are ready while something else is open", async () => {
+		const stream = record();
+		const result = await renderer.render(
+			<body>
+				<main>
+					<Suspense fallback="A?" timeout={0}>
+						<Delay ms={20}>
+							<b>A</b>
+							<Suspense fallback="B?" timeout={0}>
+								<Delay ms={120}>
+									<i>B</i>
+								</Delay>
+							</Suspense>
+						</Delay>
+					</Suspense>
+				</main>
+				<title>
+					<Delay ms={80}>Title</Delay>
+				</title>
+			</body>,
+			stream.writable,
+		);
+		expect(stripScripts(result)).toBe(
+			`<body><main>${placeholder("0", "A?")}</main><title>Title</title></body>` +
+				template("0", `<b>A</b>${placeholder("1", "B?")}`) +
+				template("1", "<i>B</i>"),
+		);
+		// The script which defines the function is written first, and once.
+		expect(result.split("function $crank").length).toBe(2);
+		expect(result.indexOf("function $crank")).toBeLessThan(
+			result.indexOf('<template for="crank-1">'),
+		);
+	});
+
+	test("children which fail before their fallback is written", async () => {
+		async function Boom(): Promise<never> {
+			await delay(20);
+			throw new Error("boom");
+		}
+
+		const stream = record();
+		let error: any;
+		try {
+			await renderer.render(
+				<body>
+					<main>
+						<Suspense fallback="A?" timeout={0}>
+							<Delay ms={10}>
+								<b>A</b>
+								<Suspense fallback="B?" timeout={0}>
+									<Boom />
+								</Suspense>
+							</Delay>
+						</Suspense>
+					</main>
+					<footer>
+						<Delay ms={80}>slow</Delay>
+					</footer>
+				</body>,
+				stream.writable,
+			);
+		} catch (err) {
+			error = err;
+		}
+
+		expect(error.message).toBe("boom");
+		expect(stripScripts(stream.text())).toBe(
+			`<body><main>${placeholder("0", "A?")}</main><footer>slow</footer></body>` +
+				template("0", `<b>A</b>${placeholder("1", "B?")}`),
+		);
+		expect(stream.isClosed()).toBe(true);
+	});
+
+	test("a fallback which is replaced before it is written", async () => {
+		const stream = record();
+		const result = await renderer.render(
+			<body>
+				<main>
+					<Suspense fallback="A?" timeout={0}>
+						<Delay ms={20}>
+							<b>
+								<Suspense fallback="B?" timeout={0}>
+									<Delay ms={20}>B</Delay>
+								</Suspense>
+							</b>
+							<Suspense fallback="C?" timeout={0}>
+								<Delay ms={20}>C</Delay>
+							</Suspense>
+						</Delay>
+					</Suspense>
+				</main>
+				<footer>
+					<Delay ms={100}>slow</Delay>
+				</footer>
+			</body>,
+			stream.writable,
+		);
+		expect(stripScripts(result)).toBe(
+			`<body><main>${placeholder("0", "A?")}</main><footer>slow</footer></body>` +
+				template("0", `<b>B</b>${placeholder("2", "C?")}`) +
+				template("2", "C"),
+		);
+	});
+
+	test("an element around children which were late is updated", async () => {
+		function* Parent(
+			this: Context,
+			{children}: {children: Children},
+		): Generator<Children> {
+			let i = 0;
+			setTimeout(() => this.refresh(), 60);
+			for ({children} of this) {
+				yield (
+					<p>
+						{i++}
+						{children}
+					</p>
+				);
+			}
+		}
+
+		const stream = record();
+		await renderer.render(
+			<body>
+				<Parent>
+					<Suspense fallback="A?" timeout={0}>
+						<Delay ms={20}>A</Delay>
+					</Suspense>
+				</Parent>
+				<footer>
+					<Delay ms={100}>slow</Delay>
+				</footer>
+			</body>,
+			stream.writable,
+		);
+		expect(stripScripts(stream.text())).toBe(
+			`<body><p>0${placeholder("0", "A?")}</p>` +
+				`<footer>slow</footer><p>1A</p></body>` +
+				template("0", "A"),
+		);
+	});
 
 	test("a SuspenseList does not decide the order in a stream", async () => {
 		for (const props of [

@@ -384,7 +384,7 @@ test("the browser renders a Suspense component whose children failed on the serv
 	}
 });
 
-test("the browser reveals children before the rest of the document has arrived", async () => {
+test("the browser reveals children which were ready while an element was open", async () => {
 	const page = await browser.newPage();
 	const text = () => page.evaluate(() => document.body.textContent);
 	try {
@@ -392,23 +392,20 @@ test("the browser reveals children before the rest of the document has arrived",
 		await page.waitForSelector("footer");
 		expect(await text()).toBe("(a)(b)Footer");
 
-		// The templates are written in the footer, which is still open.
-		for (const [name, expected] of [
-			["B", "(a)BFooter"],
-			["A", "ABFooter"],
-		]) {
-			releases[name]();
-			// This polls on a timer, because waiting on animation frames timed out
-			// in WebKit while the page was still loading.
-			await page.waitForFunction(
-				(expected) => document.body.textContent === expected,
-				expected,
-				{polling: 50},
-			);
-		}
-
-		expect(await page.evaluate(() => document.readyState)).toBe("loading");
+		// The footer is still open, so what is ready waits for the end of it.
+		releases.B();
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(await text()).toBe("(a)(b)Footer");
 		releases.C();
+		// This polls on a timer, because waiting on animation frames timed out
+		// in WebKit while the page was still loading.
+		await page.waitForFunction(
+			() => document.body.textContent === "(a)BFooterC",
+			undefined,
+			{polling: 50},
+		);
+		expect(await page.evaluate(() => document.readyState)).toBe("loading");
+		releases.A();
 		await page.waitForLoadState("load");
 		expect(await page.evaluate(() => document.body.innerHTML)).toBe(
 			"<main><b>A</b><b>B</b></main><footer>Footer<b>C</b></footer>",

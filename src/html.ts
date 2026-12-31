@@ -1,4 +1,4 @@
-import {createElement, getRunning, Portal, Renderer} from "./crank.js";
+import {createElement, Portal, Renderer} from "./crank.js";
 import type {Children, Context, ElementValue, RenderAdapter} from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
@@ -177,6 +177,53 @@ interface TextNode {
 	children?: Array<TextNode | string>;
 	// Defined once the element has been arranged.
 	closing?: string;
+	// The element which an element in a stream was opened in. It is only defined
+	// until the element is closed.
+	parent?: TextNode;
+	// Whether the element is going to be written to a stream as a whole, so
+	// nothing in it is written by itself.
+	isHeld?: boolean;
+	// Whether the element is in the late nodes of a stream.
+	isLate?: boolean;
+	// Whether a template starts or ends with this node.
+	isTemplate?: boolean;
+	// Returns what is written to a stream, if it is not the value.
+	write?(): string;
+}
+
+/**
+ * The scope of the children of an element in a stream, which is how the
+ * adapter knows which element something is in.
+ */
+interface StreamScope {
+	/** The scope in a render to a string. */
+	name: string | undefined;
+	parent: StreamScope | undefined;
+	/** The element, or the root. It is defined when the element is patched. */
+	node: TextNode | undefined;
+}
+
+interface LateNode {
+	node: TextNode;
+	scope: StreamScope;
+	isTemplate: boolean;
+}
+
+/** Whether an element, or one which it is in, is held. */
+function isHeld(scope: StreamScope | undefined): boolean {
+	for (; scope; scope = scope.parent) {
+		if (scope.node && scope.node.isHeld) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+function getScopeName(
+	scope: StreamScope | string | undefined,
+): string | undefined {
+	return typeof scope === "object" ? scope.name : scope;
 }
 
 /**
@@ -186,16 +233,22 @@ interface TextNode {
  * node the first time it is committed: the opening tag of an element when it
  * is patched, text when it is created, and the closing tag of an element when
  * it is arranged. What has been written cannot change, so whatever a later
- * render changes is written again, after everything else.
+ * render changes is written again: in its parent if that is still open, once
+ * nothing in the parent is, and after the document otherwise.
  */
 class StreamRoot {
+	/** The innermost element which is open, or the root. */
+	declare current: TextNode;
 	/**
-	 * An element whose contents are not its children as they are committed:
-	 * the innerHTML prop replaces them, and the contents of style and script
-	 * elements are escaped as a whole. Also an element which is written again.
-	 * Nothing is written until the element is arranged.
+	 * What is written when its parent is the innermost element again, or with
+	 * the next flush when the document is done. Nodes are printed when they are written, so updates to
+	 * them until then do not have to be written again.
 	 */
-	declare held: TextNode | undefined;
+	declare late: Array<LateNode>;
+	/** Whether nodes which are added are in a template. */
+	declare isTemplate: boolean;
+	/** Whether the document is done. */
+	declare isDone: boolean;
 	declare renderer: HTMLRenderer;
 	declare writer: WritableStreamDefaultWriter<string>;
 	/** Everything which has been sent to the stream. */
@@ -208,6 +261,8 @@ class StreamRoot {
 	/** Resolves when nothing more is going to be sent. */
 	declare finished: Promise<void>;
 	declare finish: () => void;
+	/** Stops waiting for components which are still running. */
+	declare stop: (() => void) | undefined;
 	/** What has been written but not flushed to the stream. */
 	declare buffer: string;
 	declare timer: ReturnType<typeof setTimeout> | undefined;
@@ -224,7 +279,10 @@ class StreamRoot {
 		renderer: HTMLRenderer,
 		writer: WritableStreamDefaultWriter<string>,
 	) {
-		this.held = undefined;
+		this.current = this as unknown as TextNode;
+		this.late = [];
+		this.isTemplate = false;
+		this.isDone = false;
 		this.renderer = renderer;
 		this.sent = "";
 		this.sending = undefined;
@@ -232,6 +290,7 @@ class StreamRoot {
 		this.error = undefined;
 		this.failed = false;
 		this.finished = new Promise((resolve) => (this.finish = resolve));
+		this.stop = undefined;
 		this.buffer = "";
 		this.timer = undefined;
 		this.placeholders = 0;
@@ -239,19 +298,108 @@ class StreamRoot {
 		this.nonce = undefined;
 	}
 
-	write(chunk: string): void {
-		if (chunk) {
-			this.buffer += chunk;
-			if (this.timer === undefined) {
-				// The commit only resumes from promises, so by the time a timer
-				// fires, it has written everything it can without waiting for a
-				// component.
-				this.timer = setTimeout(() => this.flush());
+	/** Writes a node which is in an element. */
+	add(node: TextNode, scope: StreamScope): void {
+		if (node.isLate) {
+			return;
+		}
+
+		node.isHeld = false;
+		if (isHeld(scope)) {
+			// It is written with the element which it is in.
+			return;
+		} else if (scope.node === this.current) {
+			this.write(printWrite(node));
+		} else {
+			const isTemplate = this.isTemplate || !!node.isTemplate;
+			this.isTemplate = node.isTemplate ?? this.isTemplate;
+			node.isLate = node.isHeld = true;
+			this.late.push({node, scope, isTemplate});
+			this.schedule();
+		}
+	}
+
+	/** Holds an element until it is arranged, when it is written as a whole. */
+	hold(node: TextNode, scope: StreamScope): void {
+		if (this.late.length && !isHeld(scope.parent)) {
+			// What is late in the element is written with it. Templates are not
+			// dropped, because they replace something which has been written.
+			this.late = this.late.filter((late) => {
+				let s: StreamScope | undefined = late.scope;
+				while (s && s.node !== node) {
+					s = s.parent;
+				}
+
+				if (!s || late.isTemplate) {
+					return true;
+				}
+
+				late.node.isLate = late.node.isHeld = false;
+				return false;
+			});
+		}
+
+		node.isHeld = true;
+	}
+
+	/** Writes the late nodes which are in an element, or all of them. */
+	writeLate(parent?: TextNode): void {
+		const late = this.late;
+		if (late.length) {
+			this.late = [];
+			for (const late1 of late) {
+				const {node, scope} = late1;
+				if (!parent || scope.node === parent) {
+					node.isLate = node.isHeld = false;
+					this.write(printWrite(node));
+				} else {
+					this.late.push(late1);
+				}
 			}
 		}
 	}
 
+	open(node: TextNode, html: string): void {
+		node.parent = this.current;
+		node.open = html;
+		this.current = node;
+		this.write(html);
+	}
+
+	/** Closes an element, and whatever is still open in it. */
+	close(node: TextNode): void {
+		for (let isDone = false; !isDone; ) {
+			const {current} = this;
+			isDone = current === node;
+			this.current = current.parent!;
+			current.parent = undefined;
+			this.write(`</${/^<([^\s>]+)/.exec(current.open!)![1]}>`);
+		}
+
+		this.writeLate(this.current);
+	}
+
+	write(chunk: string): void {
+		if (chunk) {
+			this.buffer += chunk;
+			this.schedule();
+		}
+	}
+
+	schedule(): void {
+		if (this.timer === undefined) {
+			// The commit only resumes from promises, so by the time a timer
+			// fires, it has written everything it can without waiting for a
+			// component.
+			this.timer = setTimeout(() => this.flush());
+		}
+	}
+
 	flush(): void {
+		if (this.isDone) {
+			this.writeLate();
+		}
+
 		clearTimeout(this.timer);
 		this.timer = undefined;
 		if (this.buffer) {
@@ -297,6 +445,10 @@ class StreamRoot {
 
 	fail(err: unknown): void {
 		this.failed = true;
+		if (this.stop) {
+			this.stop();
+		}
+
 		if (this.error === undefined) {
 			this.error = err;
 		}
@@ -308,7 +460,8 @@ class StreamRoot {
 	 */
 	placeholder(): Placeholder {
 		const name = "crank-" + this.placeholders++;
-		const placeholder: Placeholder = {
+		let isWritten = false;
+		return {
 			isLate: false,
 			isShown: false,
 			fail: (err) => {
@@ -316,21 +469,23 @@ class StreamRoot {
 					this.error = err;
 				}
 			},
-			start: `<?start name="${name}">`,
-			end: "<?end>",
-			before: {
-				get value() {
-					return placeholder.isShown ? `<template for="${name}">` : "";
+			start: {
+				value: `<?start name="${name}">`,
+				write() {
+					isWritten = true;
+					return this.value!;
 				},
 			},
+			end: {value: "<?end>"},
+			before: {
+				isTemplate: true,
+				write: () => (isWritten ? `<template for="${name}">` : ""),
+			},
 			after: {
-				value: "",
+				isTemplate: false,
+				write: () => (isWritten ? this.printEnd(name) : ""),
 			},
 		};
-		Object.defineProperty(placeholder.after, "value", {
-			get: () => (placeholder.isShown ? this.printEnd(name) : ""),
-		});
-		return placeholder;
 	}
 
 	printEnd(name: string): string {
@@ -344,9 +499,17 @@ class StreamRoot {
 
 	/** Closes the stream when no component is going to write anything else. */
 	async end(): Promise<string> {
+		this.isDone = true;
+		this.schedule();
 		try {
-			for (let running; (running = getRunning(this.renderer, this)); ) {
-				await running;
+			for (
+				let running;
+				!this.failed && (running = getRunning(this.renderer.cache.get(this)));
+			) {
+				await new Promise((resolve, reject) => {
+					this.stop = resolve as () => void;
+					running.then(resolve, reject);
+				});
 				// What has been diffed is committed.
 				await new Promise((resolve) => setTimeout(resolve));
 			}
@@ -378,6 +541,29 @@ class StreamRoot {
 	}
 }
 
+/**
+ * Finds something which is still rendering: children which have not been
+ * diffed, a schedule() callback, or an async generator component which is
+ * running, as opposed to waiting for new props.
+ *
+ * @returns A promise which settles when it is done.
+ */
+function getRunning(
+	ret: ReturnType<HTMLRenderer["cache"]["get"]>,
+): Promise<unknown> | undefined {
+	for (let child = ret && ret.children; child; child = child.fallback) {
+		const async = child.ctx && child.ctx.async;
+		const running =
+			(child.onNextDiff && child.pendingDiff) ||
+			(async && async.schedule && async.schedule.promise) ||
+			(async && async.pull && !async.onPropsProvided && async.pull.diff) ||
+			getRunning(child);
+		if (running) {
+			return running;
+		}
+	}
+}
+
 // This module can end up inlined in a script element, where a "<script"
 // which follows a "<!--" keeps the element from being closed.
 const OPEN_SCRIPT = ["<", "script"].join("");
@@ -400,19 +586,19 @@ const PATCH_SCRIPT =
 	"if(!g(e).indexOf('?start'))d++;" +
 	"else if(g(e)==='?end'&&!d--)break" +
 	"}" +
-	"s.replaceWith(t.content);" +
+	"s.replaceWith(...(t.content||t).childNodes);" +
 	"t.remove()" +
 	"}";
 interface Placeholder {
 	/** Set when the timeout has passed. */
 	isLate: boolean;
-	/** Set when the fallback has been written. */
+	/** Set when the fallback has been rendered. */
 	isShown: boolean;
 	/** Makes the render reject once the document is finished. */
 	fail(err: unknown): void;
-	start: string;
-	end: string;
-	/** Nodes which are empty if the placeholder was not written. */
+	start: TextNode;
+	end: TextNode;
+	/** Nodes which are only written if the placeholder was. */
 	before: TextNode;
 	after: TextNode;
 }
@@ -498,12 +684,47 @@ function hasOwnContents(
 	);
 }
 
+// Whether the text of an option decides if it is selected.
+function isSelectedByText(
+	tag: string,
+	props: Record<string, any>,
+	scope: string | undefined,
+): boolean {
+	return (
+		tag === "option" &&
+		props.value == null &&
+		!!scope &&
+		scope.startsWith(SELECT_SCOPE)
+	);
+}
+
 function print(node: TextNode | string): string {
 	return typeof node === "string"
 		? node
 		: node.children
 			? node.value + join(node.children) + node.closing
 			: node.value || "";
+}
+
+/** Prints a node which is being written to a stream. */
+function printWrite(node: TextNode | string): string {
+	if (typeof node === "string") {
+		return node;
+	} else if (node.write) {
+		return node.write();
+	} else if (!node.children) {
+		return node.value || "";
+	}
+
+	let result = node.value!;
+	for (const child of node.children) {
+		// What is in an element which is written as a whole is already in place.
+		if (typeof child === "string" || child.isTemplate === undefined) {
+			result += printWrite(child);
+		}
+	}
+
+	return result + node.closing;
 }
 
 function join(children: Array<TextNode | string>): string {
@@ -562,34 +783,43 @@ function joinRawText(
 	);
 }
 
+function printScope(
+	tag: string | symbol,
+	props: Record<string, any>,
+	scope: string | undefined,
+): string | undefined {
+	switch (tag) {
+		case "svg":
+			return "svg";
+		case "math":
+			return "math";
+		case Portal:
+		case "foreignObject":
+			return undefined;
+		case "select":
+			return props.value == null ? undefined : SELECT_SCOPE + props.value;
+	}
+
+	return scope;
+}
+
 export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 	{
 		scope({
 			scope,
 			tag,
 			props,
+			root,
 		}: {
-			scope: string | undefined;
+			scope: any;
 			tag: string | symbol;
 			props: Record<string, any>;
-			root: TextNode | undefined;
-		}): string | undefined {
-			if (tag === Portal) {
-				return undefined;
-			}
-
-			switch (tag) {
-				case "svg":
-					return "svg";
-				case "math":
-					return "math";
-				case "foreignObject":
-					return undefined;
-				case "select":
-					return props.value == null ? undefined : SELECT_SCOPE + props.value;
-			}
-
-			return scope;
+			root: unknown;
+		}): any {
+			const name = printScope(tag, props, getScopeName(scope));
+			return root instanceof StreamRoot
+				? {name, parent: scope, node: tag === Portal ? root : undefined}
+				: name;
 		},
 
 		create(): TextNode {
@@ -599,19 +829,17 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 		text({
 			value,
 			oldNode,
+			scope,
 			root,
 		}: {
 			value: string;
 			oldNode: TextNode | undefined;
+			scope: any;
 			root: unknown;
 		}): TextNode {
 			const node = {value: escape(value), raw: value};
-			if (
-				root instanceof StreamRoot &&
-				!root.held &&
-				!(oldNode && oldNode.raw === value)
-			) {
-				root.write(node.value);
+			if (root instanceof StreamRoot && !(oldNode && oldNode.raw === value)) {
+				root.add(node, scope);
 			}
 
 			return node;
@@ -619,13 +847,19 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 
 		raw({
 			value,
+			scope,
 			root,
 		}: {
 			value: string | TextNode;
+			scope: any;
 			root: unknown;
 		}): ElementValue<TextNode> {
-			if (root instanceof StreamRoot && !root.held) {
-				root.write(print(value));
+			if (root instanceof StreamRoot) {
+				if (typeof value === "string") {
+					value = {value};
+				}
+
+				root.add(value, scope);
 			}
 
 			return value as ElementValue<TextNode>;
@@ -641,7 +875,7 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			tag: string | symbol;
 			node: TextNode;
 			props: Record<string, any>;
-			scope: string | undefined;
+			scope: any;
 			root: unknown;
 		}): void {
 			if (!(root instanceof StreamRoot) || typeof tag !== "string") {
@@ -654,39 +888,25 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				root.nonce = props.nonce;
 			}
 
-			if (root.held) {
-				return;
-			} else if (node.closing !== undefined) {
-				root.held = node;
-				return;
-			} else if (node.open !== undefined) {
+			const {name, parent} = scope as StreamScope;
+			scope.node = node;
+			if (node.parent) {
+				// It is still open.
 				return;
 			} else if (
-				tag === "option" &&
-				props.value == null &&
-				scope &&
-				scope.startsWith(SELECT_SCOPE)
+				node.closing === undefined &&
+				parent!.node === root.current &&
+				!parent!.node.isHeld &&
+				!voidTags.has(tag) &&
+				!node.isHeld &&
+				!hasOwnContents(tag, props, name) &&
+				!isSelectedByText(tag, props, name)
 			) {
-				// Its text decides whether it is selected, so nothing is written
-				// until it is arranged.
-				root.held = node;
-				return;
+				node.props = props;
+				root.open(node, printOpen(tag, props, name, []));
+			} else if (typeof props.copy !== "string") {
+				root.hold(node, scope);
 			}
-
-			node.open = printOpen(tag, props, scope, []);
-			node.props = props;
-			root.write(node.open);
-			if (!voidTags.has(tag) && hasOwnContents(tag, props, scope)) {
-				root.held = node;
-			}
-		},
-
-		read(value: ElementValue<TextNode>): string {
-			if (Array.isArray(value)) {
-				return join(value);
-			}
-
-			return value === undefined ? "" : print(value);
 		},
 
 		arrange({
@@ -703,7 +923,7 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			node: TextNode;
 			props: Record<string, any>;
 			children: Array<TextNode | string>;
-			scope: string | undefined;
+			scope: any;
 			root: unknown;
 		}): void {
 			if (tag === Portal) {
@@ -712,32 +932,24 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				throw new Error(`Unknown tag: ${tagName}`);
 			}
 
+			const name = getScopeName(scope);
 			const open =
 				node.props === props
 					? node.open!
-					: printOpen(tag, props, scope, children);
-			const isHeld = root instanceof StreamRoot && root.held === node;
-			// What has been written of the element if it is held.
-			const written =
-				isHeld && node.closing === undefined ? node.open || "" : "";
-			const isClosing =
-				root instanceof StreamRoot && !root.held && node.closing === undefined;
+					: printOpen(tag, props, name, children);
 			if (voidTags.has(tag)) {
 				node.value = open;
 				node.closing = "";
-			} else if (!hasOwnContents(tag, props, scope)) {
+			} else if (!hasOwnContents(tag, props, name)) {
 				node.value = open;
 				node.children = children;
 				node.closing = `</${tag}>`;
-				if (isClosing) {
-					(root as StreamRoot).write(node.closing);
-				}
 			} else {
 				const html = printInnerHTML(props);
 				let contents =
 					html !== undefined
 						? html
-						: rawTextTags.has(tag) && scope !== "svg"
+						: rawTextTags.has(tag) && name !== "svg"
 							? joinRawText(children, tag, props["type"])
 							: join(children);
 				if (tag === "textarea") {
@@ -757,10 +969,27 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				node.closing = "";
 			}
 
-			if (isHeld) {
-				(root as StreamRoot).held = undefined;
-				(root as StreamRoot).write(print(node).slice(written.length));
+			if (!(root instanceof StreamRoot)) {
+				return;
+			} else if (node.isHeld) {
+				root.add(node, scope.parent);
+			} else if (node.parent) {
+				root.close(node);
 			}
+		},
+
+		remove({node, root}: {node: TextNode; root: unknown}): void {
+			if (root instanceof StreamRoot && node.parent) {
+				root.close(node);
+			}
+		},
+
+		read(value: ElementValue<TextNode>): string {
+			if (Array.isArray(value)) {
+				return join(value);
+			}
+
+			return value === undefined ? "" : print(value);
 		},
 	};
 
@@ -923,9 +1152,9 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		// custom element.
 		function getDefinition(
 			tag: string | symbol,
-			scope: string | undefined,
+			scope: StreamScope | string | undefined,
 		): Definition | undefined {
-			return typeof tag === "string" && scope === undefined
+			return typeof tag === "string" && getScopeName(scope) === undefined
 				? registry.get(tag)
 				: undefined;
 		}
@@ -959,13 +1188,13 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 				}
 
 				const isNew = node.open === undefined;
-				impl.patch!({...data, props: omitInnerHTML(props)});
-				if (!isNew || node.open === undefined) {
-					return;
-				} else if (isLight(definition)) {
+				if (isNew && isLight(definition)) {
 					// Its children are not printed, so nothing in them is written.
-					(root as unknown as StreamRoot).held = node;
-				} else {
+					node.isHeld = true;
+				}
+
+				impl.patch!({...data, props: omitInnerHTML(props)});
+				if (isNew && node.parent) {
 					const placeholder = createPlaceholder(node, definition, props);
 					(root as unknown as StreamRoot).write(placeholder.value!);
 				}

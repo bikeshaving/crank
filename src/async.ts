@@ -217,13 +217,13 @@ const Placeholders = Symbol.for("crank.Placeholders");
 interface Placeholder {
 	/** Set when the timeout has passed. */
 	isLate: boolean;
-	/** Set when the fallback has been written. */
+	/** Set when the fallback has been rendered. */
 	isShown: boolean;
 	/** Makes the render reject once the document is finished. */
 	fail(err: unknown): void;
 	/** What is rendered around the fallback. */
-	start: string;
-	end: string;
+	start: object;
+	end: object;
 	/** What is rendered around the children. */
 	before: object;
 	after: object;
