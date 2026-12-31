@@ -440,6 +440,31 @@ describe("props", () => {
 		expect(htmlRenderer.render(math)).toBe(expected);
 	});
 
+	test("a class which is null removes the one of className", () => {
+		renderer.render(createElement("p", {className: "a"}), root);
+		renderer.render(createElement("p", {className: "a", class: null}), root);
+		expect(root.innerHTML).toBe("<p></p>");
+		renderer.render(createElement("p", {className: "a"}), root);
+		expect(root.innerHTML).toBe('<p class="a"></p>');
+	});
+
+	test("a new element is not read from", () => {
+		const get = Sinon.spy(Element.prototype, "getAttribute");
+		const remove = Sinon.spy(Element.prototype, "removeAttribute");
+		try {
+			renderer.render(
+				createElement("p", {class: null, "aria-label": "a", "data-a": "b"}),
+				root,
+			);
+			expect(root.innerHTML).toBe('<p aria-label="a" data-a="b"></p>');
+			expect(get.callCount).toBe(0);
+			expect(remove.callCount).toBe(0);
+		} finally {
+			get.restore();
+			remove.restore();
+		}
+	});
+
 	test("the props which are for Crank are not set or printed", () => {
 		const props = {key: "k", ref: () => {}, copy: false, hydrate: false};
 		for (const tag of ["p", "x-props"]) {

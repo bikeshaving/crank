@@ -1638,6 +1638,13 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				);
 			} else if (typeof tag === "function") {
 				diff = diffComponent(adapter, root, host, ctx, scope, ret);
+				if (!getFlag(ret, NeedsCommit)) {
+					if (diff || ret.ctx!.schedule || scheduleMap.has(ret.ctx!)) {
+						ret.f |= NeedsCommit;
+					} else {
+						setFlag(ret.ctx!, IsUpdating, false);
+					}
+				}
 			} else {
 				diff = diffHost(adapter, root as TRoot, ctx, scope, ret);
 			}
@@ -1947,16 +1954,12 @@ function matchKeys<TNode, TScope>(
 	previous: Retainer<TNode, TScope> | undefined,
 	bits: number,
 ): MovedChildren | boolean {
-	const seenKeys = new Set<Key>();
 	let isLinked = false;
 	let old = parent.children;
 	if (previous) {
 		for (; old !== previous.fallback; old = old!.fallback) {
 			if (old!.mask < 0) {
 				isLinked = true;
-				if (old!.el.props.key !== undefined) {
-					seenKeys.add(old!.el.props.key);
-				}
 			}
 		}
 
@@ -1970,14 +1973,56 @@ function matchKeys<TNode, TScope>(
 	// so these are where they were.
 	const rest: Array<Retainer<TNode, TScope>> = [];
 	const indexes: Array<number> = [];
-	const childrenByKey = new Map<Key, Retainer<TNode, TScope>>();
 	for (; old; old = old.fallback) {
 		rest.push(old);
 		indexes.push(old.index);
-		if (old.mask < 0 && old.el.props.key !== undefined) {
-			childrenByKey.set(old.el.props.key, old);
-		}
 	}
+
+	// Keys are usually found right after the last one which was found, so the old
+	// children are only indexed if that takes too many steps.
+	let childrenByKey: Map<Key, Retainer<TNode, TScope>> | undefined;
+	let steps = rest.length * 4;
+	let next = 0;
+	const findKey = (key: Key) => {
+		if (!childrenByKey) {
+			for (let n = rest.length; n > 0 && steps > 0; n--, steps--) {
+				const ret = rest[next];
+				next = next + 1 < rest.length ? next + 1 : 0;
+				if (ret.mask < 0 && ret.el.props.key === key) {
+					return ret;
+				}
+			}
+
+			if (steps > 0) {
+				return;
+			}
+
+			childrenByKey = new Map();
+			for (const ret of rest) {
+				if (ret.mask < 0 && ret.el.props.key !== undefined) {
+					childrenByKey.set(ret.el.props.key, ret);
+				}
+			}
+		}
+
+		return childrenByKey.get(key);
+	};
+
+	// The keys of the children which are not old children in the rest.
+	let otherKeys: Set<Key> | undefined;
+	const hasOtherKey = (key: Key) => {
+		if (!otherKeys) {
+			otherKeys = new Set();
+			for (let i = 0; i < start; i++) {
+				const child = narrow(newChildren[i] as Children);
+				if (typeof child === "object" && child.props.key !== undefined) {
+					otherKeys.add(child.props.key);
+				}
+			}
+		}
+
+		return otherKeys.has(key) || !otherKeys.add(key);
+	};
 
 	const moved = {previous, children: rest.slice(), indexes: indexes.slice()};
 	linkAfter(parent, previous, undefined);
@@ -1995,16 +2040,29 @@ function matchKeys<TNode, TScope>(
 	for (let i = start; i < newChildren.length; i++) {
 		let child = narrow(newChildren[i] as Children);
 		let key = typeof child === "object" ? child.props.key : undefined;
-		if (key !== undefined && seenKeys.has(key)) {
-			console.error(
-				`Duplicate key found in <${getTagName(parent.el.tag)}>`,
-				key,
-			);
-			child = cloneElement(child as Element);
-			key = child.props.key = undefined;
+		let matched = findNext();
+		if (key !== undefined) {
+			const isInPlace = matched && matched.el.props.key === key;
+			const keyed = isInPlace ? matched : findKey(key);
+			if (
+				keyed
+					? getFlag(keyed, IsNext) || (otherKeys && otherKeys.has(key))
+					: hasOtherKey(key)
+			) {
+				console.error(
+					`Duplicate key found in <${getTagName(parent.el.tag)}>`,
+					key,
+				);
+				child = cloneElement(child as Element);
+				key = child.props.key = undefined;
+			} else {
+				matched = keyed;
+				if (isInPlace) {
+					oi++;
+				}
+			}
 		}
 
-		let matched = findNext();
 		if (key === undefined) {
 			// Children without keys are matched in order.
 			while (matched && matched.el.props.key !== undefined) {
@@ -2013,18 +2071,15 @@ function matchKeys<TNode, TScope>(
 			}
 
 			oi++;
-		} else {
-			seenKeys.add(key);
-			if (matched && matched.el.props.key === key) {
-				oi++;
-			} else {
-				matched = childrenByKey.get(key);
-			}
 		}
 
 		// If the old child is replaced, linkRest() drops it.
 		const ret = matchChild(adapter, parent, matched, child, i, rest);
 		isChanged = isChanged || ret !== matched;
+		if (matched && ret !== matched && key !== undefined) {
+			hasOtherKey(key);
+		}
+
 		if (!ret) {
 			continue;
 		}
@@ -2392,7 +2447,7 @@ function followChildren<
 	hydrationNodes: Array<TNode> | undefined,
 	diff: Promise<undefined>,
 	child: Retainer<TNode, TScope> | undefined,
-): Promise<Array<TNode>> {
+): Promise<Array<TNode> | undefined> {
 	if (parent.pendingDiff !== diff || getFlag(parent, IsUnmounted)) {
 		// The parent was diffed again or unmounted while the commit was waiting.
 		return Promise.reject(ABANDONED);
@@ -2491,7 +2546,7 @@ function commitChildren<
 	following = false,
 	isCommitted = false,
 	next?: Retainer<TNode, TScope> | undefined,
-): Promise<Array<TNode>> | Array<TNode> {
+): Promise<Array<TNode> | undefined> | Array<TNode> | undefined {
 	if (following && isDiffing(parent)) {
 		return followChildren(
 			adapter,
@@ -2507,7 +2562,7 @@ function commitChildren<
 		);
 	}
 
-	let values: Array<TNode> = [];
+	let values: Array<TNode> | undefined;
 	// A newer diff, or a child which is not done, might still have to be
 	// committed.
 	let needsCommit = isDiffing(parent);
@@ -2567,7 +2622,10 @@ function commitChildren<
 		}
 
 		needsCommit = needsCommit || getFlag(child, NeedsCommit);
-		if (Array.isArray(value)) {
+		if (!values) {
+			// An array which starts out empty allocates more than it needs.
+			values = Array.isArray(value) ? value.slice() : value ? [value] : values;
+		} else if (Array.isArray(value)) {
 			for (let j = 0; j < value.length; j++) {
 				values.push(value[j]);
 			}
@@ -2586,7 +2644,7 @@ function commitChildren<
 		values = getChildValues(parent);
 	}
 
-	return values;
+	return values || [];
 }
 
 /**
@@ -2892,6 +2950,22 @@ function commitRaw<TNode, TScope, TRoot extends TNode | undefined>(
 	return ret.value;
 }
 
+/** What is passed to the create, patch and arrange methods of the adapter. */
+interface HostArgs<TNode, TScope, TRoot> {
+	tag: string | symbol;
+	tagName: string;
+	node: TNode;
+	props: Record<string, any>;
+	oldProps: Record<string, any> | undefined;
+	scope: TScope | undefined;
+	root: TRoot | undefined;
+	copyProps: Set<string> | undefined;
+	quietProps: Set<string> | undefined;
+	isHydrating: boolean;
+	children: Array<TNode>;
+	isArranged: boolean;
+}
+
 function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	adapter: RenderAdapter<TNode, TScope, TRoot, unknown>,
 	ret: Retainer<TNode, TScope>,
@@ -2953,6 +3027,21 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 	}
 
 	const scope = ret.scope;
+	// The adapter methods share their arguments, because there are many hosts.
+	const args: HostArgs<TNode, TScope, TRoot> = {
+		tag,
+		tagName,
+		node,
+		props,
+		oldProps,
+		scope,
+		root,
+		copyProps: undefined,
+		quietProps: undefined,
+		isHydrating: false,
+		children: undefined!,
+		isArranged: false,
+	};
 	let childHydrationNodes: Array<TNode> | undefined;
 	let quietProps: Set<string> | undefined;
 	let hydrationMetaProp: MetaProp | undefined;
@@ -3005,7 +3094,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 				});
 
 				if (childHydrationNodes) {
-					node = nextChild!;
+					node = args.node = nextChild!;
 					for (let i = 0; i < childHydrationNodes.length; i++) {
 						adapter.remove({
 							node: childHydrationNodes[i],
@@ -3022,31 +3111,17 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			// where a child dispatches an event in a schedule callback, the parent
 			// listens for this event and refreshes.
 			if (!node) {
-				node = adapter.create({
-					tag,
-					tagName,
-					props,
-					scope,
-					root,
-				});
+				node = args.node = adapter.create(args);
 			}
 			ret.value = node;
 		}
 	}
 
 	if (tag !== Portal && isPatching) {
-		adapter.patch({
-			tag,
-			tagName,
-			node,
-			props,
-			oldProps,
-			scope,
-			root,
-			copyProps,
-			isHydrating: !!childHydrationNodes,
-			quietProps,
-		});
+		args.copyProps = copyProps;
+		args.isHydrating = !!childHydrationNodes;
+		args.quietProps = quietProps;
+		adapter.patch(args);
 	}
 
 	const children = copyChildren
@@ -3080,8 +3155,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 			commitHostEnd<TNode, TScope, TRoot>,
 			adapter,
 			ret,
-			props,
-			root,
+			args,
 		);
 	}
 
@@ -3089,8 +3163,7 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 		children as Array<TNode> | undefined,
 		adapter,
 		ret,
-		props,
-		root,
+		args,
 	);
 }
 
@@ -3121,29 +3194,19 @@ function commitHostEnd<TNode, TScope, TRoot extends TNode | undefined>(
 	children: Array<TNode> | undefined,
 	adapter: RenderAdapter<TNode, TScope, TRoot, unknown>,
 	ret: Retainer<TNode, TScope>,
-	props: Record<string, any>,
-	root: TRoot | undefined,
+	args: HostArgs<TNode, TScope, TRoot>,
 ): ElementValue<TNode> {
-	const tag = ret.el.tag as string | symbol;
-	const node = ret.value as TNode;
+	const {tag, node} = args;
 	if (children) {
 		// The root of a portal can change.
-		const isArranged = tag !== Portal && !getFlag(ret, NeedsArrange);
-		adapter.arrange({
-			tag,
-			tagName: getTagName(tag),
-			node,
-			props,
-			children,
-			oldProps: ret.oldProps,
-			scope: ret.scope,
-			root,
-			isArranged,
-		});
+		args.isArranged = tag !== Portal && !getFlag(ret, NeedsArrange);
+		args.children = children;
+		args.oldProps = ret.oldProps;
+		adapter.arrange(args);
 		setFlag(ret, NeedsArrange, false);
 	}
 
-	ret.oldProps = props;
+	ret.oldProps = args.props;
 	if (tag === Portal) {
 		flush(adapter, ret.value as TRoot);
 		// The root passed to Portal elements are opaque to parents so we return
@@ -3549,6 +3612,46 @@ export type ComponentPropsOrProps<T> = T extends (...args: any[]) => unknown
 const _ContextState = Symbol.for("crank.ContextState");
 
 /**
+ * Iterates over the props of a component. This is not a generator because every
+ * update of a component in a for...of loop would have to resume it as well.
+ */
+class PropsIterator<TProps> implements IterableIterator<TProps, undefined> {
+	declare private ctx: ContextState | undefined;
+
+	constructor(ctx: ContextState) {
+		this.ctx = ctx;
+	}
+
+	next(): IteratorResult<TProps, undefined> {
+		const ctx = this.ctx;
+		if (!ctx || getFlag(ctx.ret, IsUnmounted) || getFlag(ctx, IsErrored)) {
+			return this.return();
+		} else if (getFlag(ctx, NeedsToYield)) {
+			this.return();
+			throw new Error(
+				`<${getTagName(ctx.ret.el.tag)}> context iterated twice without a yield`,
+			);
+		}
+
+		setFlag(ctx, NeedsToYield);
+		return {value: ctx.ret.el.props as TProps, done: false};
+	}
+
+	return(): IteratorResult<TProps, undefined> {
+		if (this.ctx) {
+			setFlag(this.ctx, IsInForOfLoop, false);
+			this.ctx = undefined;
+		}
+
+		return {value: undefined, done: true};
+	}
+
+	[Symbol.iterator](): this {
+		return this;
+	}
+}
+
+/**
  * A class which is instantiated and passed to every component as its this
  * value/second parameter. Contexts form a tree just like elements and all
  * components in the element tree are connected via contexts. Components can
@@ -3604,24 +3707,9 @@ export class Context<
 		);
 	}
 
-	*[Symbol.iterator](): Generator<ComponentPropsOrProps<T>, undefined> {
-		const ctx = this[_ContextState];
-		setFlag(ctx, IsInForOfLoop);
-		try {
-			while (!getFlag(ctx.ret, IsUnmounted) && !getFlag(ctx, IsErrored)) {
-				if (getFlag(ctx, NeedsToYield)) {
-					throw new Error(
-						`<${getTagName(ctx.ret.el.tag)}> context iterated twice without a yield`,
-					);
-				} else {
-					setFlag(ctx, NeedsToYield);
-				}
-
-				yield ctx.ret.el.props as ComponentPropsOrProps<T>;
-			}
-		} finally {
-			setFlag(ctx, IsInForOfLoop, false);
-		}
+	[Symbol.iterator](): PropsIterator<ComponentPropsOrProps<T>> {
+		setFlag(this[_ContextState], IsInForOfLoop);
+		return new PropsIterator(this[_ContextState]);
 	}
 
 	async *[Symbol.asyncIterator](): AsyncGenerator<
@@ -4095,6 +4183,24 @@ function enqueueComponent<TNode, TResult>(
 	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
 ): Promise<undefined> | undefined {
 	if (!ctx.inflight) {
+		if (
+			ctx.iterator &&
+			!getFlag(ctx, IsAsyncGen) &&
+			!getFlag(ctx.ret, IsUnmounted)
+		) {
+			ctx.ready = undefined;
+			setFlag(ctx, IsSupersededByRefresh, false);
+			const diff = resumeSyncGenerator<TNode, TResult>(ctx);
+			if (diff) {
+				ctx.inflight = [
+					diff.catch(NOOP).finally(() => advanceComponent(ctx)),
+					diff,
+				];
+			}
+
+			return diff;
+		}
+
 		const [block, diff] = runComponent<TNode, TResult>(ctx);
 		if (block) {
 			// if block is a promise, diff is a promise
@@ -4127,6 +4233,58 @@ function enqueueComponent<TNode, TResult>(
 function advanceComponent(ctx: ContextState): void {
 	ctx.inflight = ctx.enqueued;
 	ctx.enqueued = undefined;
+}
+
+/** Runs a sync generator component which has already yielded. */
+function resumeSyncGenerator<TNode, TResult>(
+	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
+): Promise<undefined> | undefined {
+	const tagName = getTagName(ctx.ret.el.tag);
+	let iteration: ChildrenIteratorResult;
+	try {
+		setFlag(ctx, IsExecuting);
+		const oldResult = ctx.adapter.read(getValue(ctx.ret));
+		markStart(tagName);
+		iteration = ctx.iterator!.next(oldResult) as ChildrenIteratorResult;
+		measureMark(tagName);
+	} catch (err) {
+		setFlag(ctx, IsErrored);
+		throw err;
+	} finally {
+		setFlag(ctx, IsExecuting, false);
+	}
+
+	return diffSyncGenerator(ctx, iteration);
+}
+
+function diffSyncGenerator<TNode, TResult>(
+	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
+	iteration: ChildrenIteratorResult,
+): Promise<undefined> | undefined {
+	if (isPromiseLike(iteration)) {
+		throw new Error("Mixed generator component");
+	}
+
+	if (
+		(ctx.f & (IsInForOfLoop | NeedsToYield | IsSchedulingRefresh)) ===
+			IsInForOfLoop &&
+		!getFlag(ctx.ret, IsUnmounted)
+	) {
+		console.error(
+			`Component <${getTagName(ctx.ret.el.tag)}> yielded/returned more than once in for...of loop`,
+		);
+	}
+
+	ctx.f &= ~(NeedsToYield | IsSchedulingRefresh);
+	if (iteration.done) {
+		ctx.iterator = undefined;
+	}
+
+	return diffComponentChildren<TNode, TResult>(
+		ctx,
+		iteration.value as Children,
+		!iteration.done,
+	);
 }
 
 /**
@@ -4250,52 +4408,17 @@ function runComponent<TNode, TResult>(
 	}
 
 	if (!getFlag(ctx, IsAsyncGen)) {
-		// sync generator component
 		if (!initial) {
-			try {
-				setFlag(ctx, IsExecuting);
-				const oldResult = ctx.adapter.read(getValue(ctx.ret));
-				markStart(tagName);
-				iteration = ctx.iterator!.next(oldResult);
-				measureMark(tagName);
-			} catch (err) {
-				setFlag(ctx, IsErrored);
-				throw err;
-			} finally {
-				setFlag(ctx, IsExecuting, false);
-			}
-		} else {
-			measureMark(tagName);
+			const diff = resumeSyncGenerator<TNode, TResult>(ctx);
+			return [diff && diff.catch(NOOP), diff];
 		}
 
-		if (isPromiseLike(iteration)) {
-			throw new Error("Mixed generator component");
-		}
-
-		if (
-			getFlag(ctx, IsInForOfLoop) &&
-			!getFlag(ctx, NeedsToYield) &&
-			!getFlag(ctx.ret, IsUnmounted) &&
-			!getFlag(ctx, IsSchedulingRefresh)
-		) {
-			console.error(
-				`Component <${getTagName(ctx.ret.el.tag)}> yielded/returned more than once in for...of loop`,
-			);
-		}
-
-		setFlag(ctx, NeedsToYield, false);
-		setFlag(ctx, IsSchedulingRefresh, false);
-		if (iteration.done) {
-			ctx.iterator = undefined;
-		}
-
-		const diff = diffComponentChildren<TNode, TResult>(
+		measureMark(tagName);
+		const diff = diffSyncGenerator<TNode, TResult>(
 			ctx,
-			iteration.value as Children,
-			!iteration.done,
+			iteration as ChildrenIteratorResult,
 		);
-		const block = isPromiseLike(diff) ? diff.catch(NOOP) : undefined;
-		return [block, diff];
+		return [diff && diff.catch(NOOP), diff];
 	} else {
 		if (getFlag(ctx, IsInForAwaitOfLoop)) {
 			// initializes the async generator loop
