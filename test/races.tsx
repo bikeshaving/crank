@@ -644,7 +644,6 @@ describe("races", () => {
 			await p;
 			expect(document.body.innerHTML).toBe("<p>2</p>");
 		});
-
 		test("same element while the component has an enqueued run", async () => {
 			const resolves: Array<() => void> = [];
 			async function Component({text}: {text: string}) {
@@ -668,7 +667,6 @@ describe("races", () => {
 			await tick();
 			expect(document.body.innerHTML).toBe("<p>3</p>");
 		});
-
 		test("same element in an async component which renders again", async () => {
 			const wait = (ms: number) =>
 				new Promise((resolve) => setTimeout(resolve, ms));
@@ -756,5 +754,43 @@ describe("races", () => {
 			await ctx.refresh();
 			expect(document.body.innerHTML).toBe("<main><p>new</p></main>");
 		});
+	});
+
+	test("more overlapping renders than bits in a mask", async () => {
+		const resolves: Array<() => void> = [];
+		const renders: Array<unknown> = [];
+		const unmount = Sinon.fake();
+		await renderer.render(<div>Old</div>, document.body);
+		for (let i = 0; i < 100; i++) {
+			const Component = async function* (this: Context) {
+				this.cleanup(unmount);
+				for ({} of this) {
+					await new Promise<void>((resolve) => (resolves[i] = resolve));
+					yield <span>{i}</span>;
+				}
+			};
+			renders.push(
+				renderer.render(
+					<div>
+						<Component />
+					</div>,
+					document.body,
+				),
+			);
+		}
+
+		resolves[0]();
+		await renders[0];
+		expect(document.body.innerHTML).toBe("<div><span>0</span></div>");
+		resolves[99]();
+		await Promise.all(renders);
+		expect(document.body.innerHTML).toBe("<div><span>99</span></div>");
+		for (const resolve of resolves) {
+			resolve();
+		}
+
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(document.body.innerHTML).toBe("<div><span>99</span></div>");
+		expect(unmount.callCount).toBe(99);
 	});
 });

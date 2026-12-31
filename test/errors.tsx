@@ -889,4 +889,69 @@ describe("errors", () => {
 			window.removeEventListener("unhandledrejection", onUnhandledRejection);
 		}
 	});
+
+	test("siblings keep their state when a render throws", () => {
+		let isThrowing = false;
+		function Throwing() {
+			if (isThrowing) {
+				throw new Error("throwing");
+			}
+
+			return "ok";
+		}
+
+		function* Counter(this: Context) {
+			let i = 0;
+			for ({} of this) {
+				yield <i>{i++}</i>;
+			}
+		}
+
+		const render = (...children: Array<any>) =>
+			renderer.render(<div>{children}</div>, document.body);
+		for (const failing of [
+			[<Throwing key="t" />, <b key="a" />, <Counter />, null, <Counter />],
+			[<Throwing key="t" />, <Counter />, null, <Counter />],
+			[<b key="a" />, <Throwing key="t" />, <Counter />, null, <Counter />],
+			[<Counter />, <b key="a" />, <Counter />, <Throwing />],
+		]) {
+			isThrowing = false;
+			renderer.render(null, document.body);
+			render(<b key="a" />, <Counter />, null, <Counter />);
+			const nodes = Array.from(document.body.firstChild!.childNodes);
+			isThrowing = true;
+			expect(() => render(...failing)).toThrow("throwing");
+			render(<b key="a" />, <Counter />, null, <Counter />);
+			const nodes1 = Array.from(document.body.firstChild!.childNodes);
+			expect(nodes1.length).toBe(3);
+			expect(nodes1.every((node, i) => node === nodes[i])).toBe(true);
+		}
+	});
+
+	test("a generator which threw keeps its children when it is rendered again", () => {
+		let isThrowing = false;
+		function* Component(this: Context) {
+			for ({} of this) {
+				if (isThrowing) {
+					throw new Error("throwing");
+				}
+
+				yield <span>Hello</span>;
+			}
+		}
+
+		const render = () =>
+			renderer.render(
+				<div>
+					<Component />
+				</div>,
+				document.body,
+			);
+		render();
+		isThrowing = true;
+		expect(render).toThrow("throwing");
+		isThrowing = false;
+		render();
+		expect(document.body.innerHTML).toBe("<div><span>Hello</span></div>");
+	});
 });

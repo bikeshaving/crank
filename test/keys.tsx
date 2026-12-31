@@ -11,7 +11,6 @@ describe("keys", () => {
 		document.body.innerHTML = "";
 	});
 
-	// TODO: write generative tests for this stuff
 	afterEach(() => {
 		renderer.render(null, document.body);
 		document.body.innerHTML = "";
@@ -972,5 +971,162 @@ describe("keys", () => {
 		expect(document.body.firstChild!.childNodes[1]).toBe(spanC);
 		expect(document.body.firstChild!.childNodes[2]).toBe(spanB);
 		expect(document.body.firstChild!.childNodes[3]).toBe(spanA);
+	});
+
+	test("a block of children is moved with the fewest moves", () => {
+		const render = (keys: Array<number>) =>
+			renderer.render(
+				<div>
+					{keys.map((key) => (
+						<span key={key}>{key}</span>
+					))}
+				</div>,
+				document.body,
+			);
+		const keys = Array.from({length: 50}, (_, i) => i);
+		render(keys);
+		const insertBefore = Sinon.spy(Node.prototype, "insertBefore");
+		try {
+			const moved = [...keys.slice(0, 5), ...keys.slice(8, 30)];
+			moved.push(...keys.slice(5, 8), ...keys.slice(30));
+			render(moved);
+			expect(document.body.textContent).toBe(moved.join(""));
+			expect(insertBefore.callCount).toBe(3);
+		} finally {
+			insertBefore.restore();
+		}
+	});
+
+	test("random orders", () => {
+		let seed = 1;
+		const random = (n: number) => {
+			seed = (seed * 48271) % 2147483647;
+			return seed % n;
+		};
+
+		let nodes = new Map<number, Node>();
+		for (let i = 0; i < 500; i++) {
+			const keys: Array<number> = [];
+			for (let key = 0; key < 12; key++) {
+				if (random(3)) {
+					keys.splice(
+						random(3) ? keys.length : random(keys.length + 1),
+						0,
+						key,
+					);
+				}
+			}
+
+			renderer.render(
+				<div>
+					{keys.map((key) => (
+						<span key={key}>{key}</span>
+					))}
+				</div>,
+				document.body,
+			);
+			const children = Array.from(document.body.firstChild!.childNodes);
+			expect(children.map((child) => Number(child.textContent))).toEqual(keys);
+			const nodes1 = new Map(keys.map((key, i) => [key, children[i]]));
+			for (const [key, node] of nodes1) {
+				if (nodes.has(key)) {
+					expect(node === nodes.get(key)).toBe(true);
+				}
+			}
+
+			nodes = nodes1;
+		}
+	});
+
+	test("a component renders the list it is in", () => {
+		let rerender: (() => void) | undefined;
+		const log: Array<string> = [];
+		function Rerender() {
+			const rerender1 = rerender;
+			rerender = undefined;
+			rerender1?.();
+			return <b />;
+		}
+
+		function* Child(this: Context, {id}: {id: number}) {
+			log.push(`mount ${id}`);
+			this.cleanup(() => log.push(`unmount ${id}`));
+			for ({id} of this) {
+				yield <i>{id}</i>;
+			}
+		}
+
+		const render = (ids: Array<number>) =>
+			renderer.render(
+				<div>
+					{ids.map((id) =>
+						id ? <Child key={id} id={id} /> : <Rerender key={id} />,
+					)}
+				</div>,
+				document.body,
+			);
+		for (const nested of [
+			[0, 1, 2],
+			[2, 1, 0],
+			[0, 1, 2, 3],
+			[0, 2],
+			[1, 0],
+			[0],
+		]) {
+			render([0, 1, 2]);
+			rerender = () => render(nested);
+			render([0, 1, 2]);
+			// The nested render is the later one.
+			expect(document.body.innerHTML).toBe(
+				`<div>${nested.map((id) => (id ? `<i>${id}</i>` : "<b></b>")).join("")}</div>`,
+			);
+		}
+
+		render([]);
+		expect(log.filter((entry) => entry.startsWith("mount")).length).toBe(
+			log.filter((entry) => entry.startsWith("unmount")).length,
+		);
+	});
+
+	test("removing a keyed child keeps the children after it", () => {
+		const render = (children: Array<any>) => {
+			renderer.render(<div>{children}</div>, document.body);
+			return Array.from(document.body.firstChild!.childNodes);
+		};
+		const [, b, text, c] = render([
+			<i key="a" />,
+			<i key="b" />,
+			"text",
+			<i key="c" />,
+		]);
+		const nodes = render([<i key="b" />, "text", <i key="c" />, <i key="a" />]);
+		expect(nodes[0] === b && nodes[1] === text && nodes[2] === c).toBe(true);
+		const nodes1 = render([<i key="b" />, "text", <i key="a" />]);
+		expect(nodes1[0] === b && nodes1[1] === text).toBe(true);
+		expect(nodes1[2] === nodes[3]).toBe(true);
+	});
+
+	test("an unkeyed child is kept when a keyed child before it is replaced", () => {
+		renderer.render(
+			<div>
+				<b key="1" />
+				<i key="2" />
+				<span />
+			</div>,
+			document.body,
+		);
+		const span = document.body.firstChild!.lastChild;
+		renderer.render(
+			<div>
+				<i key="3" />
+				<b key="2" />
+				<span />
+			</div>,
+			document.body,
+		);
+		expect(document.body.innerHTML).toBe(
+			"<div><i></i><b></b><span></span></div>",
+		);
+		expect(document.body.firstChild!.lastChild === span).toBe(true);
 	});
 });

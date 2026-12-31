@@ -12,6 +12,7 @@
 import {createElement, Renderer} from "./crank.js";
 import type {Children, Component, Context} from "./crank.js";
 import {adapter} from "./dom.js";
+import {isSpecialProp} from "./_utils.js";
 
 /**
  * Maps an `events` table to `on<type>` handler properties, each typed by its
@@ -716,7 +717,7 @@ function applyProps(
 	const declared = (el.constructor as typeof CrankHTMLElementImpl).props;
 	for (const name in props) {
 		const value = props[name];
-		if (name === "children" || typeof value === "function") {
+		if (isSpecialProp(name) || typeof value === "function") {
 			continue;
 		} else if (name.startsWith("prop:")) {
 			(el as any)[name.slice("prop:".length)] = value;

@@ -25,6 +25,20 @@ export function measureMark(label: string): void {
 	}
 }
 
+/** Whether a prop is for Crank, and not for the node of an element. */
+export function isSpecialProp(name: string): boolean {
+	switch (name) {
+		case "children":
+		case "key":
+		case "ref":
+		case "copy":
+		case "hydrate":
+			return true;
+		default:
+			return false;
+	}
+}
+
 export function wrap<T>(value: Array<T> | T | undefined): Array<T> {
 	return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }

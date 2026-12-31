@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, test} from "@b9g/libuild/test";
 import * as Sinon from "sinon";
 import {formatBoolean, getAttributeName} from "../src/_attrs.js";
-import {createElement} from "../src/crank.js";
+import {Copy, createElement, Renderer} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
 import {renderer as htmlRenderer} from "../src/html.js";
 
@@ -438,5 +438,77 @@ describe("props", () => {
 		renderer.render(math, root);
 		expect(root.innerHTML).toBe(expected);
 		expect(htmlRenderer.render(math)).toBe(expected);
+	});
+
+	test("the props which are for Crank are not set or printed", () => {
+		const props = {key: "k", ref: () => {}, copy: false, hydrate: false};
+		for (const tag of ["p", "x-props"]) {
+			for (const value of ["a", "b"]) {
+				const el = createElement(tag, {...props, title: value}, "text");
+				const expected = `<${tag} title="${value}">text</${tag}>`;
+				renderer.render(el, root);
+				expect(root.innerHTML).toBe(expected);
+				expect(htmlRenderer.render(el)).toBe(expected);
+			}
+
+			const node = root.firstChild as any;
+			for (const name of Object.keys(props)) {
+				expect(name in node).toBe(false);
+			}
+
+			// They are not set when they are removed either.
+			renderer.render(createElement(tag, {key: "k"}), root);
+			expect(root.firstChild).toBe(node);
+			expect(root.innerHTML).toBe(`<${tag}></${tag}>`);
+			expect("ref" in node).toBe(false);
+		}
+	});
+
+	test("a props object which is changed between renders", () => {
+		const props: Record<string, unknown> = {title: "a", id: "a"};
+		renderer.render(createElement("p", props), root);
+		props.title = "b";
+		delete props.id;
+		renderer.render(createElement("p", props), root);
+		expect(root.innerHTML).toBe('<p title="b"></p>');
+	});
+
+	test("copying props does not change the element", () => {
+		renderer.render(createElement("p", {title: "a", id: "a"}, "1"), root);
+		const copied = createElement("p", {title: Copy, id: "b"}, "2");
+		renderer.render(copied, root);
+		expect(root.innerHTML).toBe('<p title="a" id="b">2</p>');
+		expect(copied.props).toEqual({title: Copy, id: "b", children: "2"});
+		const partial = createElement("p", {copy: "!id", id: "c"}, "3");
+		renderer.render(partial, root);
+		expect(root.innerHTML).toBe('<p title="a" id="c">2</p>');
+		expect(partial.props).toEqual({copy: "!id", id: "c", children: "3"});
+	});
+
+	test("adapters receive the props of the element", () => {
+		const seen: Array<unknown> = [];
+		const custom = new Renderer<any, any, any, any>({
+			create: ({props}) => (seen.push(props), {}),
+			patch: ({props, oldProps}) => void seen.push(props, oldProps),
+		});
+		const customRoot = {};
+		const el1 = createElement("a", {key: "k", id: 1}, "1");
+		const el2 = createElement("a", {key: "k", id: 2}, "2");
+		custom.render(el1, customRoot);
+		custom.render(el2, customRoot);
+		expect(seen).toEqual([
+			el1.props,
+			el1.props,
+			undefined,
+			el2.props,
+			el1.props,
+		]);
+		custom.render(null, customRoot);
+	});
+
+	test("a prop is removed when another one is undefined", () => {
+		renderer.render(createElement("p", {title: "a"}), root);
+		renderer.render(createElement("p", {id: undefined}), root);
+		expect(root.innerHTML).toBe("<p></p>");
 	});
 });

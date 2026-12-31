@@ -33,7 +33,7 @@ The object passed to every component as its `this` value. Provides:
 The class responsible for converting element trees into nodes in a target environment (DOM, HTML strings, Canvas, Terminal, etc.). Maintains a cache of element trees by root and coordinates diffing and committing.
 
 ### RenderAdapter
-An interface defining how elements map to nodes in a specific environment. Contains methods like `create`, `patch`, `arrange`, `remove`, `text`, `raw`, `adopt`, `scope`, `read`, and `finalize`.
+An interface defining how elements map to nodes in a specific environment. Contains methods like `create`, `patch`, `arrange`, `insert`, `remove`, `text`, `raw`, `adopt`, `scope`, `read`, and `finalize`.
 
 ---
 

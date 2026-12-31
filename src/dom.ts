@@ -9,6 +9,7 @@ import {
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
 import {fromReactName, fromReactValue, hasInnerHTML} from "./_react.js";
+import {isSpecialProp} from "./_utils.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const MATHML_NAMESPACE = "http://www.w3.org/1998/Math/MathML";
@@ -98,6 +99,19 @@ function isCustomProperty(element: Element, name: string): boolean {
 // Properties which have a state apart from their attribute.
 const STATEFUL_PROPS = new Set(["checked", "muted", "selected", "value"]);
 
+// Properties which users and browsers change, so they are always compared with
+// the DOM. Other props are skipped if they have the same value as before.
+const LIVE_PROPS = new Set([
+	...STATEFUL_PROPS,
+	"currentTime",
+	"indeterminate",
+	"open",
+	"playbackRate",
+	"scrollLeft",
+	"scrollTop",
+	"volume",
+]);
+
 // Properties which have no attribute, and whose default is not empty.
 const PROPERTY_DEFAULTS: Record<string, unknown> = {
 	defaultPlaybackRate: 1,
@@ -142,6 +156,80 @@ function arrangeSelect(select: HTMLSelectElement): void {
 		pending.isTried = true;
 		if (select.value === value) {
 			selectValues.delete(select);
+		}
+	}
+}
+
+/**
+ * Finds the most children which can stay where they are while the others are
+ * moved around them, i.e. the longest increasing subsequence of their positions.
+ *
+ * @param oldChild - The first node which is not in place.
+ * @param start - The index of the child which should be there.
+ */
+function findKept(
+	oldChild: Node,
+	children: Array<Node>,
+	start: number,
+): Set<Node> {
+	const positions = new Map<Node, number>();
+	for (let node: Node | null = oldChild; node; node = node.nextSibling) {
+		positions.set(node, positions.size);
+	}
+
+	// ends[n] is the index of the child with the lowest position which ends a
+	// sequence of n + 1 children, and previous[i] the one before child i in it.
+	const ends: Array<number> = [];
+	const endPositions: Array<number> = [];
+	const previous: Array<number> = [];
+	for (let i = start; i < children.length; i++) {
+		const position = positions.get(children[i]);
+		if (position === undefined) {
+			continue;
+		}
+
+		let low = 0;
+		let high = ends.length;
+		if (high && endPositions[high - 1] < position) {
+			low = high;
+		}
+
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if (endPositions[middle] < position) {
+				low = middle + 1;
+			} else {
+				high = middle;
+			}
+		}
+
+		previous[i - start] = low ? ends[low - 1] : -1;
+		ends[low] = i;
+		endPositions[low] = position;
+	}
+
+	const kept = new Set<Node>();
+	for (
+		let i = ends.length ? ends[ends.length - 1] : -1;
+		i !== -1;
+		i = previous[i - start]
+	) {
+		kept.add(children[i]);
+	}
+
+	return kept;
+}
+
+/** Updates the choice of a select when it or one of its options was arranged. */
+function arrangeSelected(tag: string | symbol, node: Node): void {
+	if (tag === "select") {
+		arrangeSelect(node as HTMLSelectElement);
+	} else if (tag === "option") {
+		// The option might be the one which its select is waiting for.
+		const select = (node as Element).closest("select");
+		const pending = select && selectValues.get(select);
+		if (pending && pending.isTried) {
+			arrangeSelect(select);
 		}
 	}
 }
@@ -395,7 +483,16 @@ function patchProp(
 		}
 		case "class":
 		case "className":
-			if (name === "className" && "class" in props) break;
+			if (name === "className" && "class" in props) {
+				if (props.class && value) {
+					console.error(
+						`Both "class" and "className" set in props for <${element.localName}>. Use one or the other.`,
+					);
+				}
+
+				break;
+			}
+
 			if (value === false) {
 				value = null;
 			}
@@ -540,7 +637,10 @@ function patchProp(
 		default: {
 			const attrName = getAttributeName(name);
 			const isWritable = name in element && isWritableProperty(element, name);
-			const isCustom = isWritable && isCustomProperty(element, name);
+			const isCustom =
+				isWritable &&
+				(value == null || typeof value === "boolean") &&
+				isCustomProperty(element, name);
 			let isPresence = false;
 			if (
 				typeof value === "boolean" &&
@@ -683,6 +783,7 @@ function findAlias(
 	for (const name in props) {
 		if (
 			name !== propName &&
+			!isSpecialProp(name) &&
 			props[name] != null &&
 			getAttributeName(
 				fromReactName(name, isSVG, typeof props[name] === "function"),
@@ -770,6 +871,10 @@ function patchSelectValue(
 		// The children might not be arranged, for instance if they are copied.
 		select.value = String(value);
 	}
+}
+
+function isLiveProp(name: string): boolean {
+	return LIVE_PROPS.has(name) || name.startsWith("prop:");
 }
 
 export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
@@ -893,9 +998,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		) {
 			// What is in the element comes from a prop and not from children.
 			return [];
-		}
-
-		if (
+		} else if (
 			typeof tag === "string" &&
 			tag.includes("-") &&
 			scope === undefined &&
@@ -911,7 +1014,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 
 	patch({
 		tag,
-		tagName,
 		node,
 		props,
 		oldProps,
@@ -931,21 +1033,24 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		quietProps: Set<string> | undefined;
 		isHydrating: boolean;
 	}): void {
-		if (node.nodeType !== ELEMENT_NODE) {
+		if (!oldProps && node.nodeType !== ELEMENT_NODE) {
 			throw new TypeError(`Cannot patch node: ${String(node)}`);
-		} else if (props.class && props.className) {
-			console.error(
-				`Both "class" and "className" set in props for <${tagName}>. Use one or the other.`,
-			);
 		}
 
 		const element = node as Element;
 		const isSVG = xmlns === SVG_NAMESPACE || tag === "foreignObject";
 		const isMathML = xmlns === MATHML_NAMESPACE;
 		// First pass: iterate oldProps to handle removals
+		let isUnsetting = false;
 		if (oldProps) {
-			for (let name in oldProps) {
-				if (name in props) continue;
+			// V8 is much slower at reading the other props in a for...in loop here.
+			for (const name of Object.keys(oldProps)) {
+				if (isSpecialProp(name)) continue;
+				if (props[name] == null && oldProps[name] != null) {
+					isUnsetting = true;
+				}
+
+				if (props[name] !== undefined || name in props) continue;
 				patchProp(
 					element,
 					name,
@@ -962,10 +1067,24 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		}
 		// Second pass: iterate props to handle additions and updates
 		for (let name in props) {
+			if (isSpecialProp(name)) continue;
+			const value = props[name];
+			if (
+				oldProps &&
+				value === oldProps[name] &&
+				// Objects might have been mutated.
+				(typeof value !== "object" || value === null) &&
+				// Another prop might have set the same attribute.
+				!isUnsetting &&
+				!isLiveProp(name)
+			) {
+				continue;
+			}
+
 			patchProp(
 				element,
 				name,
-				props[name],
+				value,
 				oldProps ? oldProps[name] : undefined,
 				props,
 				isSVG,
@@ -982,11 +1101,15 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		node,
 		props,
 		children,
+		oldProps,
+		isArranged,
 	}: {
 		tag: string | symbol;
 		node: Node;
 		props: Record<string, any>;
 		children: Array<Node>;
+		oldProps: Record<string, any> | undefined;
+		isArranged: boolean;
 		root: Node | undefined;
 	}): void {
 		if (tag === Portal && (node == null || typeof node.nodeType !== "number")) {
@@ -995,29 +1118,51 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			);
 		}
 
-		if (!hasInnerHTML(props)) {
+		if (
+			(!isArranged || (oldProps && hasInnerHTML(oldProps))) &&
+			!hasInnerHTML(props)
+		) {
 			let oldChild = node.firstChild;
+			let kept: Set<Node> | undefined;
 			for (let i = 0; i < children.length; i++) {
 				const newChild = children[i];
+				if (oldChild && oldChild !== newChild && newChild.parentNode === node) {
+					kept = kept || findKept(oldChild, children, i);
+					if (kept.has(newChild)) {
+						// The nodes before this one are moved when they are reached.
+						while (oldChild && oldChild !== newChild) {
+							oldChild = oldChild.nextSibling;
+						}
+					}
+				}
+
 				if (oldChild === newChild) {
 					// the child is already in the right place, so we can skip it
 					oldChild = oldChild.nextSibling;
 				} else {
 					node.insertBefore(newChild, oldChild);
-					if (
-						tag !== Portal &&
-						oldChild &&
-						i + 1 < children.length &&
-						oldChild !== children[i + 1]
-					) {
-						oldChild = oldChild.nextSibling;
-					}
 				}
 			}
 		}
 
-		if (tag === "select") {
-			arrangeSelect(node as HTMLSelectElement);
+		arrangeSelected(tag, node);
+	},
+
+	insert({
+		node,
+		parentNode,
+		nextNode,
+	}: {
+		node: Node;
+		parentNode: Node;
+		nextNode: Node;
+		root: Node | undefined;
+	}): void {
+		// The next node has no parent if the props of its parent have innerHTML,
+		// and another one if it was moved from outside.
+		if (nextNode.parentNode) {
+			nextNode.parentNode.insertBefore(node, nextNode);
+			arrangeSelected((parentNode as Element).localName, parentNode);
 		}
 	},
 
@@ -1047,7 +1192,6 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		oldNode: Node | undefined;
 		root: Node | undefined;
 	}): Node {
-		const doc = getRootDocument(root);
 		if (hydrationNodes != null) {
 			let node = hydrationNodes.shift();
 			if (!node || node.nodeType !== TEXT_NODE) {
@@ -1061,7 +1205,9 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 						// reuse the existing text node, but truncate it and unshift the rest
 						(node as Text).data = value;
 						hydrationNodes.unshift(
-							doc.createTextNode(textData.slice(value.length)),
+							getRootDocument(root).createTextNode(
+								textData.slice(value.length),
+							),
 						);
 
 						return node;
@@ -1087,7 +1233,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			return oldNode;
 		}
 
-		return doc.createTextNode(value);
+		return getRootDocument(root).createTextNode(value);
 	},
 
 	raw({

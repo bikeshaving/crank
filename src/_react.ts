@@ -121,5 +121,7 @@ export function fromReactValue(name: string, value: any): any {
 }
 
 export function hasInnerHTML(props: Record<string, any>): boolean {
-	return "innerHTML" in props || "dangerouslySetInnerHTML" in props;
+	return (
+		props.innerHTML !== undefined || props.dangerouslySetInnerHTML !== undefined
+	);
 }

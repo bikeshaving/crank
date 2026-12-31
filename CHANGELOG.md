@@ -8,6 +8,13 @@
     also removes a per-`createElement` normalization loop from the hot path.
   - Removed `Context.flush()` (renamed to `Context.after()` in 0.7) and the
     deprecated `Context.value` getter.
+- **`schedule()` callbacks run before the elements on the page are updated** (#298)
+  When a component updates, elements which stay still have their old props and
+  children in the callback. Use `after()` to read the updated DOM.
+- **Custom renderers receive the props of elements as they are**
+  The `props` and `oldProps` of the adapter methods used to be a copy without
+  `children`, `key`, `ref`, `copy` and `hydrate`. Skip these if you loop over
+  the props.
 
 ### Added
 - **`tags`: element functions without JSX** (#392 by @zakarialaoui10)
@@ -24,18 +31,6 @@
   `h("div#app.card", props, ...children)` reads the id and classes from the
   tag and merges them into the props. The tag defaults to `div`, so
   `h(".card")` is a div with the class `card`.
-
-- **`onDoubleClick`** (#409)
-  React’s name for `ondblclick` works.
-
-- **The HTML renderer prints the values of `<select>` and `<textarea>`** (#409)
-  `value` on a `<select>` selects the matching option, and `value` or
-  `defaultValue` on a `<textarea>` is its text.
-
-- **The HTML renderer knows more prop names** (#409)
-  `acceptCharset`, `httpEquiv`, `ariaLabel` and the like, and `defaultValue`,
-  `defaultChecked`, `defaultSelected` and `defaultMuted` are printed under the
-  names of their attributes.
 
 - **`@b9g/crank/wc` — write Web Components with Crank**
   A `CrankHTMLElement` base class: declare configuration as static fields
@@ -67,7 +62,27 @@
   A custom element which is not passed children renders its own, so
   `hydrate()` no longer removes what the server put in it.
 
+- **Custom renderers can skip more work**
+  `arrange()` is passed `isArranged`, which is true if the children are already
+  in place. Adapters can define `insert()`, which places the new nodes of a
+  component before the next one, so that its parent is not arranged again.
+
 ### Performance
+- **Refreshing a component does not touch its siblings**
+  The parent is only rearranged if the nodes of the component changed.
+- **Props, text and children which have not changed are skipped**
+  The DOM renderer used to compare them with the DOM in every render. Props
+  which users and browsers change, like `value`, `checked` and `open`, are still
+  compared. Other changes which are made to the DOM from outside, like an added
+  class, now stay until the prop changes. Objects are always applied, because
+  they might have been mutated.
+- **Reordering children makes the fewest DOM moves**
+  Moving a block of rows used to move many of the rows around it as well.
+- **A component which refreshes with new nodes does not go through its siblings**
+  The nodes are inserted before the next one.
+- **Components use less memory and unmount faster**
+  The nodes of a component are only tracked for event listeners once it has one.
+
 - **The `jsx` template tag caches static subtrees** (#383)
   Parts of a template with no expressions are built once and the same element
   instance is returned on every call, so re-renders skip them by identity.
@@ -76,6 +91,13 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **Children keep their state when a sibling throws.** The next render matches
+  the children which were there before the failed one.
+- **An unkeyed child is no longer recreated when a keyed child before it is
+  replaced by another element with the same key.**
+- **A component can render the list it is in again.** The later render wins, as
+  it does when async renders overlap. Before, the two were mixed: children could
+  go missing, or stay mounted after they were removed.
 - **Elements which are reused while a render is pending are updated.** When a
   component got new children and refreshed before they had finished rendering,
   the old children stayed in the document. It also happened with `<Copy />`.

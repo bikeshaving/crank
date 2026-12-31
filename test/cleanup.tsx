@@ -590,13 +590,13 @@ describe("cleanup", () => {
 		expect(cleanupA.callCount).toBe(1);
 		expect(cleanupB.callCount).toBe(1);
 		expect(document.body.innerHTML).toBe(
-			"<div><span>A</span><span>Sibling</span><span>B</span></div>",
+			"<div><span>A</span><span>B</span><span>Sibling</span></div>",
 		);
 
 		resolveA();
 		await new Promise((resolve) => setTimeout(resolve));
 		expect(document.body.innerHTML).toBe(
-			"<div><span>Sibling</span><span>B</span></div>",
+			"<div><span>B</span><span>Sibling</span></div>",
 		);
 
 		resolveB();
@@ -1172,5 +1172,32 @@ describe("cleanup", () => {
 		);
 		expect(cleanup.callCount).toBe(1);
 		expect(cleanup.lastCall.args[0]).toBe("b");
+	});
+	test("components which leave stay in place and are removed", async () => {
+		function* Leaving(this: Context, {name}: {name: string}) {
+			this.cleanup(() => new Promise((resolve) => setTimeout(resolve, 20)));
+			for ({name} of this) {
+				yield name;
+			}
+		}
+
+		const render = (names: string) =>
+			renderer.render(
+				<div>
+					{Array.from(names, (name) => (
+						<Leaving key={name} name={name} />
+					))}
+				</div>,
+				document.body,
+			);
+		render("abcd");
+		render("ad");
+		expect(document.body.innerHTML).toBe("<div>abcd</div>");
+		render("d");
+		expect(document.body.innerHTML).toBe("<div>abcd</div>");
+		render("xd");
+		expect(document.body.innerHTML).toBe("<div>xabcd</div>");
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		expect(document.body.innerHTML).toBe("<div>xd</div>");
 	});
 });
