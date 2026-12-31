@@ -113,6 +113,10 @@
   `SuspenseList`, `revealOrder` and `tail` decide the order in which the
   children are sent and which fallbacks are shown.
 
+- **Keyed elements keep their state when they are moved**
+  Focus, animations and the contents of iframes used to be reset. This needs
+  `moveBefore()`, which Safari does not support yet.
+
 - **`Context.isHydrating`** (#403)
   Whether the component is being rendered by a `hydrate()` call which has not
   finished.

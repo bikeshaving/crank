@@ -15,6 +15,8 @@ The `key` prop helps Crank identify which elements have been added, moved, or re
 
 Keys are especially important for stateful components or elements with form inputs, where you want to preserve state when the list changes.
 
+When an element is moved, it also keeps its focus, its animations and the contents of its iframes, in browsers which support [`moveBefore()`](https://developer.mozilla.org/en-US/docs/Web/API/Element/moveBefore). Safari does not support it yet, so do not rely on this.
+
 ```jsx live
 import {renderer} from "@b9g/crank/dom";
 

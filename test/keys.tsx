@@ -985,16 +985,53 @@ describe("keys", () => {
 			);
 		const keys = Array.from({length: 50}, (_, i) => i);
 		render(keys);
-		const insertBefore = Sinon.spy(Node.prototype, "insertBefore");
+		const move = Sinon.spy(
+			Element.prototype as any,
+			"moveBefore" in Element.prototype ? "moveBefore" : "insertBefore",
+		);
 		try {
 			const moved = [...keys.slice(0, 5), ...keys.slice(8, 30)];
 			moved.push(...keys.slice(5, 8), ...keys.slice(30));
 			render(moved);
 			expect(document.body.textContent).toBe(moved.join(""));
-			expect(insertBefore.callCount).toBe(3);
+			expect(move.callCount).toBe(3);
 		} finally {
-			insertBefore.restore();
+			move.restore();
 		}
+	});
+
+	test("moved children keep their focus and frames", () => {
+		const render = (keys: Array<string>) =>
+			renderer.render(
+				<div>
+					{keys.map((key) => (
+						<p key={key}>
+							<input />
+							<iframe />
+						</p>
+					))}
+				</div>,
+				document.body,
+			);
+		render(["a", "b", "c"]);
+		const child = document.body.firstChild!.firstChild as HTMLElement;
+		const input = child.querySelector("input")!;
+		const frame = child.querySelector("iframe")!;
+		const frameWindow = frame.contentWindow;
+		input.focus();
+		render(["b", "c", "a"]);
+		expect(document.body.firstChild!.lastChild).toBe(child);
+		// Other browsers reset the state of nodes which are moved.
+		if ("moveBefore" in Element.prototype) {
+			expect(document.activeElement).toBe(input);
+			expect(frame.contentWindow).toBe(frameWindow);
+		}
+
+		// Nodes which are not in the document can be moved too.
+		const root = document.createElement("div");
+		renderer.render([<i key="1" />, <b key="2" />, <u key="3" />], root);
+		renderer.render([<u key="3" />, <b key="2" />, <i key="1" />], root);
+		expect(root.innerHTML).toBe("<u></u><b></b><i></i>");
 	});
 
 	test("random orders", () => {
