@@ -4264,8 +4264,14 @@ function enqueueRun<TNode, TResult>(
 				advanceRun(async),
 			),
 			block.finally(() => {
-				const run = runComponent<TNode, TResult>(ctx);
-				resolve(run && run[0]);
+				let run: Run | undefined;
+				try {
+					run = runComponent<TNode, TResult>(ctx);
+				} finally {
+					// The run might have thrown, and later runs wait for this one.
+					resolve(run && run[0]);
+				}
+
 				return run && run[1];
 			}),
 		];
