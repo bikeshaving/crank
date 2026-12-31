@@ -1,6 +1,6 @@
 import type {Children, Component, Context} from "./crank.js";
 import {createElement} from "./crank.js";
-import {mark} from "./html.js";
+import {streamFallback} from "./html.js";
 
 /**
  * Creates a lazy-loaded component from an initializer function.
@@ -121,7 +121,7 @@ export async function* Suspense(
 			continue;
 		}
 
-		const marked = mark(this, fallback, children);
+		const marked = streamFallback(this, fallback, children);
 		if (marked) {
 			[fallback, children] = marked;
 		}

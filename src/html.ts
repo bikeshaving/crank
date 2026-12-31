@@ -454,8 +454,8 @@ class StreamRoot {
 		}
 	}
 
-	/** See the mark() function. */
-	mark(fallback: Children, children: Children): [Children, Children] {
+	/** See the streamFallback() function. */
+	streamFallback(fallback: Children, children: Children): [Children, Children] {
 		const name = "crank-" + this.placeholders++;
 		const state = {isLate: false, isShown: false, isWritten: false};
 		const start: TextNode = {
@@ -588,7 +588,7 @@ const PATCH_SCRIPT =
 	"s.replaceWith(...(t.content||t).childNodes);" +
 	"t.remove()" +
 	"}";
-// This is only used by StreamProvider and mark().
+// This is only used by StreamProvider and streamFallback().
 const Stream = Symbol.for("crank.Stream") as any;
 
 /**
@@ -600,13 +600,13 @@ const Stream = Symbol.for("crank.Stream") as any;
  * @returns The fallback and the children to render instead, or undefined if
  * the component is not being rendered to a stream.
  */
-export function mark(
+export function streamFallback(
 	ctx: Context,
 	fallback: Children,
 	children: Children,
 ): [Children, Children] | undefined {
 	const stream: StreamRoot | undefined = ctx.consume(Stream);
-	return stream && stream.mark(fallback, children);
+	return stream && stream.streamFallback(fallback, children);
 }
 
 function StreamProvider(

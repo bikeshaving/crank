@@ -115,7 +115,7 @@
   a small inline script does it in the others. Children which are ready
   within the timeout are written in place with no markers. A `SuspenseList`
   has no effect in a stream. Other components can do the same with the
-  `mark()` function, which is exported from `@b9g/crank/html`.
+  `streamFallback()` function, which is exported from `@b9g/crank/html`.
 
 - **Keyed elements keep their state when they are moved**
   Focus, animations and the contents of iframes used to be reset. This needs
@@ -334,7 +334,7 @@
 ## [0.7.9] - 2026-03-31
 ### Performance
 - **Make User Timing API profiling opt-in via `setProfiling()`**
-  `performance.mark()`/`measure()`/`clearMarks()` were called unconditionally on
+  `performance.streamFallback()`/`measure()`/`clearMarks()` were called unconditionally on
   every component render, adding 50–68% overhead in benchmarks. Profiling is now
   off by default. Enable with `setProfiling(true)` from `@b9g/crank` when needed.
 
@@ -355,7 +355,7 @@
 ### New Features
 - **User Timing API instrumentation**
   Component render times now appear in the browser DevTools Performance panel via
-  `performance.mark()`/`performance.measure()`. Instruments component execution
+  `performance.streamFallback()`/`performance.measure()`. Instruments component execution
   and render phases (diff/commit) with no configuration needed.
 
 ### Bug Fixes

@@ -219,10 +219,10 @@ A [SuspenseList](/api/async/components/SuspenseList) does not coordinate its `Su
 
 A stream can only be added to. When a component renders again after it has been written, its elements are written again. They are written in the same parent if it is still open, once nothing else in it is, and after the document otherwise, so they never end up in an element which they are not in. Use [`<Copy />`](/api/core/components/Copy) for the parts which should not be. This is true for refreshes, for `schedule()` callbacks which refresh their component, and for each `yield` of an async generator component. The stream stays open until async generator components have nothing left to render, so one which never stops, like a clock, keeps the stream open.
 
-A component which shows something before its children can have the browser replace it, like `Suspense` does. The `mark()` function takes the context of the component, a fallback and children. It returns the fallback and children with the HTML which marks them, or `undefined` if the component is not being rendered to a stream:
+A component which shows something before its children can have the browser replace it, like `Suspense` does. The `streamFallback()` function takes the context of the component, a fallback and children. It returns the fallback and children with the HTML which marks them, or `undefined` if the component is not being rendered to a stream:
 
 ```tsx
-import {mark} from "@b9g/crank/html";
+import {streamFallback} from "@b9g/crank/html";
 
 async function* Loading({fallback, children}) {
   for await ({fallback, children} of this) {
@@ -232,7 +232,7 @@ async function* Loading({fallback, children}) {
       continue;
     }
 
-    const marked = mark(this, fallback, children);
+    const marked = streamFallback(this, fallback, children);
     if (marked) {
       [fallback, children] = marked;
     }

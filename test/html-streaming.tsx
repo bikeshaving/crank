@@ -3,7 +3,7 @@ import {describe, test, expect} from "@b9g/libuild/test";
 import {Copy, createElement, Fragment, Portal, Raw} from "../src/crank.js";
 import type {Children, Context} from "../src/crank.js";
 import {Suspense, SuspenseList} from "../src/async.js";
-import {mark, renderer} from "../src/html.js";
+import {streamFallback, renderer} from "../src/html.js";
 
 interface Recording {
 	writable: WritableStream<string>;
@@ -1230,13 +1230,13 @@ describe("html streaming suspense", () => {
 	const placeholder = (name: string, fallback = "") =>
 		`<?start name="crank-${name}">${fallback}<?end>`;
 
-	test("other components can use mark()", async () => {
+	test("other components can use streamFallback()", async () => {
 		async function* Loading(
 			this: Context,
 			{fallback, children}: {fallback: Children; children: Children},
 		): AsyncGenerator<Children> {
 			for await ({fallback, children} of this) {
-				const marked = mark(this, fallback, children);
+				const marked = streamFallback(this, fallback, children);
 				if (marked) {
 					[fallback, children] = marked;
 				}
