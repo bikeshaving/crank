@@ -593,7 +593,7 @@ function getWait(ret: Retainer<unknown>): Promise<unknown> | undefined {
 	const tag = ret.el.tag;
 	if (typeof tag === "function") {
 		// Defined if the component has not produced the children it was asked for.
-		return ret.ctx!.ready;
+		return ret.ctx!.async && ret.ctx!.async.ready;
 	} else if (tag !== Fragment && getFlag(ret, DidCommit) && isDiffing(ret)) {
 		// The nodes of this host may be live. Updates to live nodes are atomic, so
 		// nothing under the host is committed until everything under it has diffed.
@@ -1604,7 +1604,10 @@ function matchChild<TNode, TScope>(
 
 	if (
 		!isCopied ||
-		!(getFlag(ret, DidCommit) || (ret.ctx && ret.ctx.inflight))
+		!(
+			getFlag(ret, DidCommit) ||
+			(ret.ctx && ret.ctx.async && ret.ctx.async.inflight)
+		)
 	) {
 		setFlag(ret, NeedsDiff);
 	}
@@ -1639,7 +1642,7 @@ function diffChild<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			} else if (typeof tag === "function") {
 				diff = diffComponent(adapter, root, host, ctx, scope, ret);
 				if (!getFlag(ret, NeedsCommit)) {
-					if (diff || ret.ctx!.schedule || scheduleMap.has(ret.ctx!)) {
+					if (diff || getSchedule(ret.ctx!) || scheduleMap.has(ret.ctx!)) {
 						ret.f |= NeedsCommit;
 					} else {
 						setFlag(ret.ctx!, IsUpdating, false);
@@ -2178,12 +2181,12 @@ function getInflightDiff(
 ): Promise<undefined> | undefined {
 	// It is not enough to check pendingDiff because pendingDiff is the diff for
 	// children, but not the diff of an async component retainer's current run.
-	// For the latter we check ctx.enqueued, which has the latest props, and
-	// ctx.inflight.
-	if (ret.ctx && ret.ctx.enqueued) {
-		return ret.ctx.enqueued[1];
-	} else if (ret.ctx && ret.ctx.inflight) {
-		return ret.ctx.inflight[1];
+	// For the latter we check enqueued, which has the latest props, and inflight.
+	const async = ret.ctx && ret.ctx.async;
+	if (async && async.enqueued) {
+		return async.enqueued[1];
+	} else if (async && async.inflight) {
+		return async.inflight[1];
 	} else if (ret.pendingDiff) {
 		return ret.pendingDiff;
 	}
@@ -2490,7 +2493,7 @@ function followChildren<
 			hydrationNodes,
 			// A component in a for await...of loop diffs its children whenever it
 			// yields and commits itself, so its diff is not one to follow.
-			isDiffing(child) && !(child.ctx && child.ctx.pull),
+			isDiffing(child) && !(child.ctx && getPull(child.ctx)),
 		);
 		if (isPromiseLike(value)) {
 			return (value as Promise<unknown>).then(() => follow(child1.fallback));
@@ -2591,7 +2594,7 @@ function commitChildren<
 			// scheduling when the commit reached it, or if its children had not all
 			// been diffed by then, it still has to be committed.
 			value = getValue(child, true);
-		} else if (!wasScheduling || child.ctx!.schedule) {
+		} else if (!wasScheduling || getSchedule(child.ctx!)) {
 			// This commits a component which is mounting when it is done scheduling.
 			value = commit(
 				adapter,
@@ -2607,7 +2610,7 @@ function commitChildren<
 			) as ElementValue<TNode>;
 		}
 
-		if (getFlag(child, IsScheduling) && child.ctx!.schedule) {
+		if (getFlag(child, IsScheduling) && getSchedule(child.ctx!)) {
 			hasOld = true;
 			commitFallback(
 				adapter,
@@ -2678,7 +2681,7 @@ function commitFallback<
 	child: Retainer<TNode, TScope>,
 	schedulePromises: Array<PromiseLike<unknown>> | undefined,
 ): void {
-	const schedule = child.ctx!.schedule!;
+	const schedule = getSchedule(child.ctx!)!;
 	schedule.onShow = () => prune(adapter, host, ctx, root, parent);
 	const fallbacks: Array<Retainer<TNode, TScope>> = [];
 	for (let ret = parent.children; ret; ret = ret.fallback) {
@@ -2705,8 +2708,11 @@ function commitFallback<
 			if (!getFlag(ret, IsScheduling)) {
 				shown = ret;
 				break;
-			} else if (ret.ctx!.schedule) {
-				promises.push(ret.ctx!.schedule.promise);
+			}
+
+			const schedule1 = getSchedule(ret.ctx!);
+			if (schedule1) {
+				promises.push(schedule1.promise);
 				isWaiting = !!schedulePromises;
 			}
 		} else if (isWaiting) {
@@ -3280,7 +3286,7 @@ const ANONYMOUS_ROOT: any = {};
 /** Checks whether a component or one of its parents is not shown yet. */
 function isWaiting(ctx: ContextState): boolean {
 	for (let ctx1: ContextState | undefined = ctx; ctx1; ctx1 = ctx1.parent) {
-		if (ctx1.schedule || getFlag(ctx1.ret, IsScheduling)) {
+		if (getSchedule(ctx1) || getFlag(ctx1.ret, IsScheduling)) {
 			return true;
 		}
 	}
@@ -3483,6 +3489,60 @@ interface ScheduleController {
 	onShow: (() => void) | undefined;
 }
 
+/**
+ * The state of a component which is async, or which has async children or
+ * callbacks. Most components never need one.
+ */
+class AsyncState {
+	// See runComponent() for a description of these properties.
+	declare inflight: [Promise<undefined>, Promise<undefined>] | undefined;
+	declare enqueued: [Promise<undefined>, Promise<undefined>] | undefined;
+
+	/**
+	 * A promise which is defined while the component has been asked for
+	 * children it has not produced. It settles when the children have been
+	 * diffed, as opposed to when they have finished diffing, or when something
+	 * else has to be waited for first, in which case it is defined again. It
+	 * rejects when the component fails. See setReady().
+	 */
+	declare ready: Promise<unknown> | undefined;
+
+	declare pull: PullController | undefined;
+
+	// The onPropsProvided callback is set when a component requests props via
+	// the for await...of loop and props are not available. It is called when
+	// the component is updated or refreshed.
+	declare onPropsProvided: ((props: unknown) => unknown) | undefined;
+	// The onPropsRequested callback is set when a component is updated or
+	// refreshed but the new props are not consumed. It is called when the new
+	// props are requested.
+	declare onPropsRequested: (() => unknown) | undefined;
+
+	declare schedule: ScheduleController | undefined;
+
+	constructor() {
+		this.inflight = undefined;
+		this.enqueued = undefined;
+		this.ready = undefined;
+		this.pull = undefined;
+		this.onPropsProvided = undefined;
+		this.onPropsRequested = undefined;
+		this.schedule = undefined;
+	}
+}
+
+function getAsync(ctx: ContextState): AsyncState {
+	return (ctx.async = ctx.async || new AsyncState());
+}
+
+function getSchedule(ctx: ContextState): ScheduleController | undefined {
+	return ctx.async && ctx.async.schedule;
+}
+
+function getPull(ctx: ContextState): PullController | undefined {
+	return ctx.async && ctx.async.pull;
+}
+
 // TODO: allow ContextState to be initialized for testing purposes
 /**
  * @internal
@@ -3535,31 +3595,8 @@ class ContextState<
 		| AsyncIterator<Children, Children | void, unknown>
 		| undefined;
 
-	// See runComponent() for a description of these properties.
-	declare inflight: [Promise<undefined>, Promise<undefined>] | undefined;
-	declare enqueued: [Promise<undefined>, Promise<undefined>] | undefined;
-
-	/**
-	 * A promise which is defined while the component has been asked for
-	 * children it has not produced. It settles when the children have been
-	 * diffed, as opposed to when they have finished diffing, or when something
-	 * else has to be waited for first, in which case it is defined again. It
-	 * rejects when the component fails. See setReady().
-	 */
-	declare ready: Promise<unknown> | undefined;
-
-	declare pull: PullController | undefined;
-
-	// The onPropsProvided callback is set when a component requests props via
-	// the for await...of loop and props are not available. It is called when
-	// the component is updated or refreshed.
-	declare onPropsProvided: ((props: unknown) => unknown) | undefined;
-	// The onPropsRequested callback is set when a component is updated or
-	// refreshed but the new props are not consumed. It is called when the new
-	// props are requested.
-	declare onPropsRequested: (() => unknown) | undefined;
-
-	declare schedule: ScheduleController | undefined;
+	/** Defined once anything about the component is async. See getAsync(). */
+	declare async: AsyncState | undefined;
 
 	/** Defined during the first commit, if the adapter tracks output. */
 	declare output: ComponentOutput<TNode> | undefined;
@@ -3584,15 +3621,7 @@ class ContextState<
 		this.ret = ret;
 
 		this.iterator = undefined;
-		this.inflight = undefined;
-		this.enqueued = undefined;
-		this.ready = undefined;
-
-		this.onPropsProvided = undefined;
-		this.onPropsRequested = undefined;
-
-		this.pull = undefined;
-		this.schedule = undefined;
+		this.async = undefined;
 		this.output = undefined;
 	}
 }
@@ -3734,7 +3763,9 @@ export class Context<
 				} else {
 					const props = await new Promise<ComponentPropsOrProps<T>>(
 						(resolve) =>
-							(ctx.onPropsProvided = resolve as (props: unknown) => unknown),
+							(getAsync(ctx).onPropsProvided = resolve as (
+								props: unknown,
+							) => unknown),
 					);
 					if (getFlag(ctx.ret, IsUnmounted) || getFlag(ctx, IsErrored)) {
 						break;
@@ -3743,17 +3774,11 @@ export class Context<
 					yield props;
 				}
 
-				if (ctx.onPropsRequested) {
-					ctx.onPropsRequested();
-					ctx.onPropsRequested = undefined;
-				}
+				resolvePropsRequested(ctx);
 			}
 		} finally {
 			setFlag(ctx, IsInForAwaitOfLoop, false);
-			if (ctx.onPropsRequested) {
-				ctx.onPropsRequested();
-				ctx.onPropsRequested = undefined;
-			}
+			resolvePropsRequested(ctx);
 		}
 	}
 
@@ -3790,7 +3815,7 @@ export class Context<
 			}
 		}
 
-		if (ctx.schedule || getFlag(ctx.ret, IsScheduling)) {
+		if (getSchedule(ctx) || getFlag(ctx.ret, IsScheduling)) {
 			setFlag(ctx, IsSchedulingRefresh);
 		}
 
@@ -3811,7 +3836,7 @@ export class Context<
 					) as ElementValue<unknown>);
 		try {
 			setFlag(ctx, IsRefreshing);
-			if (ctx.inflight) {
+			if (ctx.async && ctx.async.inflight) {
 				// This refresh supersedes the in-flight run: the component itself has
 				// declared that whatever that run yields is already stale.
 				setFlag(ctx, IsSupersededByRefresh);
@@ -4065,24 +4090,34 @@ function diffComponent<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	scope: TScope | undefined,
 	ret: Retainer<TNode>,
 ): Promise<undefined> | undefined {
-	let ctx: ContextState<TNode>;
 	if (ret.ctx) {
-		ctx = ret.ctx;
-		if (getFlag(ctx, IsExecuting)) {
-			console.error(
-				`Component <${getTagName(ctx.ret.el.tag)}> is already executing`,
-			);
-			return;
-		} else if (ctx.schedule && getFlag(ret, IsScheduling)) {
-			const diff = ctx.schedule.promise.then(() => {
-				return diffComponent(adapter, root, host, parent, scope, ret);
-			});
-			// The component is diffed again by the time this settles.
-			setReady(ctx, ctx.schedule.promise);
-			return diff;
-		}
-	} else {
-		ctx = ret.ctx = new ContextState(adapter, root, host, parent, scope, ret);
+		return updateComponent(ret.ctx);
+	}
+
+	const ctx = (ret.ctx = new ContextState(
+		adapter,
+		root,
+		host,
+		parent,
+		scope,
+		ret,
+	));
+	setFlag(ctx, IsUpdating);
+	return enqueueComponent(ctx);
+}
+
+function updateComponent(ctx: ContextState): Promise<undefined> | undefined {
+	const schedule = getSchedule(ctx);
+	if (getFlag(ctx, IsExecuting)) {
+		console.error(
+			`Component <${getTagName(ctx.ret.el.tag)}> is already executing`,
+		);
+		return;
+	} else if (schedule && getFlag(ctx.ret, IsScheduling)) {
+		const diff = schedule.promise.then(() => updateComponent(ctx));
+		// The component is diffed again by the time this settles.
+		setReady(ctx, schedule.promise);
+		return diff;
 	}
 
 	setFlag(ctx, IsUpdating);
@@ -4127,7 +4162,7 @@ function diffComponentChildren<TNode, TResult>(
 			narrow(children),
 		);
 		if (diff) {
-			diff = diff.catch((err) => handleChildError(ctx, err));
+			diff = catchChildError(ctx, diff);
 		}
 	} catch (err) {
 		diff = handleChildError(ctx, err);
@@ -4138,26 +4173,34 @@ function diffComponentChildren<TNode, TResult>(
 	return diff;
 }
 
+function catchChildError<TNode>(
+	ctx: ContextState<TNode>,
+	diff: Promise<undefined>,
+): Promise<undefined> {
+	return diff.catch((err) => handleChildError(ctx, err));
+}
+
 /**
- * Sets ContextState.ready, and clears it when it settles.
+ * Sets AsyncState.ready, and clears it when it settles.
  *
  * A commit which is waiting for the component reads ready again when the
  * promise settles, so anything which is going to replace it has to be
  * registered on the same promise before this is called.
  */
 function setReady(ctx: ContextState, ready: Promise<unknown>): void {
-	ctx.ready = ready;
+	const async = getAsync(ctx);
+	async.ready = ready;
 	ready
 		.finally(() => {
-			if (ctx.ready === ready) {
-				ctx.ready = undefined;
+			if (async.ready === ready) {
+				async.ready = undefined;
 			}
 		})
 		.catch(NOOP);
 }
 
 /**
- * Creates the promise for ContextState.ready from the promise a component
+ * Creates the promise for AsyncState.ready from the promise a component
  * returned, for a run which diffs its children when that promise settles.
  *
  * @param result - The promise which the diff of the run is derived from. This
@@ -4182,57 +4225,60 @@ function setReadyAfter(
 function enqueueComponent<TNode, TResult>(
 	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
 ): Promise<undefined> | undefined {
-	if (!ctx.inflight) {
-		if (
-			ctx.iterator &&
-			!getFlag(ctx, IsAsyncGen) &&
-			!getFlag(ctx.ret, IsUnmounted)
-		) {
-			ctx.ready = undefined;
-			setFlag(ctx, IsSupersededByRefresh, false);
-			const diff = resumeSyncGenerator<TNode, TResult>(ctx);
-			if (diff) {
-				ctx.inflight = [
-					diff.catch(NOOP).finally(() => advanceComponent(ctx)),
-					diff,
-				];
-			}
+	if (ctx.async && ctx.async.inflight) {
+		return enqueueRun<TNode, TResult>(ctx, ctx.async);
+	}
 
-			return diff;
+	const run = runComponent<TNode, TResult>(ctx);
+	if (run) {
+		if (run[0]) {
+			startRun(ctx, run[0], run[1]!);
 		}
 
-		const [block, diff] = runComponent<TNode, TResult>(ctx);
-		if (block) {
-			// if block is a promise, diff is a promise
-			ctx.inflight = [block.finally(() => advanceComponent(ctx)), diff!];
-		}
+		return run[1];
+	}
+}
 
-		return diff;
-	} else if (!ctx.enqueued) {
-		// The enqueuedBlock and enqueuedDiff properties must be set
-		// simultaneously, hence the usage of the Promise constructor.
+/** Sets the run in flight. If block is a promise, diff is a promise. */
+function startRun(
+	ctx: ContextState,
+	block: Promise<undefined>,
+	diff: Promise<undefined>,
+): void {
+	const async = getAsync(ctx);
+	async.inflight = [block.finally(() => advanceRun(async)), diff];
+}
+
+/** Runs a component again when the run in flight stops blocking. */
+function enqueueRun<TNode, TResult>(
+	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
+	async: AsyncState,
+): Promise<undefined> {
+	const block = async.inflight![0];
+	if (!async.enqueued) {
+		// The block and the diff of the enqueued run must be set simultaneously,
+		// hence the usage of the Promise constructor.
 		let resolve: (value: Promise<undefined> | undefined) => void;
-		ctx.enqueued = [
+		async.enqueued = [
 			new Promise<undefined>((resolve1) => (resolve = resolve1)).finally(() =>
-				advanceComponent(ctx),
+				advanceRun(async),
 			),
-			ctx.inflight[0]!.finally(() => {
-				const [block, diff] = runComponent<TNode, TResult>(ctx);
-				resolve(block);
-				return diff;
+			block.finally(() => {
+				const run = runComponent<TNode, TResult>(ctx);
+				resolve(run && run[0]);
+				return run && run[1];
 			}),
 		];
 	}
 
-	// The enqueued run starts when the run in flight stops blocking.
-	setReady(ctx, ctx.inflight[0]);
-	return ctx.enqueued[1];
+	setReady(ctx, block);
+	return async.enqueued[1];
 }
 
 /** Called when the inflight block promise settles. */
-function advanceComponent(ctx: ContextState): void {
-	ctx.inflight = ctx.enqueued;
-	ctx.enqueued = undefined;
+function advanceRun(async: AsyncState): void {
+	async.inflight = async.enqueued;
+	async.enqueued = undefined;
 }
 
 /** Runs a sync generator component which has already yielded. */
@@ -4287,11 +4333,18 @@ function diffSyncGenerator<TNode, TResult>(
 	);
 }
 
+/** See runComponent(). */
+type Run = [
+	block: Promise<undefined> | undefined,
+	diff: Promise<undefined> | undefined,
+];
+
 /**
  * This function is responsible for executing components, and handling the
  * different component types.
  *
- * @returns {[block, diff]} A tuple where:
+ * @returns {[block, diff] | undefined} Undefined if the component and its
+ * children are sync, or a tuple where:
  * - block is a promise or undefined which represents the duration during which
  *   the component is blocked.
  * - diff is a promise or undefined which represents the duration for diffing
@@ -4314,228 +4367,241 @@ function diffSyncGenerator<TNode, TResult>(
  */
 function runComponent<TNode, TResult>(
 	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
-): [Promise<undefined> | undefined, Promise<undefined> | undefined] {
-	ctx.ready = undefined;
-	if (getFlag(ctx.ret, IsUnmounted)) {
-		return [undefined, undefined];
+): Run | undefined {
+	if (ctx.async) {
+		ctx.async.ready = undefined;
 	}
 
-	const ret = ctx.ret;
-	const initial = !ctx.iterator;
-	const tagName = getTagName(ret.el.tag);
+	if (getFlag(ctx.ret, IsUnmounted)) {
+		return;
+	}
+
 	// Each run starts unsuperseded; the flag describes the run in flight, and a
 	// rejected diff would otherwise leave it set for the next run.
 	setFlag(ctx, IsSupersededByRefresh, false);
-	if (initial) {
-		setFlag(ctx, IsExecuting);
-		clearEventListeners(ctx.ctx);
-		let returned: ReturnType<Component>;
-		try {
-			markStart(tagName);
-			returned = (ret.el.tag as Component).call(ctx.ctx, ret.el.props, ctx.ctx);
-		} catch (err) {
-			setFlag(ctx, IsErrored);
-			throw err;
-		} finally {
-			setFlag(ctx, IsExecuting, false);
-		}
-
-		if (!isIteratorLike(returned)) {
-			// A function component starts over on each run, so an error from a
-			// previous run no longer applies. Without this, every run after one
-			// which failed rendered nothing.
-			setFlag(ctx, IsErrored, false);
-		}
-
-		if (isIteratorLike(returned)) {
-			ctx.iterator = returned;
-		} else if (!isPromiseLike(returned)) {
-			// sync function component
-			measureMark(tagName);
-			return [
-				undefined,
-				diffComponentChildren<TNode, TResult>(ctx, returned, false),
-			];
-		} else {
-			// async function component
-			const returned1 =
-				returned instanceof Promise ? returned : Promise.resolve(returned);
-			returned1.then(
-				() => measureMark(tagName),
-				() => measureMark(tagName),
-			);
-			let isReady = false;
-			const diff: Promise<undefined> = returned1.then(
-				(returned) => {
-					const diff = diffComponentChildren<TNode, TResult>(
-						ctx,
-						returned,
-						false,
-					);
-					isReady = true;
-					return diff;
-				},
-				(err) => {
-					setFlag(ctx, IsErrored);
-					throw err;
-				},
-			);
-
-			setReadyAfter(ctx, returned1, () => isReady, diff);
-			return [returned1.catch(NOOP), diff];
-		}
+	const {el} = ctx.ret;
+	const tagName = getTagName(el.tag);
+	if (ctx.iterator) {
+		return getFlag(ctx, IsAsyncGen)
+			? runAsyncGenerator<TNode, TResult>(ctx, undefined, tagName)
+			: getSyncGeneratorRun(resumeSyncGenerator<TNode, TResult>(ctx));
 	}
 
-	let iteration!: Promise<ChildrenIteratorResult> | ChildrenIteratorResult;
-	if (initial) {
+	setFlag(ctx, IsExecuting);
+	clearEventListeners(ctx.ctx);
+	let returned: ReturnType<Component>;
+	try {
+		markStart(tagName);
+		returned = (el.tag as Component).call(ctx.ctx, el.props, ctx.ctx);
+	} catch (err) {
+		setFlag(ctx, IsErrored);
+		throw err;
+	} finally {
+		setFlag(ctx, IsExecuting, false);
+	}
+
+	if (!isIteratorLike(returned)) {
+		// A function component starts over on each run, so an error from a
+		// previous run no longer applies. Without this, every run after one
+		// which failed rendered nothing.
+		setFlag(ctx, IsErrored, false);
+		if (isPromiseLike(returned)) {
+			return runAsyncFunction<TNode, TResult>(ctx, returned, tagName);
+		}
+
+		// sync function component
+		measureMark(tagName);
+		const diff = diffComponentChildren<TNode, TResult>(ctx, returned, false);
+		return diff && [undefined, diff];
+	}
+
+	ctx.iterator = returned;
+	let iteration: Promise<ChildrenIteratorResult> | ChildrenIteratorResult;
+	try {
+		setFlag(ctx, IsExecuting);
+		markStart(tagName);
+		iteration = ctx.iterator.next();
+	} catch (err) {
+		setFlag(ctx, IsErrored);
+		// The iterator is finished, so there is nothing to return when the
+		// component is unmounted.
+		ctx.iterator = undefined;
+		throw err;
+	} finally {
+		setFlag(ctx, IsExecuting, false);
+	}
+
+	if (isPromiseLike(iteration)) {
+		setFlag(ctx, IsAsyncGen);
+		return runAsyncGenerator<TNode, TResult>(ctx, iteration, tagName);
+	}
+
+	measureMark(tagName);
+	return getSyncGeneratorRun(diffSyncGenerator<TNode, TResult>(ctx, iteration));
+}
+
+function getSyncGeneratorRun(
+	diff: Promise<undefined> | undefined,
+): Run | undefined {
+	return diff && [diff.catch(NOOP), diff];
+}
+
+function runAsyncFunction<TNode, TResult>(
+	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
+	returned: PromiseLike<Children>,
+	tagName: string,
+): Run {
+	const returned1 =
+		returned instanceof Promise ? returned : Promise.resolve(returned);
+	returned1.then(
+		() => measureMark(tagName),
+		() => measureMark(tagName),
+	);
+	let isReady = false;
+	const diff: Promise<undefined> = returned1.then(
+		(returned) => {
+			const diff = diffComponentChildren<TNode, TResult>(ctx, returned, false);
+			isReady = true;
+			return diff;
+		},
+		(err) => {
+			setFlag(ctx, IsErrored);
+			throw err;
+		},
+	);
+
+	setReadyAfter(ctx, returned1, () => isReady, diff);
+	return [returned1.catch(NOOP), diff];
+}
+
+/**
+ * @param iteration - The first iteration, if the component has just started.
+ */
+function runAsyncGenerator<TNode, TResult>(
+	ctx: ContextState<TNode, unknown, TNode | undefined, TResult>,
+	iteration:
+		| Promise<ChildrenIteratorResult>
+		| ChildrenIteratorResult
+		| undefined,
+	tagName: string,
+): Run {
+	if (getFlag(ctx, IsInForAwaitOfLoop)) {
+		// initializes the async generator loop
+		measureMark(tagName);
+		pullComponent(ctx, iteration);
+		const block = resumePropsAsyncIterator(ctx);
+		const pull = getPull(ctx);
+		if (pull && pull.diff) {
+			setReady(ctx, pull.diff);
+		}
+
+		return [block, pull && pull.diff];
+	}
+
+	// We call resumePropsAsyncIterator in case the component exits the
+	// for...of loop
+	resumePropsAsyncIterator(ctx);
+	if (!iteration) {
 		try {
 			setFlag(ctx, IsExecuting);
+			const oldResult = ctx.adapter.read(getValue(ctx.ret));
 			markStart(tagName);
-			iteration = ctx.iterator!.next();
+			iteration = ctx.iterator!.next(oldResult);
 		} catch (err) {
 			setFlag(ctx, IsErrored);
-			// The iterator is finished, so there is nothing to return when the
-			// component is unmounted.
-			ctx.iterator = undefined;
 			throw err;
 		} finally {
 			setFlag(ctx, IsExecuting, false);
 		}
-
-		if (isPromiseLike(iteration)) {
-			setFlag(ctx, IsAsyncGen);
-		}
 	}
 
-	if (!getFlag(ctx, IsAsyncGen)) {
-		if (!initial) {
-			const diff = resumeSyncGenerator<TNode, TResult>(ctx);
-			return [diff && diff.catch(NOOP), diff];
-		}
+	if (!isPromiseLike(iteration)) {
+		throw new Error("Mixed generator component");
+	}
 
-		measureMark(tagName);
-		const diff = diffSyncGenerator<TNode, TResult>(
-			ctx,
-			iteration as ChildrenIteratorResult,
-		);
-		return [diff && diff.catch(NOOP), diff];
-	} else {
-		if (getFlag(ctx, IsInForAwaitOfLoop)) {
-			// initializes the async generator loop
-			measureMark(tagName);
-			pullComponent(ctx, iteration);
-			const block = resumePropsAsyncIterator(ctx);
-			if (ctx.pull && ctx.pull.diff) {
-				setReady(ctx, ctx.pull.diff);
-			}
-
-			return [block, ctx.pull && ctx.pull.diff];
-		} else {
-			// We call resumePropsAsyncIterator in case the component exits the
-			// for...of loop
-			resumePropsAsyncIterator(ctx);
-			if (!initial) {
-				try {
-					setFlag(ctx, IsExecuting);
-					const oldResult = ctx.adapter.read(getValue(ctx.ret));
-					markStart(tagName);
-					iteration = ctx.iterator!.next(oldResult);
-				} catch (err) {
-					setFlag(ctx, IsErrored);
-					throw err;
-				} finally {
-					setFlag(ctx, IsExecuting, false);
+	iteration.then(
+		() => measureMark(tagName),
+		() => measureMark(tagName),
+	);
+	// The block chain below adopts this via a closure rather than deriving
+	// from diff, because in the superseded branch diff resolves with the
+	// enqueued run's diff, and the enqueued run only starts once the block
+	// settles — deriving the block from diff would deadlock.
+	let childDiff: Promise<undefined> | undefined;
+	let isReady = false;
+	const diff: Promise<undefined> = iteration.then(
+		(iteration): Promise<undefined> | undefined => {
+			if (getFlag(ctx, IsInForAwaitOfLoop)) {
+				// We have entered a for await...of loop, so we start pulling
+				pullComponent(ctx, iteration);
+			} else {
+				if (
+					getFlag(ctx, IsInForOfLoop) &&
+					!getFlag(ctx, NeedsToYield) &&
+					!getFlag(ctx.ret, IsUnmounted) &&
+					!getFlag(ctx, IsSchedulingRefresh)
+				) {
+					console.error(
+						`Component <${getTagName(ctx.ret.el.tag)}> yielded/returned more than once in for...of loop`,
+					);
 				}
 			}
 
-			if (!isPromiseLike(iteration)) {
-				throw new Error("Mixed generator component");
+			setFlag(ctx, NeedsToYield, false);
+			setFlag(ctx, IsSchedulingRefresh, false);
+			if (iteration.done) {
+				setFlag(ctx, IsAsyncGen, false);
+				ctx.iterator = undefined;
 			}
 
-			iteration.then(
-				() => measureMark(tagName),
-				() => measureMark(tagName),
+			if (getFlag(ctx, IsSupersededByRefresh) && !iteration.done) {
+				// The component refreshed itself while this iteration was still
+				// pending, so the yielded children are stale before they have
+				// committed. Skip diffing them and resolve with the enqueued
+				// run's diff instead, so the parent's commit waits for the fresh
+				// children rather than racing them. The relative order of the
+				// two microtask chains depends on how many ticks the engine
+				// gives promise combinators (JavaScriptCore resolves .finally()
+				// two ticks faster than V8 as of Safari 26), so without this the
+				// stale children never appear on some engines and flash into the
+				// DOM on others.
+				//
+				// External updates deliberately do not take this branch: a
+				// re-render requested while a run is in flight coalesces into
+				// the enqueued run, but the in-flight run still commits its own
+				// children (see the "for...of enqueues" test).
+				setFlag(ctx, IsSupersededByRefresh, false);
+				isReady = true;
+				const {enqueued} = getAsync(ctx);
+				return enqueued ? enqueued[1] : undefined;
+			}
+
+			childDiff = diffComponentChildren<TNode, TResult>(
+				ctx,
+				// Children can be void so we eliminate that here
+				iteration.value as Children,
+				!iteration.done,
 			);
-			// The block chain below adopts this via a closure rather than deriving
-			// from diff, because in the superseded branch diff resolves with the
-			// enqueued run's diff, and the enqueued run only starts once the block
-			// settles — deriving the block from diff would deadlock.
-			let childDiff: Promise<undefined> | undefined;
-			let isReady = false;
-			const diff: Promise<undefined> = iteration.then(
-				(iteration): Promise<undefined> | undefined => {
-					if (getFlag(ctx, IsInForAwaitOfLoop)) {
-						// We have entered a for await...of loop, so we start pulling
-						pullComponent(ctx, iteration);
-					} else {
-						if (
-							getFlag(ctx, IsInForOfLoop) &&
-							!getFlag(ctx, NeedsToYield) &&
-							!getFlag(ctx.ret, IsUnmounted) &&
-							!getFlag(ctx, IsSchedulingRefresh)
-						) {
-							console.error(
-								`Component <${getTagName(ctx.ret.el.tag)}> yielded/returned more than once in for...of loop`,
-							);
-						}
-					}
+			isReady = true;
+			return childDiff;
+		},
+		(err) => {
+			setFlag(ctx, IsErrored);
+			throw err;
+		},
+	);
 
-					setFlag(ctx, NeedsToYield, false);
-					setFlag(ctx, IsSchedulingRefresh, false);
-					if (iteration.done) {
-						setFlag(ctx, IsAsyncGen, false);
-						ctx.iterator = undefined;
-					}
+	// This reaction is registered after diff's, so childDiff is assigned
+	// by the time it runs.
+	const block = iteration
+		.then(
+			() => childDiff,
+			() => undefined,
+		)
+		.catch(NOOP);
 
-					if (getFlag(ctx, IsSupersededByRefresh) && !iteration.done) {
-						// The component refreshed itself while this iteration was still
-						// pending, so the yielded children are stale before they have
-						// committed. Skip diffing them and resolve with the enqueued
-						// run's diff instead, so the parent's commit waits for the fresh
-						// children rather than racing them. The relative order of the
-						// two microtask chains depends on how many ticks the engine
-						// gives promise combinators (JavaScriptCore resolves .finally()
-						// two ticks faster than V8 as of Safari 26), so without this the
-						// stale children never appear on some engines and flash into the
-						// DOM on others.
-						//
-						// External updates deliberately do not take this branch: a
-						// re-render requested while a run is in flight coalesces into
-						// the enqueued run, but the in-flight run still commits its own
-						// children (see the "for...of enqueues" test).
-						setFlag(ctx, IsSupersededByRefresh, false);
-						isReady = true;
-						return ctx.enqueued ? ctx.enqueued[1] : undefined;
-					}
-
-					childDiff = diffComponentChildren<TNode, TResult>(
-						ctx,
-						// Children can be void so we eliminate that here
-						iteration.value as Children,
-						!iteration.done,
-					);
-					isReady = true;
-					return childDiff;
-				},
-				(err) => {
-					setFlag(ctx, IsErrored);
-					throw err;
-				},
-			);
-
-			// This reaction is registered after diff's, so childDiff is assigned
-			// by the time it runs.
-			const block = iteration
-				.then(
-					() => childDiff,
-					() => undefined,
-				)
-				.catch(NOOP);
-
-			setReadyAfter(ctx, iteration, () => isReady, diff);
-			return [block, diff];
-		}
-	}
+	setReadyAfter(ctx, iteration, () => isReady, diff);
+	return [block, diff];
 }
 
 /**
@@ -4547,22 +4613,32 @@ function runComponent<TNode, TResult>(
 function resumePropsAsyncIterator(
 	ctx: ContextState,
 ): Promise<undefined> | undefined {
-	if (ctx.onPropsProvided) {
-		ctx.onPropsProvided(ctx.ret.el.props);
-		ctx.onPropsProvided = undefined;
+	const {async} = ctx;
+	if (async && async.onPropsProvided) {
+		async.onPropsProvided(ctx.ret.el.props);
+		async.onPropsProvided = undefined;
 		setFlag(ctx, PropsAvailable, false);
 	} else {
 		setFlag(ctx, PropsAvailable);
 		if (getFlag(ctx, IsInForAwaitOfLoop)) {
 			return new Promise<undefined>(
-				(resolve) => (ctx.onPropsRequested = resolve as () => unknown),
+				(resolve) =>
+					(getAsync(ctx).onPropsRequested = resolve as () => unknown),
 			);
 		}
 	}
 
-	return (
-		ctx.pull && ctx.pull.iterationP && ctx.pull.iterationP.then(NOOP, NOOP)
-	);
+	const pull = async && async.pull;
+	return pull && pull.iterationP && pull.iterationP.then(NOOP, NOOP);
+}
+
+/** Called when a for await...of loop comes back for props, or exits. */
+function resolvePropsRequested(ctx: ContextState): void {
+	const {async} = ctx;
+	if (async && async.onPropsRequested) {
+		async.onPropsRequested();
+		async.onPropsRequested = undefined;
+	}
 }
 
 /**
@@ -4579,15 +4655,16 @@ async function pullComponent<TNode, TResult>(
 		| ChildrenIteratorResult
 		| undefined,
 ): Promise<void> {
-	if (!iterationP || ctx.pull) {
+	const async = getAsync(ctx);
+	if (!iterationP || async.pull) {
 		return;
 	}
 
-	ctx.pull = {
+	const pull: PullController = (async.pull = {
 		iterationP: undefined,
 		diff: undefined,
 		onChildError: undefined,
-	};
+	});
 
 	// TODO: replace done with iteration
 	//let iteration: ChildrenIteratorResult | undefined;
@@ -4597,7 +4674,7 @@ async function pullComponent<TNode, TResult>(
 		let lastDiff: Promise<undefined> | undefined;
 		while (!done) {
 			if (isPromiseLike(iterationP)) {
-				ctx.pull.iterationP = iterationP;
+				pull.iterationP = iterationP;
 			}
 
 			const prevDiff = lastDiff;
@@ -4632,7 +4709,7 @@ async function pullComponent<TNode, TResult>(
 					throw err;
 				},
 			);
-			ctx.pull.diff = pullDiff;
+			pull.diff = pullDiff;
 
 			let iteration: ChildrenIteratorResult;
 			try {
@@ -4655,12 +4732,12 @@ async function pullComponent<TNode, TResult>(
 				let floating = true;
 				const oldResult1 = new Promise<TResult>((resolve, reject) => {
 					ctx.ctx.schedule(resolve);
-					ctx.pull!.onChildError = (err: any) => {
+					pull.onChildError = (err: any) => {
 						reject(err);
 						if (floating) {
 							childError = err;
 							resumePropsAsyncIterator(ctx);
-							return ctx.pull!.diff;
+							return pull.diff;
 						}
 					};
 				});
@@ -4799,13 +4876,13 @@ async function pullComponent<TNode, TResult>(
 			ctx.iterator = undefined;
 		}
 
-		ctx.pull = undefined;
+		async.pull = undefined;
 	}
 }
 
 /** Whether a newer run of a component still has to be committed. */
 function isPending(ctx: ContextState): boolean {
-	return !!(ctx.inflight || isDiffing(ctx.ret));
+	return !!((ctx.async && ctx.async.inflight) || isDiffing(ctx.ret));
 }
 
 /**
@@ -4899,7 +4976,7 @@ function prepareComponent<TNode>(
 	ctx: ContextState<TNode>,
 	schedulePromises: Array<PromiseLike<unknown>>,
 ): Array<TNode> {
-	if (ctx.schedule) {
+	if (getSchedule(ctx)) {
 		return getChildValues(ctx.ret);
 	}
 
@@ -4947,7 +5024,7 @@ function prepareComponent<TNode>(
 			new Promise<void>((resolve) => (onAbort = resolve)),
 		])
 			.finally(() => {
-				ctx.schedule = undefined;
+				getAsync(ctx).schedule = undefined;
 			})
 			.then(() => {
 				// If a parent is waiting too, this is committed with it.
@@ -4962,7 +5039,7 @@ function prepareComponent<TNode>(
 					return Promise.all(schedulePromises1);
 				}
 			});
-		ctx.schedule = {promise, onAbort, onShow: undefined};
+		getAsync(ctx).schedule = {promise, onAbort, onShow: undefined};
 		schedulePromises.push(promise);
 		return getChildValues(ctx.ret);
 	}
@@ -4979,17 +5056,13 @@ function commitComponent<TNode>(
 	following = false,
 	isCommitted = false,
 ): Promise<ElementValue<TNode>> | ElementValue<TNode> {
-	if (ctx.schedule) {
+	const schedule = getSchedule(ctx);
+	if (schedule) {
 		if (getFlag(ctx.ret, IsScheduling)) {
-			ctx.schedule.promise.then(() => {
-				// The component is shown with its latest children, so callbacks which
-				// were added while it was mounting are not waited for.
-				commitComponent(ctx, [], undefined, undefined, true);
-				propagateComponent(ctx);
-			});
+			showComponentAfter(ctx, schedule);
 		} else if (!getFlag(ctx, IsRefreshing)) {
 			// A refresh() does not wait, because callbacks can wait for it.
-			schedulePromises.push(ctx.schedule.promise);
+			schedulePromises.push(schedule.promise);
 		}
 
 		return getValue(ctx.ret);
@@ -5032,6 +5105,19 @@ function commitComponent<TNode>(
 	);
 }
 
+/** Commits a component which is mounting when it is done scheduling. */
+function showComponentAfter(
+	ctx: ContextState,
+	schedule: ScheduleController,
+): void {
+	schedule.promise.then(() => {
+		// The component is shown with its latest children, so callbacks which
+		// were added while it was mounting are not waited for.
+		commitComponent(ctx, [], undefined, undefined, true);
+		propagateComponent(ctx);
+	});
+}
+
 function commitComponentChildren<TNode>(
 	ctx: ContextState<TNode>,
 	schedulePromises: Array<PromiseLike<unknown>>,
@@ -5048,7 +5134,7 @@ function commitComponentChildren<TNode>(
 		}
 
 		prepareComponent(ctx, schedulePromises);
-		if (ctx.schedule) {
+		if (getSchedule(ctx)) {
 			setFlag(ctx, IsUpdating, false);
 			setFlag(ctx.ret, NeedsCommit);
 			return getValue(ctx.ret, true);
@@ -5118,29 +5204,9 @@ function commitComponentEnd<TNode>(
 		// The host might have been arranged without this component in a callback.
 		setFlag(ctx.host, NeedsArrange);
 		if (schedulePromises1 && !getFlag(ctx.ret, DidCommit)) {
-			const scheduleCallbacksP = Promise.all(schedulePromises1).then(() => {
-				setFlag(ctx.ret, IsScheduling, wasScheduling);
-				propagateComponent(ctx);
-				if (schedule.onShow) {
-					schedule.onShow();
-				}
-			});
-
-			let onAbort!: () => void;
-			const scheduleP = safeRace([
-				scheduleCallbacksP,
-				new Promise<void>((resolve) => (onAbort = resolve)),
-			]).finally(() => {
-				ctx.schedule = undefined;
-			});
-
-			const schedule: ScheduleController = {
-				promise: scheduleP,
-				onAbort,
-				onShow: undefined,
-			};
-			ctx.schedule = schedule;
-			schedulePromises.push(scheduleP);
+			schedulePromises.push(
+				deferComponent(ctx, schedulePromises1, wasScheduling),
+			);
 		} else {
 			setFlag(ctx.ret, IsScheduling, wasScheduling);
 		}
@@ -5157,7 +5223,8 @@ function commitComponentEnd<TNode>(
 	}
 
 	setFlag(ctx.ret, DidCommit);
-	if (ctx.schedule || isPending(ctx)) {
+	const schedule = getSchedule(ctx);
+	if (schedule || isPending(ctx)) {
 		setFlag(ctx.ret, NeedsCommit);
 	}
 
@@ -5165,15 +5232,8 @@ function commitComponentEnd<TNode>(
 	if (output && callbacks) {
 		// The callbacks may have refreshed the component.
 		output.replace(
-			ctx.schedule
-				? ctx.schedule.promise.then(() => {
-						if (getFlag(ctx.ret, IsUnmounted)) {
-							return unwrap(values);
-						}
-
-						commitComponent(ctx, [], undefined, undefined, true);
-						return getValue(ctx.ret, true);
-					})
+			schedule
+				? getOutputAfter(ctx, values, schedule)
 				: getValue(ctx.ret, true),
 		);
 	}
@@ -5182,6 +5242,50 @@ function commitComponentEnd<TNode>(
 	// are various ways in which the values could have been updated, especially
 	// if schedule callbacks call refresh() or async mounting is happening.
 	return getValue(ctx.ret, true);
+}
+
+/** Keeps a component from being shown until its callbacks have settled. */
+function deferComponent(
+	ctx: ContextState,
+	promises: Array<PromiseLike<unknown>>,
+	wasScheduling: boolean,
+): Promise<unknown> {
+	const scheduleCallbacksP = Promise.all(promises).then(() => {
+		setFlag(ctx.ret, IsScheduling, wasScheduling);
+		propagateComponent(ctx);
+		if (schedule.onShow) {
+			schedule.onShow();
+		}
+	});
+
+	const async = getAsync(ctx);
+	let onAbort!: () => void;
+	const promise = safeRace([
+		scheduleCallbacksP,
+		new Promise<void>((resolve) => (onAbort = resolve)),
+	]).finally(() => {
+		async.schedule = undefined;
+	});
+
+	const schedule: ScheduleController = {promise, onAbort, onShow: undefined};
+	async.schedule = schedule;
+	return promise;
+}
+
+/** The output of a component which is written when it is done scheduling. */
+function getOutputAfter<TNode>(
+	ctx: ContextState<TNode>,
+	values: Array<TNode>,
+	schedule: ScheduleController,
+): Promise<ElementValue<TNode>> {
+	return schedule.promise.then(() => {
+		if (getFlag(ctx.ret, IsUnmounted)) {
+			return unwrap(values);
+		}
+
+		commitComponent(ctx, [], undefined, undefined, true);
+		return getValue(ctx.ret, true);
+	});
 }
 
 /**
@@ -5418,9 +5522,10 @@ function finishUnmount(
 
 	// If component has pending schedule promises, resolve them since component
 	// is unmounting
-	if (ctx.schedule) {
-		ctx.schedule.onAbort();
-		ctx.schedule = undefined;
+	const schedule = getSchedule(ctx);
+	if (schedule) {
+		schedule.onAbort();
+		ctx.async!.schedule = undefined;
 	}
 
 	clearEventListeners(ctx.ctx);
@@ -5442,7 +5547,7 @@ function finishUnmount(
 /** Finishes the generator of a component which has been unmounted. */
 async function returnComponent(ctx: ContextState): Promise<undefined> {
 	if (ctx.iterator) {
-		if (ctx.pull) {
+		if (getPull(ctx)) {
 			// we let pullComponent handle unmounting
 			resumePropsAsyncIterator(ctx);
 			return;
@@ -5450,9 +5555,9 @@ async function returnComponent(ctx: ContextState): Promise<undefined> {
 
 		// we wait for inflight value so yields resume with the most up to date
 		// props
-		if (ctx.inflight) {
+		if (ctx.async && ctx.async.inflight) {
 			// The diff belongs to whoever rendered the component.
-			await ctx.inflight[1].catch(NOOP);
+			await ctx.async.inflight[1].catch(NOOP);
 			if (getFlag(ctx, IsErrored)) {
 				return;
 			}
@@ -5525,10 +5630,11 @@ function handleChildError<TNode>(
 		throw err;
 	}
 
-	if (ctx.pull) {
+	const pull = getPull(ctx);
+	if (pull) {
 		// we let pullComponent handle child errors
-		ctx.pull.onChildError!(err);
-		return ctx.pull.diff;
+		pull.onChildError!(err);
+		return pull.diff;
 	}
 
 	if (!ctx.iterator.throw) {
