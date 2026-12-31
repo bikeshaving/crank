@@ -5188,6 +5188,37 @@ function deferComponent(
 }
 
 /**
+ * @internal
+ * Finds something in a root which is still rendering: children which have not
+ * been diffed, a schedule() callback, or an async generator component which is
+ * running, as opposed to waiting for new props.
+ *
+ * @returns A promise which settles when it is done.
+ */
+export function getRunning(
+	renderer: Renderer<any, any, any, any>,
+	root: object,
+): Promise<unknown> | undefined {
+	return findRunning(renderer.cache.get(root));
+}
+
+function findRunning(
+	ret: Retainer<unknown> | undefined,
+): Promise<unknown> | undefined {
+	for (let child = ret && ret.children; child; child = child.fallback) {
+		const async = child.ctx && child.ctx.async;
+		const found =
+			(isDiffing(child) && child.pendingDiff) ||
+			(async && async.schedule && async.schedule.promise) ||
+			(async && async.pull && !async.onPropsProvided && async.pull.diff) ||
+			findRunning(child);
+		if (found) {
+			return found;
+		}
+	}
+}
+
+/**
  * Checks whether a host is in place. While the first render of a root is being
  * committed, nothing under it is, however far along the commit is.
  */

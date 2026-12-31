@@ -51,20 +51,14 @@ async function SuspenseFallback(
 		children,
 		timeout,
 		schedule,
-		boundary,
 	}: {
 		children: Children;
 		timeout: number;
-		schedule: () => Promise<unknown>;
-		boundary?: SuspenseBoundary;
+		schedule: () => unknown;
 	},
 ): Promise<Children> {
 	this.schedule(schedule);
 	await new Promise((resolve) => setTimeout(resolve, timeout));
-	if (boundary) {
-		boundary.late = true;
-	}
-
 	return children;
 }
 
@@ -75,64 +69,11 @@ function SuspenseChildren(
 		schedule,
 	}: {
 		children: Children;
-		schedule: () => Promise<unknown>;
+		schedule: () => unknown;
 	},
 ) {
 	this.schedule(schedule);
 	return children;
-}
-
-/** Renders the children of a Suspense component into its boundary. */
-function SuspenseBoundaryChildren(
-	this: Context,
-	{
-		children,
-		boundary,
-		ready,
-	}: {
-		children: Children;
-		boundary: SuspenseBoundary;
-		ready: (boundary: SuspenseBoundary | undefined) => void;
-	},
-): Promise<null> | null {
-	// Suspense components in the children are in the contents of the boundary.
-	this.provide(SuspenseBoundaries, () => boundary.boundary());
-	const onReady = (): null => {
-		if (boundary.deferred) {
-			ready(boundary);
-		} else {
-			// The commit decides whether the children are written in place.
-			this.schedule(() => ready(boundary));
-		}
-
-		return null;
-	};
-
-	const onError = (err: unknown): null => {
-		// Once the fallback has replaced the children, the rest of the document
-		// does not depend on them, so the error is the boundary's.
-		if (!boundary.abort(err)) {
-			throw err;
-		}
-
-		boundary.render(null, this);
-		ready(undefined);
-		return null;
-	};
-
-	this.cleanup(() => boundary.render(null, this));
-	const rendering = boundary.render(children, this);
-	return rendering ? rendering.then(onReady, onError) : onReady();
-}
-
-/** Renders the fallback of a Suspense component into its placeholder. */
-function SuspenseBoundaryFallback(
-	this: Context,
-	{children, boundary}: {children: Children; boundary: SuspenseBoundary},
-): Promise<null> | null {
-	this.cleanup(() => boundary.placeholder.render(null, this));
-	const rendering = boundary.placeholder.render(children, this);
-	return rendering ? rendering.then(() => null) : null;
 }
 
 /**
@@ -162,12 +103,8 @@ export async function* Suspense(
 	}: {children: Children; fallback: Children; timeout?: number},
 ): AsyncGenerator<Children> {
 	const controller = this.consume(SuspenseListController);
-	const createBoundary = this.consume(SuspenseBoundaries) as
-		| (() => SuspenseBoundary | undefined)
-		| undefined;
+	const createPlaceholder = this.consume(Placeholders);
 	this.provide(SuspenseListController, undefined);
-	let boundary: SuspenseBoundary | undefined;
-	let ready!: (boundary: SuspenseBoundary | undefined) => void;
 	for await ({children, fallback, timeout} of this) {
 		if (timeout == null) {
 			if (controller) {
@@ -182,69 +119,26 @@ export async function* Suspense(
 			// replace them.
 			yield children;
 			continue;
-		}
-
-		const isUpdate = !!boundary;
-		boundary = boundary || (createBoundary && createBoundary());
-		if (createBoundary && !boundary) {
-			// A render to a string has nothing which could replace a fallback
-			// later, so it waits for the children.
-			yield children;
-			continue;
-		} else if (boundary) {
-			// The children are rendered into the boundary, which writes them in
-			// place, or writes the placeholder in place and the children after
-			// the document. The placeholder is only written once, so an update
-			// renders into the same boundary.
-			if (!isUpdate) {
-				this.cleanup(() => boundary!.abandon());
-				let canShow = true;
-				ready = (boundary1) => {
-					if (boundary1 && !boundary1.close(true)) {
-						boundary1.reveal();
-					}
-				};
-
-				if (controller) {
-					const items = await controller.register(this);
-					const item = items.find((item) => item.ctx === this);
-					// A component which was rendered too late for the list to know about
-					// it is not coordinated.
-					if (item) {
-						canShow =
-							controller.revealOrder !== "together" &&
-							controller.tail !== "hidden";
-						boundary.showing = canShow && controller.isHead(this, items);
-						if (canShow && !boundary.showing) {
-							item.fallback = () => boundary!.fallback();
-						}
-
-						ready = (boundary1) => controller.ready(this, items, boundary1);
-					}
-				}
-
-				yield createElement(SuspenseFallback, {
-					timeout: timeout!,
-					children: [
-						createElement(SuspenseBoundaryFallback, {
-							children: canShow ? fallback : null,
-							boundary,
-						}),
-						createElement(Raw, {value: boundary.placeholder}),
-					],
-					schedule: () => {},
-					boundary,
-				});
-			}
-
+		} else if (createPlaceholder) {
+			// The children cannot replace the fallback in a stream, but the browser
+			// can do it.
+			const placeholder = createPlaceholder();
+			yield createElement(SuspenseFallback, {
+				timeout: timeout!,
+				children: [
+					createElement(Raw, {value: placeholder.start}),
+					fallback,
+					createElement(Raw, {value: placeholder.end}),
+				],
+				schedule: () => (placeholder.isShown = true),
+			});
 			yield [
-				createElement(SuspenseBoundaryChildren, {children, boundary, ready}),
-				createElement(Raw, {value: boundary}),
+				createElement(Raw, {value: placeholder.before}),
+				children,
+				createElement(Raw, {value: placeholder.after}),
 			];
 			continue;
-		}
-
-		if (!controller) {
+		} else if (!controller) {
 			yield createElement(SuspenseFallback, {
 				timeout: timeout!,
 				children: fallback,
@@ -278,61 +172,23 @@ export async function* Suspense(
 
 const SuspenseListController = Symbol.for("SuspenseListController");
 
-/**
- * Provided by a renderer which does not render for a screen. The function
- * returns a boundary if the renderer can write the children of a Suspense
- * component after the rest of the document, replacing its fallback, and
- * nothing if the component has to wait for its children.
- */
-const SuspenseBoundaries = Symbol.for("crank.SuspenseBoundaries");
+/** Provided when rendering to a stream. */
+const Placeholders = Symbol.for("crank.Placeholders");
 
-interface SuspenseBoundary {
-	/** What is rendered in place until the children can replace it. */
-	placeholder: {
-		/** Renders the fallback. */
-		render(children: Children, ctx: Context): Promise<void> | void;
-	};
-	/** Renders the children. */
-	render(children: Children, ctx: Context): Promise<void> | void;
-	/** Whether the placeholder has been rendered in place. */
-	deferred: boolean;
-	/** Whether the placeholder has the fallback in it. */
-	showing: boolean;
-	/** Whether the children took longer than the timeout of the fallback. */
-	late: boolean;
-	/** Creates a boundary for a Suspense component in the children. */
-	boundary(): SuspenseBoundary;
-	/**
-	 * Called when the children have been rendered into the boundary. Returns
-	 * whether they were rendered in place, which they can only be if inline is
-	 * true. If they were not, they are held until reveal() is called.
-	 */
-	close(inline: boolean): boolean;
-	reveal(): void;
-	/** Called when a placeholder rendered without the fallback can show it. */
-	fallback(): void;
-	/**
-	 * Called when the children have failed to render. Returns whether the
-	 * boundary takes the error, which it does if the children were late.
-	 */
-	abort(err: unknown): boolean;
-	/** Called when the component unmounts. */
-	abandon(): void;
+interface Placeholder {
+	/** Set when the placeholder has been rendered. */
+	isShown: boolean;
+	/** What is rendered around the fallback. */
+	start: string;
+	end: string;
+	/** What is rendered around the children. */
+	before: object;
+	after: object;
 }
 
 interface SuspenseListItem {
 	ctx: Context;
 	promise: Promise<void>;
-	// The rest is for a list whose components render into boundaries.
-	/** Whether the children have rendered, or failed to. */
-	ready?: boolean;
-	/** Whether the children are in the document, or are never going to be. */
-	revealed?: boolean;
-	/** Whether the children were rendered in place. */
-	inline?: boolean;
-	reveal?: () => void;
-	/** Shows the fallback of a placeholder which was rendered without it. */
-	fallback?: (() => void) | undefined;
 }
 
 interface SuspenseListController {
@@ -343,22 +199,13 @@ interface SuspenseListController {
 	isHead(ctx: Context, items: Array<SuspenseListItem>): boolean;
 	scheduleFallback(ctx: Context, items: Array<SuspenseListItem>): Promise<void>;
 	scheduleChildren(ctx: Context, items: Array<SuspenseListItem>): Promise<void>;
-	/**
-	 * Called when the children of a component which renders into a boundary
-	 * have rendered, or with no boundary when they have failed to.
-	 */
-	ready(
-		ctx: Context,
-		items: Array<SuspenseListItem>,
-		boundary: SuspenseBoundary | undefined,
-	): void;
 }
 
 declare global {
 	namespace Crank {
 		interface ProvisionMap {
 			[SuspenseListController]: SuspenseListController;
-			[SuspenseBoundaries]: () => SuspenseBoundary | undefined;
+			[Placeholders]: () => Placeholder;
 		}
 	}
 }
@@ -514,59 +361,6 @@ export function* SuspenseList(
 					.slice(index + 1)
 					.map((item) => item.promise);
 				await Promise.all(waitFor);
-			}
-		},
-
-		ready(
-			ctx: Context,
-			suspenseItems: Array<SuspenseListItem>,
-			boundary: SuspenseBoundary | undefined,
-		) {
-			const index = suspenseItems.findIndex((item) => item.ctx === ctx);
-			const item = suspenseItems[index];
-			if (!item || item.ready) {
-				return;
-			}
-
-			item.ready = true;
-			if (!boundary) {
-				item.revealed = true;
-			} else if (
-				// A template is written after the document, so children are only
-				// rendered in place if nothing which is revealed before them is in
-				// a template.
-				boundary.close(
-					revealOrder === "forwards" &&
-						suspenseItems.slice(0, index).every((item1) => item1.inline),
-				)
-			) {
-				item.inline = true;
-				item.revealed = true;
-			} else {
-				item.reveal = () => boundary.reveal();
-			}
-
-			const order =
-				revealOrder === "backwards"
-					? suspenseItems.slice().reverse()
-					: suspenseItems;
-			if (revealOrder !== "together" || order.every((item1) => item1.ready)) {
-				for (const item1 of order) {
-					if (!item1.ready) {
-						break;
-					} else if (!item1.revealed) {
-						item1.revealed = true;
-						item1.reveal!();
-					}
-				}
-			}
-
-			// A collapsed tail shows the fallback of whichever is revealed next.
-			const next = order.find((item1) => !item1.revealed);
-			if (next && next.fallback) {
-				const fallback = next.fallback;
-				next.fallback = undefined;
-				fallback();
 			}
 		},
 	};
