@@ -918,8 +918,6 @@ export interface RenderAdapter<
 	 * @param data.props - The parent element's props
 	 * @param data.children - Array of child nodes in correct order
 	 * @param data.oldProps - Previous props (for reference)
-	 * @param data.isArranged - Whether the children are the same nodes in the same
-	 * order as in the last call, so there is nothing to move
 	 *
 	 * @example
 	 * ```typescript
@@ -942,7 +940,6 @@ export interface RenderAdapter<
 		oldProps: Record<string, any> | undefined;
 		scope: TScope | undefined;
 		root: TRoot | undefined;
-		isArranged: boolean;
 	}): void;
 
 	/**
@@ -2934,7 +2931,6 @@ interface HostArgs<TNode, TScope, TRoot> {
 	quietProps: Set<string> | undefined;
 	isHydrating: boolean;
 	children: Array<TNode>;
-	isArranged: boolean;
 }
 
 function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
@@ -3011,7 +3007,6 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 		quietProps: undefined,
 		isHydrating: false,
 		children: undefined!,
-		isArranged: false,
 	};
 	let childHydrationNodes: Array<TNode> | undefined;
 	let quietProps: Set<string> | undefined;
@@ -3169,8 +3164,6 @@ function commitHostEnd<TNode, TScope, TRoot extends TNode | undefined>(
 ): ElementValue<TNode> {
 	const {tag, node} = args;
 	if (children) {
-		// The root of a portal can change.
-		args.isArranged = tag !== Portal && !getFlag(ret, NeedsArrange);
 		args.children = children;
 		args.oldProps = ret.oldProps;
 		adapter.arrange(args);
@@ -5359,7 +5352,6 @@ function propagateComponent<TNode>(
 		children: hostChildren,
 		scope: host.scope,
 		root: ctx.root,
-		isArranged: false,
 	});
 	setFlag(host, NeedsArrange, false);
 

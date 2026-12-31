@@ -131,10 +131,7 @@ arrange({node, children}) {
 ```
 
 **Parameters:** `tag`, `tagName`, `node`, `props`, `children`, `oldProps`,
-`scope`, `root`, `isArranged`
-
-- `isArranged`: Whether the children are the same nodes in the same order as in
-  the last call, so there is nothing to move.
+`scope`, `root`
 
 When a component refreshes and its nodes stay the same, `arrange` is not called
 for its parent.

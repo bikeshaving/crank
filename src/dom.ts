@@ -1143,15 +1143,11 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 		node,
 		props,
 		children,
-		oldProps,
-		isArranged,
 	}: {
 		tag: string | symbol;
 		node: Node;
 		props: Record<string, any>;
 		children: Array<Node>;
-		oldProps: Record<string, any> | undefined;
-		isArranged: boolean;
 		root: Node | undefined;
 	}): void {
 		if (tag === Portal && (node == null || typeof node.nodeType !== "number")) {
@@ -1160,10 +1156,7 @@ export const adapter: Partial<RenderAdapter<Node, string, Node>> = {
 			);
 		}
 
-		if (
-			(!isArranged || (oldProps && hasInnerHTML(oldProps))) &&
-			!hasInnerHTML(props)
-		) {
+		if (!hasInnerHTML(props)) {
 			let oldChild = node.firstChild;
 			let kept: Set<Node> | undefined;
 			for (let i = 0; i < children.length; i++) {

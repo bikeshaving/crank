@@ -125,9 +125,8 @@
   finished.
 
 - **Custom renderers can skip more work**
-  `arrange()` is passed `isArranged`, which is true if the children are already
-  in place. Adapters can define `insert()`, which places the new nodes of a
-  component before the next one, so that its parent is not arranged again.
+  Adapters can define `insert()`, which places the new nodes of a component
+  before the next one, so that its parent is not arranged again.
 
 ### Performance
 - **Refreshing a component does not touch its siblings**
