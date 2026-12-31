@@ -940,4 +940,35 @@ describe("suspense", () => {
 			bugDetected,
 		).toBeFalsy() /* Fallback and content should not render simultaneously */;
 	});
+
+	test("hydrated children keep their state in later updates", async () => {
+		function* Counter(this: Context) {
+			let i = 0;
+			for ({} of this) {
+				yield <b>{i++}</b>;
+			}
+		}
+
+		const suspense = () => (
+			<Suspense fallback="Loading">
+				<Counter />
+			</Suspense>
+		);
+		for (const tree of [
+			() => <div>{suspense()}</div>,
+			() => (
+				<div>
+					<SuspenseList>{suspense()}</SuspenseList>
+				</div>
+			),
+		]) {
+			document.body.innerHTML = "<div><b>0</b></div>";
+			const el = document.body.querySelector("b");
+			await renderer.hydrate(tree(), document.body);
+			await renderer.render(tree(), document.body);
+			expect(document.body.innerHTML).toBe("<div><b>1</b></div>");
+			expect(document.body.querySelector("b")).toBe(el);
+			renderer.render(null, document.body);
+		}
+	});
 });

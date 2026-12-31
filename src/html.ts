@@ -1,4 +1,4 @@
-import {createElement, Portal, Renderer} from "./crank.js";
+import {createElement, Portal, Raw, Renderer} from "./crank.js";
 import type {Children, Context, ElementValue, RenderAdapter} from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
@@ -266,8 +266,8 @@ class StreamRoot {
 	/** What has been written but not flushed to the stream. */
 	declare buffer: string;
 	declare timer: ReturnType<typeof setTimeout> | undefined;
-	/** The number of placeholders which have been created. */
-	declare placeholders: number;
+	/** The fallbacks by the id prop of their component. */
+	declare fallbacks: Map<unknown, FallbackState>;
 	/** Whether the script which replaces placeholders has been written. */
 	declare hasScript: boolean;
 	/**
@@ -293,7 +293,7 @@ class StreamRoot {
 		this.stop = undefined;
 		this.buffer = "";
 		this.timer = undefined;
-		this.placeholders = 0;
+		this.fallbacks = new Map();
 		this.hasScript = false;
 		this.nonce = undefined;
 	}
@@ -454,38 +454,20 @@ class StreamRoot {
 		}
 	}
 
-	/**
-	 * Creates the HTML which stands in for something which is late, and the HTML
-	 * which goes around it when it is written.
-	 */
-	placeholder(): Placeholder {
-		const name = "crank-" + this.placeholders++;
-		let isWritten = false;
-		return {
-			isLate: false,
-			isShown: false,
-			fail: (err) => {
-				if (this.error === undefined) {
-					this.error = err;
-				}
-			},
-			start: {
-				value: `<?start name="${name}">`,
-				write() {
-					isWritten = true;
-					return this.value!;
-				},
-			},
-			end: {value: "<?end>"},
-			before: {
-				isTemplate: true,
-				write: () => (isWritten ? `<template for="${name}">` : ""),
-			},
-			after: {
-				isTemplate: false,
-				write: () => (isWritten ? this.printEnd(name) : ""),
-			},
-		};
+	getFallback(id: unknown): FallbackState {
+		let state = this.fallbacks.get(id);
+		if (!state) {
+			state = {
+				name: "crank-" + this.fallbacks.size,
+				children: undefined,
+				isLate: false,
+				isShown: false,
+				isWritten: false,
+			};
+			this.fallbacks.set(id, state);
+		}
+
+		return state;
 	}
 
 	printEnd(name: string): string {
@@ -589,28 +571,110 @@ const PATCH_SCRIPT =
 	"s.replaceWith(...(t.content||t).childNodes);" +
 	"t.remove()" +
 	"}";
-interface Placeholder {
-	/** Set when the timeout has passed. */
+interface FallbackState {
+	name: string;
+	children: Children;
+	/** Whether the fallback has been asked for. */
 	isLate: boolean;
-	/** Set when the fallback has been rendered. */
+	/** Whether the fallback has been rendered. */
 	isShown: boolean;
-	/** Makes the render reject once the document is finished. */
-	fail(err: unknown): void;
-	start: TextNode;
-	end: TextNode;
-	/** Nodes which are only written if the placeholder was. */
-	before: TextNode;
-	after: TextNode;
+	/** Whether the fallback has been written. */
+	isWritten: boolean;
 }
 
-const Placeholders = Symbol.for("crank.Placeholders");
+// This is only used in this module.
+const Stream = Symbol.for("crank.Stream") as any;
 
-/** Provides the HTML which Suspense components show while they wait. */
-function PlaceholderProvider(
+/** Returns whether a component is being rendered to a stream. */
+export function isStreaming(ctx: Context): boolean {
+	return !!ctx.consume(Stream);
+}
+
+/**
+ * Renders its children, for components which show a fallback first. What has
+ * been sent to a stream cannot be removed, so the browser replaces them with
+ * the children of the StreamReplacement which has the same id. Outside of a
+ * stream, it only renders its children.
+ *
+ * @param id - Any value which is unique to the fallback, like an object.
+ */
+export function StreamFallback(
+	this: Context,
+	{id, children}: {id: unknown; children?: Children},
+): Children {
+	const stream: StreamRoot | undefined = this.consume(Stream);
+	if (!stream) {
+		return children;
+	}
+
+	const state = stream.getFallback(id);
+	state.children = children;
+	state.isLate = true;
+	this.schedule(() => (state.isShown = true));
+	const start: TextNode = {
+		write() {
+			state.isWritten = true;
+			return `<?start name="${state.name}">`;
+		},
+	};
+	return [
+		createElement(Raw, {value: start}),
+		children,
+		createElement(Raw, {value: "<?end>"}),
+	];
+}
+
+/**
+ * Renders its children. In a stream, they replace the StreamFallback which has
+ * the same id, if it has been sent.
+ */
+export function* StreamReplacement(
+	this: Context,
+	{id, children}: {id: unknown; children?: Children},
+): Generator<Children> {
+	const stream: StreamRoot | undefined = this.consume(Stream);
+	for ({id, children} of this) {
+		if (!stream) {
+			yield children;
+			continue;
+		}
+
+		const state = stream.getFallback(id);
+		const before: TextNode = {
+			isTemplate: true,
+			write: () => (state.isWritten ? `<template for="${state.name}">` : ""),
+		};
+		const after: TextNode = {
+			isTemplate: false,
+			write: () => (state.isWritten ? stream.printEnd(state.name) : ""),
+		};
+		try {
+			yield [
+				createElement(Raw, {value: before}),
+				children,
+				createElement(Raw, {value: after}),
+			];
+		} catch (err) {
+			if (!state.isLate) {
+				throw err;
+			}
+
+			// The rest of the document does not need the children. The render
+			// rejects when it is finished.
+			if (stream.error === undefined) {
+				stream.error = err;
+			}
+
+			yield state.isShown ? null : state.children;
+		}
+	}
+}
+
+function StreamProvider(
 	this: Context,
 	{stream, children}: {stream: StreamRoot; children: Children},
 ): Children {
-	this.provide(Placeholders as any, () => stream.placeholder());
+	this.provide(Stream, stream);
 	return children;
 }
 
@@ -1327,7 +1391,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		return new Promise<string>((resolve) =>
 			resolve(
 				super.render(
-					createElement(PlaceholderProvider, {stream}, children),
+					createElement(StreamProvider, {stream}, children),
 					stream,
 					bridge,
 				),
@@ -1348,7 +1412,9 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 	}
 }
 
-export const renderer = new HTMLRenderer();
+// Suspense imports from this module, so the renderer has to be dropped from
+// bundles which do not use it.
+export const renderer = /* @__PURE__ */ new HTMLRenderer();
 
 declare global {
 	module Crank {

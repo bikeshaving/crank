@@ -219,22 +219,24 @@ A [SuspenseList](/api/async/components/SuspenseList) does not coordinate its `Su
 
 A stream can only be added to. When a component renders again after it has been written, its elements are written again. They are written in the same parent if it is still open, once nothing else in it is, and after the document otherwise, so they never end up in an element which they are not in. Use [`<Copy />`](/api/core/components/Copy) for the parts which should not be. This is true for refreshes, for `schedule()` callbacks which refresh their component, and for each `yield` of an async generator component. The stream stays open until async generator components have nothing left to render, so one which never stops, like a clock, keeps the stream open.
 
-`Suspense` is written with this. This component does the same by hand, for pages which are not hydrated and browsers which support `<template for>`:
+A component which shows something before its children can have the browser replace it, like `Suspense` does. In a stream, the children of a `StreamReplacement` replace the `StreamFallback` which has the same `id`. Everywhere else, both only render their children:
 
 ```tsx
-async function* Later({name, fallback, children}) {
-  for await ({name, fallback, children} of this) {
-    yield (
-      <>
-        <Raw value={`<?start name="${name}">`} />
-        {fallback}
-        <Raw value="<?end>" />
-      </>
-    );
-    yield <template for={name}>{children}</template>;
+import {StreamFallback, StreamReplacement} from "@b9g/crank/html";
+
+async function* Loading({fallback, children}) {
+  for await ({fallback, children} of this) {
+    const id = {};
+    if (!this.isHydrating) {
+      yield <StreamFallback id={id}>{fallback}</StreamFallback>;
+    }
+
+    yield <StreamReplacement id={id}>{children}</StreamReplacement>;
   }
 }
 ```
+
+The `id` can be any value which is unique to the fallback. The `isStreaming()` function takes the context of a component, and returns whether it is being rendered to a stream.
 
 A component which renders twice to [extract styles](/guides/crank-style-guide) from its own HTML would be written twice, so render these pages to a string.
 

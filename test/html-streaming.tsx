@@ -3,7 +3,7 @@ import {describe, test, expect} from "@b9g/libuild/test";
 import {Copy, createElement, Fragment, Portal, Raw} from "../src/crank.js";
 import type {Children, Context} from "../src/crank.js";
 import {Suspense, SuspenseList} from "../src/async.js";
-import {renderer} from "../src/html.js";
+import {renderer, StreamFallback, StreamReplacement} from "../src/html.js";
 
 interface Recording {
 	writable: WritableStream<string>;
@@ -1229,6 +1229,34 @@ describe("html streaming suspense", () => {
 		`<template for="crank-${name}">${contents}</template>[script]`;
 	const placeholder = (name: string, fallback = "") =>
 		`<?start name="crank-${name}">${fallback}<?end>`;
+
+	test("other components can use StreamFallback and StreamReplacement", async () => {
+		async function* Loading(
+			this: Context,
+			{fallback, children}: {fallback: Children; children: Children},
+		): AsyncGenerator<Children> {
+			for await ({fallback, children} of this) {
+				const id = {};
+				yield <StreamFallback id={id}>{fallback}</StreamFallback>;
+				yield <StreamReplacement id={id}>{children}</StreamReplacement>;
+			}
+		}
+
+		const tree = () => (
+			<body>
+				<Loading fallback="A?">
+					<Delay ms={20}>A</Delay>
+				</Loading>
+			</body>
+		);
+		const stream = record();
+		await renderer.render(tree(), stream.writable);
+		expect(stripScripts(stream.text())).toBe(
+			`<body>${placeholder("0", "A?")}</body>${template("0", "A")}`,
+		);
+		// Nothing is marked in a string.
+		expect(await renderer.render(tree())).toBe("<body>A?</body>");
+	});
 
 	test("children which are ready while something else is open", async () => {
 		const stream = record();

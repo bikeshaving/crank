@@ -114,7 +114,9 @@
   Browsers which support `<template for>` do the replacement themselves, and
   a small inline script does it in the others. Children which are ready
   within the timeout are written in place with no markers. A `SuspenseList`
-  has no effect in a stream.
+  has no effect in a stream. Other components can do the same with
+  `StreamFallback`, `StreamReplacement` and `isStreaming()`, which are exported
+  from `@b9g/crank/html`.
 
 - **Keyed elements keep their state when they are moved**
   Focus, animations and the contents of iframes used to be reset. This needs
