@@ -1,15 +1,9 @@
-import {createElement, Portal, Renderer} from "./crank.js";
-import type {
-	Children,
-	ComponentOutput,
-	Context,
-	ElementValue,
-	RenderAdapter,
-} from "./crank.js";
+import {createElement, getRunning, Portal, Renderer} from "./crank.js";
+import type {Children, Context, ElementValue, RenderAdapter} from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
 import {fromReactName, fromReactValue, hasInnerHTML} from "./_react.js";
-import {isSpecialProp, wrap} from "./_utils.js";
+import {isSpecialProp} from "./_utils.js";
 
 const voidTags = new Set([
 	"area",
@@ -181,48 +175,27 @@ interface TextNode {
 	// The children of an element whose value is only its tags. They are printed
 	// when the element is read, because components inside it can refresh.
 	children?: Array<TextNode | string>;
-	close?: string;
-}
-
-/**
- * Something the adapter writes HTML to as nodes are committed.
- *
- * The renderer commits nodes in document order, so the adapter writes each
- * node the first time it is committed: the opening tag of an element when it
- * is patched, text when it is created, and the closing tag of an element when
- * it is arranged.
- */
-class Sink {
-	declare stream: StreamRoot;
-	/** Everything which has been written, with placeholders. */
-	declare text: string;
-	/**
-	 * An element whose contents are not its children as they are committed:
-	 * the innerHTML prop replaces them, and the contents of style and script
-	 * elements are escaped as a whole. Nothing is written until the element is
-	 * arranged, when its contents are written with its closing tag.
-	 */
-	declare held: TextNode | undefined;
-	constructor() {
-		this.text = "";
-		this.held = undefined;
-	}
-
-	write(chunk: string): void {
-		this.text += chunk;
-	}
-
-	/** Removes what has been written since start. Returns whether it could. */
-	truncate(start: number): boolean {
-		this.text = this.text.slice(0, start);
-		return true;
-	}
+	// Defined once the element has been arranged.
+	closing?: string;
 }
 
 /**
  * The root of a render into a stream.
+ *
+ * The renderer commits nodes in document order, so the adapter writes each
+ * node the first time it is committed: the opening tag of an element when it
+ * is patched, text when it is created, and the closing tag of an element when
+ * it is arranged. What has been written cannot change, so whatever a later
+ * render changes is written again, after everything else.
  */
-class StreamRoot extends Sink {
+class StreamRoot {
+	/**
+	 * An element whose contents are not its children as they are committed:
+	 * the innerHTML prop replaces them, and the contents of style and script
+	 * elements are escaped as a whole. Also an element which is written again.
+	 * Nothing is written until the element is arranged.
+	 */
+	declare held: TextNode | undefined;
 	declare renderer: HTMLRenderer;
 	declare writer: WritableStreamDefaultWriter<string>;
 	/** Everything which has been sent to the stream. */
@@ -238,20 +211,10 @@ class StreamRoot extends Sink {
 	/** What has been written but not flushed to the stream. */
 	declare buffer: string;
 	declare timer: ReturnType<typeof setTimeout> | undefined;
-	/** HTML which is not ready, by the id of the placeholder written for it. */
-	declare replacements: Map<string, Promise<string>>;
-	/** The number of boundaries which have been created. */
-	declare boundaries: number;
-	/** Boundaries whose contents have not been written or abandoned. */
-	declare pending: Set<Promise<unknown>>;
-	/**
-	 * The contents of boundaries which were ready before the document was
-	 * finished. They are written after the document, because a template can
-	 * only replace a placeholder from the top level of the body.
-	 */
-	declare patches: Array<string> | undefined;
-	/** Whether the contents of any boundary have been written. */
-	declare patched: boolean;
+	/** The number of placeholders which have been created. */
+	declare placeholders: number;
+	/** Whether the script which replaces placeholders has been written. */
+	declare hasScript: boolean;
 	/**
 	 * The nonce of the first script element which was written with one. The
 	 * scripts which replace fallbacks are written with the same nonce.
@@ -261,8 +224,7 @@ class StreamRoot extends Sink {
 		renderer: HTMLRenderer,
 		writer: WritableStreamDefaultWriter<string>,
 	) {
-		super();
-		this.stream = this;
+		this.held = undefined;
 		this.renderer = renderer;
 		this.sent = "";
 		this.sending = undefined;
@@ -272,17 +234,13 @@ class StreamRoot extends Sink {
 		this.finished = new Promise((resolve) => (this.finish = resolve));
 		this.buffer = "";
 		this.timer = undefined;
-		this.replacements = new Map();
-		this.boundaries = 0;
-		this.pending = new Set();
-		this.patches = [];
-		this.patched = false;
+		this.placeholders = 0;
+		this.hasScript = false;
 		this.nonce = undefined;
 	}
 
 	write(chunk: string): void {
 		if (chunk) {
-			this.text += chunk;
 			this.buffer += chunk;
 			if (this.timer === undefined) {
 				// The commit only resumes from promises, so by the time a timer
@@ -293,29 +251,6 @@ class StreamRoot extends Sink {
 		}
 	}
 
-	truncate(start: number): boolean {
-		const flushed = this.text.length - this.buffer.length;
-		if (start < flushed) {
-			return false;
-		}
-
-		this.buffer = this.buffer.slice(0, start - flushed);
-		return super.truncate(start);
-	}
-
-	/** Returns a placeholder for HTML which is not ready. */
-	defer(html: Promise<string>): string {
-		const id = `r${this.replacements.size}`;
-		const replacement = html
-			.then((html) =>
-				Promise.all(expand(this.renderer, html, this.replacements)),
-			)
-			.then((parts) => parts.join(""));
-		replacement.catch(() => {});
-		this.replacements.set(id, replacement);
-		return printPlaceholder(this.renderer, id);
-	}
-
 	flush(): void {
 		clearTimeout(this.timer);
 		this.timer = undefined;
@@ -324,7 +259,7 @@ class StreamRoot extends Sink {
 			this.buffer = "";
 			try {
 				let html = "";
-				for (const part of expand(this.renderer, buffer, this.replacements)) {
+				for (const part of expand(this.renderer, buffer)) {
 					if (part instanceof Promise) {
 						this.send(html);
 						this.send(part);
@@ -368,44 +303,58 @@ class StreamRoot extends Sink {
 	}
 
 	/**
-	 * Creates a boundary: a part of the document whose contents may be written
-	 * after the document, replacing a placeholder.
+	 * Creates the HTML which stands in for something which is late, and the HTML
+	 * which goes around it when it is written.
 	 */
-	boundary(parent?: Boundary): Boundary {
-		return new Boundary(this, parent, "crank-" + this.boundaries++);
+	placeholder(): Placeholder {
+		const name = "crank-" + this.placeholders++;
+		const placeholder: Placeholder = {
+			isLate: false,
+			isShown: false,
+			fail: (err) => {
+				if (this.error === undefined) {
+					this.error = err;
+				}
+			},
+			start: `<?start name="${name}">`,
+			end: "<?end>",
+			before: {
+				get value() {
+					return placeholder.isShown ? `<template for="${name}">` : "";
+				},
+			},
+			after: {
+				value: "",
+			},
+		};
+		Object.defineProperty(placeholder.after, "value", {
+			get: () => (placeholder.isShown ? this.printEnd(name) : ""),
+		});
+		return placeholder;
 	}
 
-	/**
-	 * Writes a template which replaces the placeholder of a boundary, after
-	 * the document.
-	 */
-	patch(name: string, contents: string): void {
+	printEnd(name: string): string {
+		const nonce =
+			this.nonce === undefined ? "" : ` nonce="${escape(this.nonce)}"`;
 		// The script which defines $crank() is only written once.
-		const patch =
-			`<template for="${name}">${contents}</template>` +
-			`${OPEN_SCRIPT}${this.nonce === undefined ? "" : ` nonce="${escape(this.nonce)}"`}>` +
-			`${this.patched ? "" : PATCH_SCRIPT}$crank("${name}")</script>`;
-		this.patched = true;
-		if (this.patches) {
-			this.patches.push(patch);
-		} else {
-			this.write(patch);
-		}
+		const script = this.hasScript ? "" : PATCH_SCRIPT;
+		this.hasScript = true;
+		return `</template>${OPEN_SCRIPT}${nonce}>${script}$crank("${name}")</script>`;
 	}
 
-	/**
-	 * Writes the contents of the boundaries which were not in place as they are
-	 * ready, and closes the stream.
-	 */
+	/** Closes the stream when no component is going to write anything else. */
 	async end(): Promise<string> {
-		const patches = this.patches!;
-		this.patches = undefined;
-		for (let i = 0; i < patches.length; i++) {
-			this.write(patches[i]);
-		}
-
-		while (this.pending.size) {
-			await Promise.all(this.pending);
+		try {
+			for (let running; (running = getRunning(this.renderer, this)); ) {
+				await running;
+				// What has been diffed is committed.
+				await new Promise((resolve) => setTimeout(resolve));
+			}
+		} catch (err) {
+			// The document is complete without what failed.
+			if (this.error === undefined) {
+				this.error = err;
+			}
 		}
 
 		this.flush();
@@ -429,283 +378,53 @@ class StreamRoot extends Sink {
 	}
 }
 
-// Holds a stream while nothing which is committed should be written.
-const PAUSED: TextNode = {};
-
-/**
- * What a component has written to a stream.
- */
-class StreamOutput implements ComponentOutput<TextNode> {
-	declare root: Sink;
-	declare start: number;
-	constructor(root: Sink) {
-		this.root = root;
-		this.start = root.text.length;
-	}
-
-	get started(): boolean {
-		return this.root.text.length > this.start;
-	}
-
-	pause(): TextNode | undefined {
-		const held = this.root.held;
-		this.root.held = PAUSED;
-		return held;
-	}
-
-	resume(held: TextNode | undefined): void {
-		this.root.held = held;
-	}
-
-	replace(
-		value: Promise<ElementValue<TextNode>> | ElementValue<TextNode>,
-	): void {
-		if (!this.root.held && this.root.truncate(this.start)) {
-			this.root.write(
-				value instanceof Promise
-					? this.root.stream.defer(value.then((value) => join(wrap(value))))
-					: join(wrap(value)),
-			);
-		}
-	}
-}
-
 // This module can end up inlined in a script element, where a "<script"
 // which follows a "<!--" keeps the element from being closed.
 const OPEN_SCRIPT = ["<", "script"].join("");
 
 /**
- * Replaces the placeholder of a boundary with its contents in browsers which
+ * Replaces a placeholder with the contents of its template in browsers which
  * do not support <template for>. These browsers parse the processing
  * instructions which mark the placeholder as comments.
  */
 const PATCH_SCRIPT =
 	"function $crank(n){" +
-	"var t=document.querySelector('template[for=\"'+n+'\"]'),w=document.createTreeWalker(document,128),s,e,d=0;" +
+	"var t=document.querySelector('template[for=\"'+n+'\"]'),w=document.createTreeWalker(document,192),s,e,d=0," +
+	"g=function(c){return c.nodeType===7?'?'+c.target+(c.data?' '+c.data:''):c.nodeType===8?c.data:''};" +
 	"document.currentScript.remove();" +
 	"if(!t)return;" +
-	"while((s=w.nextNode())&&s.data!=='?start name=\"'+n+'\"');" +
+	"while((s=w.nextNode())&&g(s)!=='?start name=\"'+n+'\"');" +
 	"if(!s)return;" +
 	"while(e=s.nextSibling){" +
 	"e.remove();" +
-	"if(e.nodeType===8)" +
-	"if(!e.data.indexOf('?start'))d++;" +
-	"else if(e.data==='?end'&&!d--)break" +
+	"if(!g(e).indexOf('?start'))d++;" +
+	"else if(g(e)==='?end'&&!d--)break" +
 	"}" +
 	"s.replaceWith(t.content);" +
 	"t.remove()" +
 	"}";
-
-/**
- * The placeholder of a boundary: its fallback, between two processing
- * instructions which mark what the contents are going to replace.
- *
- * The fallback is rendered into the placeholder, and the placeholder is also
- * passed to a Raw element as a node, which reads its value when it is
- * committed.
- */
-class Placeholder extends Sink {
-	declare boundary: Boundary;
-	declare written: string | undefined;
-	constructor(boundary: Boundary) {
-		super();
-		this.stream = boundary.stream;
-		this.boundary = boundary;
-		this.written = undefined;
-	}
-
-	get value(): string {
-		if (this.written === undefined) {
-			const boundary = this.boundary;
-			boundary.deferred = true;
-			this.written = boundary.mark(boundary.showing ? this.text : "");
-		}
-
-		return this.written;
-	}
+interface Placeholder {
+	/** Set when the timeout has passed. */
+	isLate: boolean;
+	/** Set when the fallback has been written. */
+	isShown: boolean;
+	/** Makes the render reject once the document is finished. */
+	fail(err: unknown): void;
+	start: string;
+	end: string;
+	/** Nodes which are empty if the placeholder was not written. */
+	before: TextNode;
+	after: TextNode;
 }
 
-/**
- * A part of a document whose contents may be written after the rest of the
- * document. The Suspense component renders its children into a boundary.
- *
- * If the contents are ready when the commit reaches the boundary, they can be
- * written in place. Otherwise the placeholder is written in place, and the
- * contents are written after the document in a template which the browser
- * replaces the placeholder with.
- */
-class Boundary extends Sink {
-	/** The boundary whose contents this boundary is in. */
-	declare parent: Boundary | undefined;
-	declare name: string;
-	declare placeholder: Placeholder;
-	/** Whether the placeholder has the fallback in it. */
-	declare showing: boolean;
-	/** Whether the placeholder has been written. */
-	declare deferred: boolean;
-	/** Whether the contents took longer than the timeout of the fallback. */
-	declare late: boolean;
-	/**
-	 * What is written in place. The boundary is passed to a Raw element as a
-	 * node, which reads its value when it is committed.
-	 */
-	declare value: string;
-	/** Whether the value was written by the placeholder. */
-	declare written: boolean;
-	/**
-	 * Templates for the boundaries in the contents of this one, which cannot
-	 * replace anything until the contents are in the document.
-	 */
-	declare queue: Array<[string, string]> | undefined;
-	declare settle: () => void;
-	constructor(stream: StreamRoot, parent: Boundary | undefined, name: string) {
-		super();
-		this.stream = stream;
-		this.parent = parent;
-		this.name = name;
-		this.placeholder = new Placeholder(this);
-		this.showing = true;
-		this.deferred = false;
-		this.late = false;
-		this.value = "";
-		this.written = false;
-		this.queue = [];
-		const pending = new Promise<void>((resolve) => (this.settle = resolve));
-		stream.pending.add(pending);
-		pending.then(() => stream.pending.delete(pending));
-	}
+const Placeholders = Symbol.for("crank.Placeholders");
 
-	/**
-	 * Creates a boundary for something in the contents of this one.
-	 */
-	boundary(): Boundary {
-		return this.stream.boundary(this);
-	}
-
-	mark(fallback: string): string {
-		return `<?start name="${this.name}">${fallback}<?end>`;
-	}
-
-	/**
-	 * Writes a template for this boundary, or for a boundary in its contents,
-	 * once the contents of the boundaries around it are in the document.
-	 */
-	patch(name: string, contents: string): void {
-		if (this.queue) {
-			this.queue.push([name, contents]);
-		} else if (this.parent) {
-			this.parent.patch(name, contents);
-		} else {
-			this.stream.patch(name, contents);
-		}
-	}
-
-	/**
-	 * Called when the contents have been written to the boundary. They are
-	 * written in place if that is allowed and the placeholder has not been
-	 * written. Otherwise the placeholder is, and the contents are held until
-	 * reveal() is called.
-	 *
-	 * @returns Whether the contents were written in place.
-	 */
-	close(inline: boolean): boolean {
-		if (!this.queue) {
-			return !this.deferred;
-		} else if (inline && !this.deferred) {
-			this.value = this.text;
-			this.finish();
-			return true;
-		}
-
-		this.written = this.deferred;
-		this.value = this.placeholder.value;
-		return false;
-	}
-
-	/**
-	 * Writes the contents which close() held.
-	 */
-	reveal(): void {
-		if (this.queue) {
-			const queue = this.queue;
-			this.queue = undefined;
-			this.patch(this.name, this.text);
-			this.queue = queue;
-			this.finish();
-		}
-	}
-
-	/**
-	 * Called when the fallback of a placeholder which was written without it
-	 * can be shown.
-	 */
-	fallback(): void {
-		this.showing = true;
-		if (this.deferred && this.queue) {
-			const queue = this.queue;
-			this.queue = undefined;
-			this.patch(this.name, this.mark(this.placeholder.text));
-			this.queue = queue;
-		}
-	}
-
-	/**
-	 * Called when the contents have failed to render. If they were late, the
-	 * rest of the document is still written, and the render rejects with the
-	 * error when the stream has closed.
-	 *
-	 * @returns Whether the boundary took the error.
-	 */
-	abort(err: unknown): boolean {
-		if (this.late && this.queue) {
-			if (this.stream.error === undefined) {
-				this.stream.error = err;
-			}
-
-			this.abandon();
-		}
-
-		return this.late;
-	}
-
-	/**
-	 * Called when the contents are never going to be in the document, so that
-	 * the stream does not wait for them.
-	 */
-	abandon(): void {
-		if (this.queue) {
-			// Nothing can replace the placeholders in the contents.
-			this.queue = [];
-			this.finish();
-		}
-	}
-
-	/**
-	 * The contents are in the document, or are never going to be.
-	 */
-	finish(): void {
-		const queue = this.queue!;
-		this.queue = undefined;
-		for (let i = 0; i < queue.length; i++) {
-			this.patch(queue[i][0], queue[i][1]);
-		}
-
-		this.settle();
-	}
-}
-
-const SuspenseBoundaries = Symbol.for("crank.SuspenseBoundaries");
-
-/**
- * Tells Suspense components that there is nothing to show a fallback on: they
- * render into a boundary of the stream, or wait for their children when
- * there is no stream.
- */
-function BoundaryProvider(
+/** Provides the HTML which Suspense components show while they wait. */
+function PlaceholderProvider(
 	this: Context,
-	{stream, children}: {stream?: StreamRoot; children: Children},
+	{stream, children}: {stream: StreamRoot; children: Children},
 ): Children {
-	this.provide(SuspenseBoundaries as any, () => stream && stream.boundary());
+	this.provide(Placeholders as any, () => stream.placeholder());
 	return children;
 }
 
@@ -783,7 +502,7 @@ function print(node: TextNode | string): string {
 	return typeof node === "string"
 		? node
 		: node.children
-			? node.value + join(node.children) + node.close
+			? node.value + join(node.children) + node.closing
 			: node.value || "";
 }
 
@@ -887,7 +606,11 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			root: unknown;
 		}): TextNode {
 			const node = {value: escape(value), raw: value};
-			if (root instanceof Sink && !root.held && !oldNode) {
+			if (
+				root instanceof StreamRoot &&
+				!root.held &&
+				!(oldNode && oldNode.raw === value)
+			) {
 				root.write(node.value);
 			}
 
@@ -901,11 +624,7 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			value: string | TextNode;
 			root: unknown;
 		}): ElementValue<TextNode> {
-			if (
-				root instanceof Sink &&
-				!root.held &&
-				!(value instanceof Boundary && value.written)
-			) {
+			if (root instanceof StreamRoot && !root.held) {
 				root.write(print(value));
 			}
 
@@ -925,18 +644,24 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 			scope: string | undefined;
 			root: unknown;
 		}): void {
-			if (!(root instanceof Sink) || root.held || typeof tag !== "string") {
+			if (!(root instanceof StreamRoot) || typeof tag !== "string") {
 				return;
+			} else if (
+				root.nonce === undefined &&
+				tag === "script" &&
+				typeof props.nonce === "string"
+			) {
+				root.nonce = props.nonce;
 			}
 
-			if (tag === "script" && typeof props.nonce === "string") {
-				const stream = root instanceof Boundary ? root.stream : root;
-				if ((stream as StreamRoot).nonce === undefined) {
-					(stream as StreamRoot).nonce = props.nonce;
-				}
-			}
-
-			if (
+			if (root.held) {
+				return;
+			} else if (node.closing !== undefined) {
+				root.held = node;
+				return;
+			} else if (node.open !== undefined) {
+				return;
+			} else if (
 				tag === "option" &&
 				props.value == null &&
 				scope &&
@@ -946,12 +671,11 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				// until it is arranged.
 				root.held = node;
 				return;
-			} else if (node.open === undefined) {
-				node.open = printOpen(tag, props, scope, []);
-				node.props = props;
-				root.write(node.open);
 			}
 
+			node.open = printOpen(tag, props, scope, []);
+			node.props = props;
+			root.write(node.open);
 			if (!voidTags.has(tag) && hasOwnContents(tag, props, scope)) {
 				root.held = node;
 			}
@@ -992,19 +716,23 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				node.props === props
 					? node.open!
 					: printOpen(tag, props, scope, children);
-			let result: string;
-			node.children = undefined;
+			const isHeld = root instanceof StreamRoot && root.held === node;
+			// What has been written of the element if it is held.
+			const written =
+				isHeld && node.closing === undefined ? node.open || "" : "";
+			const isClosing =
+				root instanceof StreamRoot && !root.held && node.closing === undefined;
 			if (voidTags.has(tag)) {
-				result = open;
-			} else if (
-				!(root instanceof Sink) &&
-				!hasOwnContents(tag, props, scope)
-			) {
-				result = open;
+				node.value = open;
+				node.closing = "";
+			} else if (!hasOwnContents(tag, props, scope)) {
+				node.value = open;
 				node.children = children;
-				node.close = `</${tag}>`;
+				node.closing = `</${tag}>`;
+				if (isClosing) {
+					(root as StreamRoot).write(node.closing);
+				}
 			} else {
-				const close = `</${tag}>`;
 				const html = printInnerHTML(props);
 				let contents =
 					html !== undefined
@@ -1024,26 +752,15 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 					}
 				}
 
-				result = `${open}${contents}${close}`;
-				if (root instanceof Sink) {
-					if (root.held === node) {
-						root.held = undefined;
-						if (!node.value) {
-							root.write(
-								node.open === undefined ? result : `${contents}${close}`,
-							);
-						}
-					} else if (!root.held && !node.value) {
-						root.write(close);
-					}
-				}
+				node.value = `${open}${contents}</${tag}>`;
+				node.children = undefined;
+				node.closing = "";
 			}
 
-			node.value = result;
-		},
-
-		output(root: unknown): StreamOutput | undefined {
-			return root instanceof Sink ? new StreamOutput(root) : undefined;
+			if (isHeld) {
+				(root as StreamRoot).held = undefined;
+				(root as StreamRoot).write(print(node).slice(written.length));
+			}
 		},
 	};
 
@@ -1097,10 +814,6 @@ function isValidElementName(name: string): boolean {
 	);
 }
 
-function printPlaceholder(renderer: HTMLRenderer, id: string): string {
-	return `<!--crank-element:${states.get(renderer)!.nonce}:${id}-->`;
-}
-
 function then<T, U>(
 	value: Promise<T> | T,
 	fn: (value: T) => Promise<U> | U,
@@ -1114,10 +827,9 @@ function then<T, U>(
 function expand(
 	renderer: HTMLRenderer,
 	html: string,
-	pending?: Map<string, Promise<string>>,
 ): Array<Promise<string> | string> {
 	const {registry, placeholders, pattern} = states.get(renderer)!;
-	if (!registry.size && !(pending && pending.size)) {
+	if (!registry.size) {
 		return [html];
 	}
 
@@ -1127,10 +839,8 @@ function expand(
 		parts.push(html.slice(last, match.index));
 		last = match.index + match[0].length;
 		const placeholder = placeholders.get(match[1]);
-		const part = placeholder
-			? renderContents(renderer, placeholder)
-			: pending && pending.get(match[1]);
-		if (part !== undefined) {
+		if (placeholder) {
+			const part = renderContents(renderer, placeholder);
 			if (part instanceof Promise) {
 				// Whoever reads the parts may fail before it gets to this one.
 				part.catch(() => {});
@@ -1205,6 +915,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		const placeholders = new Map<string, ContentsPlaceholder>();
 		const nonce = Math.random().toString(36).slice(2);
 		const ids = new WeakMap<TextNode, string>();
+		const nodes = new WeakMap<TextNode, TextNode>();
 		let nextId = 0;
 		let removed: Array<string> = [];
 
@@ -1226,15 +937,16 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 			node: TextNode,
 			definition: Definition,
 			props: Record<string, any>,
-		): string {
+		): TextNode {
 			let id = ids.get(node);
 			if (id === undefined) {
 				id = String(nextId++);
 				ids.set(node, id);
+				nodes.set(node, {value: `<!--crank-element:${nonce}:${id}-->`});
 			}
 
 			placeholders.set(id, {definition, props});
-			return `<!--crank-element:${nonce}:${id}-->`;
+			return nodes.get(node)!;
 		}
 
 		super({
@@ -1252,11 +964,10 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 					return;
 				} else if (isLight(definition)) {
 					// Its children are not printed, so nothing in them is written.
-					(root as unknown as Sink).held = node;
+					(root as unknown as StreamRoot).held = node;
 				} else {
-					(root as unknown as Sink).write(
-						createPlaceholder(node, definition, props),
-					);
+					const placeholder = createPlaceholder(node, definition, props);
+					(root as unknown as StreamRoot).write(placeholder.value!);
 				}
 			},
 			arrange(data) {
@@ -1280,7 +991,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 					...data,
 					props: omitInnerHTML(props),
 					children: [
-						{value: createPlaceholder(node, definition, props)},
+						createPlaceholder(node, definition, props),
 						...(isLight(definition) ? [] : children),
 					],
 				});
@@ -1288,9 +999,9 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 			remove(data) {
 				const id = ids.get(data.node);
 				const root: unknown = data.root;
-				if (id !== undefined && root instanceof Sink) {
-					// A fallback can be unmounted before its HTML is sent.
-					root.stream.finished.then(() => placeholders.delete(id));
+				if (id !== undefined && root instanceof StreamRoot) {
+					// It can be unmounted before its HTML is sent.
+					root.finished.then(() => placeholders.delete(id));
 				} else if (id !== undefined) {
 					// A render without a root removes its nodes before its HTML is
 					// expanded, so the placeholders have to outlive them.
@@ -1374,14 +1085,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 	): Promise<string> | string {
 		const writer = getWriter(root);
 		if (writer === undefined) {
-			const html = super.render(
-				// Rendering nothing unmounts the tree of a root.
-				children == null
-					? children
-					: createElement(BoundaryProvider, null, children),
-				root,
-				bridge,
-			);
+			const html = super.render(children, root, bridge);
 			return then(html, (html) => {
 				const parts = expand(this, html);
 				return parts.some((part) => part instanceof Promise)
@@ -1394,7 +1098,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		return new Promise<string>((resolve) =>
 			resolve(
 				super.render(
-					createElement(BoundaryProvider, {stream}, children),
+					createElement(PlaceholderProvider, {stream}, children),
 					stream,
 					bridge,
 				),

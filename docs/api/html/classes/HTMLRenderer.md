@@ -169,14 +169,14 @@ The response is ended when the render finishes, and destroyed if the render fail
 - The promise returned by `render()` still resolves to the complete HTML string.
 - The stream is closed when the render finishes, and the tree is unmounted, as it is for a render without a root: a stream cannot be rendered into a second time. If the render fails, the stream is aborted and the promise rejects. HTML which has already been sent cannot be taken back, so a response which fails partway is a truncated document.
 - Content is written in document order. A slow component holds back everything after it, even if later components have finished.
-- Updates to a component whose HTML has already been sent are ignored, such as a refresh from a timer or a later `yield` of an async generator component. A `schedule()` callback which refreshes its component replaces the first output only if none of it has been sent, so a component which [renders twice](/guides/crank-style-guide) should not have async children inside its first output.
+- What has been written cannot change. What a component renders later is [written after it](#components-which-render-again).
 - The contents of `<style>` and `<script>` elements, and of elements with an `innerHTML` prop, are written together with the closing tag.
 - Writes are not held back for a slow consumer.
 - Browsers may wait for a minimum amount of the response before they start parsing it. WebKit on Linux did not begin to parse a page whose first chunk was under a hundred bytes until the response had finished, and did once the chunk was a couple of kilobytes. A real document head is usually large enough.
 
 #### Suspense
 
-A slow component holds back everything after it, unless it is inside a [Suspense](/api/async/components/Suspense) component. When the children of a `Suspense` component take longer than its timeout, the fallback is written in their place and the rest of the document carries on. The children are written after the document when they are ready, and the browser puts them where the fallback was.
+A slow component holds back everything after it, unless it is inside a [Suspense](/api/async/components/Suspense) component. When the children of a `Suspense` component take longer than its timeout, the fallback is written in their place and the rest of the document carries on. The children are written when they are ready, after whatever has been written by then, and the browser puts them where the fallback was.
 
 ```tsx
 <body>
@@ -203,19 +203,38 @@ If `Posts` is slow, this is what is sent, with the last line arriving when `Post
 - If the children are ready within the timeout, they are written in place and there is no fallback or template.
 - If the children fail after the fallback has been written, the document is finished without them and the stream is closed normally, and the promise returned by `render()` rejects with the error. When the document is hydrated, the browser renders the children and replaces the fallback, with a hydration warning because they do not match it.
 - The promise resolves to everything which was written, including the templates.
-- A render to a string rather than a stream has nothing which could replace a fallback later, so it waits for the children of every `Suspense` component.
+- A render to a string rather than a stream has nothing which could replace a fallback later, so slow children are left out and the fallback is what is in the string. Leave out `Suspense`, or raise its `timeout`, to wait for them.
 
 #### SuspenseList
 
-The `Suspense` components of a [SuspenseList](/api/async/components/SuspenseList) are revealed in the order the list asks for, as they are in the browser. Each one writes a placeholder, and the templates which replace the placeholders are written in the reveal order:
+A [SuspenseList](/api/async/components/SuspenseList) does not coordinate its `Suspense` components in a stream: the children of each one are sent when they are ready. There are simpler ways to get an order:
 
-- `revealOrder="forwards"` (the default): the children of a component are not sent until the children of every component before it have been. While they are ready in order, they are written in place, with no placeholder.
-- `revealOrder="backwards"`: the same, from the last component to the first.
-- `revealOrder="together"`: all of the children are sent together, when the last are ready.
-- `tail="collapsed"` (the default): only the component which is going to be revealed next has its fallback. When it is revealed, the fallback of the next one is sent, as a template which fills its placeholder.
-- `tail="hidden"`, and `revealOrder="together"`: the placeholders are empty.
-- A component whose children fail is skipped, and the ones after it are still revealed.
-- Hydrate the document after it has loaded, which is when a `type="module"` script runs. See the [hydration guide](/guides/hydration).
+- To reveal things from top to bottom, leave out `Suspense`. That is the order in which a document is written.
+- To reveal things together, put one `Suspense` component around all of them.
+- To keep the page from moving when something is revealed, give fallbacks the size of what they stand in for.
+
+#### Components which render again
+
+A stream can only be added to. When a component renders again after it has been written, its elements are written again, after whatever has been written by then. Use [`<Copy />`](/api/core/components/Copy) for the parts which should not be. This is true for refreshes, for `schedule()` callbacks which refresh their component, and for each `yield` of an async generator component. The stream stays open until async generator components have nothing left to render, so one which never stops, like a clock, keeps the stream open.
+
+`Suspense` is written with this, and other components can do the same. This one writes its own placeholder, and then the template which replaces it, for browsers which support `<template for>`:
+
+```tsx
+async function* Later({name, fallback, children}) {
+  for await ({name, fallback, children} of this) {
+    yield (
+      <>
+        <Raw value={`<?start name="${name}">`} />
+        {fallback}
+        <Raw value="<?end>" />
+      </>
+    );
+    yield <template for={name}>{children}</template>;
+  }
+}
+```
+
+A component which renders twice to [extract styles](/guides/crank-style-guide) from its own HTML would be written twice, so render these pages to a string.
 
 ### Express.js integration
 

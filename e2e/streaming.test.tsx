@@ -6,7 +6,7 @@ import type {Browser} from "playwright";
 
 import {createElement, Raw} from "../src/crank.js";
 import type {Children} from "../src/crank.js";
-import {Suspense, SuspenseList} from "../src/async.js";
+import {Suspense} from "../src/async.js";
 import {HTMLRenderer} from "../src/html.js";
 import {CrankHTMLElement} from "../src/wc.js";
 import {App} from "./app.js";
@@ -132,8 +132,9 @@ async function Named({name}: {name: string}): Promise<Children> {
 	return <b>{name}</b>;
 }
 
-// A page with a list of Suspense components, which are revealed in order.
-function ListPage(): Children {
+// A page whose footer is still open when the children of the Suspense
+// components are ready.
+function OpenPage(): Children {
 	return (
 		<html>
 			<head>
@@ -141,18 +142,18 @@ function ListPage(): Children {
 				<title>Streaming</title>
 			</head>
 			<body>
-				<SuspenseList>
+				<main>
 					<Suspense fallback="(a)" timeout={0}>
 						<Named name="A" />
 					</Suspense>
 					<Suspense fallback="(b)" timeout={0}>
 						<Named name="B" />
 					</Suspense>
-					<Suspense fallback="(c)" timeout={0}>
-						<Named name="C" />
-					</Suspense>
-				</SuspenseList>
-				<footer>Footer</footer>
+				</main>
+				<footer>
+					Footer
+					<Named name="C" />
+				</footer>
 			</body>
 		</html>
 	);
@@ -232,8 +233,8 @@ beforeAll(async () => {
 						<ElementPage />
 					) : pathname === "/script" ? (
 						<ScriptPage />
-					) : pathname === "/list" ? (
-						<ListPage />
+					) : pathname === "/open" ? (
+						<OpenPage />
 					) : pathname === "/failed" ? (
 						<HydratedPage fail={true} />
 					) : (
@@ -383,35 +384,34 @@ test("the browser renders a Suspense component whose children failed on the serv
 	}
 });
 
-test("the browser reveals the Suspense components of a list in order", async () => {
+test("the browser reveals children before the rest of the document has arrived", async () => {
 	const page = await browser.newPage();
 	const text = () => page.evaluate(() => document.body.textContent);
 	try {
-		await page.goto(server.url.href + "list", {waitUntil: "commit"});
-		// Only the fallback of the first component is shown.
+		await page.goto(server.url.href + "open", {waitUntil: "commit"});
 		await page.waitForSelector("footer");
-		expect(await text()).toBe("(a)Footer");
+		expect(await text()).toBe("(a)(b)Footer");
 
-		// The second component waits for the first.
-		releases.B();
-		await new Promise((resolve) => setTimeout(resolve, 100));
-		expect(await text()).toBe("(a)Footer");
+		// The templates are written in the footer, which is still open.
+		for (const [name, expected] of [
+			["B", "(a)BFooter"],
+			["A", "ABFooter"],
+		]) {
+			releases[name]();
+			// This polls on a timer, because waiting on animation frames timed out
+			// in WebKit while the page was still loading.
+			await page.waitForFunction(
+				(expected) => document.body.textContent === expected,
+				expected,
+				{polling: 50},
+			);
+		}
 
-		// Both are revealed, and the fallback of the third is shown.
-		releases.A();
-		// This polls on a timer, because waiting on animation frames timed out
-		// in WebKit while the page was still loading.
-		await page.waitForFunction(
-			() => document.body.textContent === "AB(c)Footer",
-			undefined,
-			{polling: 50},
-		);
 		expect(await page.evaluate(() => document.readyState)).toBe("loading");
-
 		releases.C();
 		await page.waitForLoadState("load");
 		expect(await page.evaluate(() => document.body.innerHTML)).toBe(
-			"<b>A</b><b>B</b><b>C</b><footer>Footer</footer>",
+			"<main><b>A</b><b>B</b></main><footer>Footer<b>C</b></footer>",
 		);
 	} finally {
 		await page.close();
