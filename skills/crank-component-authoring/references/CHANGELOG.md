@@ -334,7 +334,7 @@
 ## [0.7.9] - 2026-03-31
 ### Performance
 - **Make User Timing API profiling opt-in via `setProfiling()`**
-  `performance.streamFallback()`/`measure()`/`clearMarks()` were called unconditionally on
+  `performance.mark()`/`measure()`/`clearMarks()` were called unconditionally on
   every component render, adding 50–68% overhead in benchmarks. Profiling is now
   off by default. Enable with `setProfiling(true)` from `@b9g/crank` when needed.
 
@@ -355,7 +355,7 @@
 ### New Features
 - **User Timing API instrumentation**
   Component render times now appear in the browser DevTools Performance panel via
-  `performance.streamFallback()`/`performance.measure()`. Instruments component execution
+  `performance.mark()`/`performance.measure()`. Instruments component execution
   and render phases (diff/commit) with no configuration needed.
 
 ### Bug Fixes
