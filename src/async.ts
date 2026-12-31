@@ -1,6 +1,6 @@
 import type {Children, Component, Context} from "./crank.js";
 import {createElement} from "./crank.js";
-import {Placeholder} from "./html.js";
+import {mark} from "./html.js";
 
 /**
  * Creates a lazy-loaded component from an initializer function.
@@ -104,7 +104,6 @@ export async function* Suspense(
 	}: {children: Children; fallback: Children; timeout?: number},
 ): AsyncGenerator<Children> {
 	const controller = this.consume(SuspenseListController);
-	const mark = this.consume(Placeholder);
 	this.provide(SuspenseListController, undefined);
 	for await ({children, fallback, timeout} of this) {
 		if (timeout == null) {
@@ -122,13 +121,12 @@ export async function* Suspense(
 			continue;
 		}
 
-		if (mark) {
-			// The fallback cannot be removed from a stream, so it is marked for the
-			// browser to replace.
-			[fallback, children] = mark(fallback, children);
+		const marked = mark(this, fallback, children);
+		if (marked) {
+			[fallback, children] = marked;
 		}
 
-		if (mark || !controller) {
+		if (marked || !controller) {
 			yield createElement(SuspenseFallback, {
 				timeout: timeout!,
 				children: fallback,

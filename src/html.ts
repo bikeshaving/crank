@@ -454,7 +454,7 @@ class StreamRoot {
 		}
 	}
 
-	/** See Placeholder. */
+	/** See the mark() function. */
 	mark(fallback: Children, children: Children): [Children, Children] {
 		const name = "crank-" + this.placeholders++;
 		const state = {isLate: false, isShown: false, isWritten: false};
@@ -588,32 +588,32 @@ const PATCH_SCRIPT =
 	"s.replaceWith(...(t.content||t).childNodes);" +
 	"t.remove()" +
 	"}";
-/**
- * The key of a provision which the HTML renderer adds when it renders to a
- * stream. What has been sent cannot be removed, so a component which shows a
- * fallback before its children passes both to the function which is provided,
- * and renders what it returns instead. The browser replaces the fallback when
- * the children arrive.
- */
-export const Placeholder = Symbol.for("crank.Placeholder");
+// This is only used by StreamProvider and mark().
+const Stream = Symbol.for("crank.Stream") as any;
 
-declare global {
-	namespace Crank {
-		interface ProvisionMap {
-			[Placeholder]:
-				| ((fallback: Children, children: Children) => [Children, Children])
-				| undefined;
-		}
-	}
+/**
+ * Marks a fallback and the children which replace it, for components which
+ * show a fallback first. What has been sent to a stream cannot be removed, so
+ * the browser replaces the fallback when the children arrive.
+ *
+ * @param ctx - The context of the component.
+ * @returns The fallback and the children to render instead, or undefined if
+ * the component is not being rendered to a stream.
+ */
+export function mark(
+	ctx: Context,
+	fallback: Children,
+	children: Children,
+): [Children, Children] | undefined {
+	const stream: StreamRoot | undefined = ctx.consume(Stream);
+	return stream && stream.mark(fallback, children);
 }
 
-function PlaceholderProvider(
+function StreamProvider(
 	this: Context,
 	{stream, children}: {stream: StreamRoot; children: Children},
 ): Children {
-	this.provide(Placeholder, (fallback, children) =>
-		stream.mark(fallback, children),
-	);
+	this.provide(Stream, stream);
 	return children;
 }
 
@@ -1397,7 +1397,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		return new Promise<string>((resolve) =>
 			resolve(
 				super.render(
-					createElement(PlaceholderProvider, {stream}, children),
+					createElement(StreamProvider, {stream}, children),
 					stream,
 					bridge,
 				),
