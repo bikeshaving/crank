@@ -8,9 +8,10 @@
     also removes a per-`createElement` normalization loop from the hot path.
   - Removed `Context.flush()` (renamed to `Context.after()` in 0.7) and the
     deprecated `Context.value` getter.
-- **`schedule()` callbacks run before the elements on the page are updated** (#298)
+- **`schedule()` callbacks run before the elements of the component are updated** (#298)
   When a component updates, elements which stay still have their old props and
-  children in the callback. Use `after()` to read the updated DOM.
+  children in the callback, and props which are set in it can be overwritten.
+  Use `after()` to read or change the updated DOM.
 - **Custom renderers receive the props of elements as they are**
   The `props` and `oldProps` of the adapter methods used to be a copy without
   `children`, `key`, `ref`, `copy` and `hydrate`. Skip these if you loop over

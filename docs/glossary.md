@@ -156,7 +156,7 @@ this.refresh(() => count++); // update state then re-render
 ```
 
 ### schedule(callback)
-Runs after nodes are created but before insertion into DOM:
+Runs after nodes are created but before insertion into DOM, and before the nodes which the component already has are updated:
 
 ```jsx
 this.schedule(() => {

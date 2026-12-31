@@ -75,7 +75,7 @@ renderer.render(<App />, document.body);
 
 ## DOM Lifecycle Methods
 
-The generator regions cover most lifecycle needs. But sometimes you need precise timing around DOM operations — knowing when nodes are created, when they\u2019re inserted, and when they\u2019re removed.
+The generator regions cover most lifecycle needs. But sometimes you need precise timing around DOM operations — knowing when nodes are created, when they’re inserted, and when they’re removed.
 
 ### ref: Capture a Host Element
 
@@ -101,7 +101,7 @@ function MyInput({ref, class: cls, ...props}) {
 
 ### schedule(): Before Insertion
 
-`schedule(callback)` runs after DOM nodes are created but **before they\u2019re inserted into the document**. The callback receives the element value. Use it to set up properties before the user sees the element, or to trigger an immediate re-render:
+`schedule(callback)` runs after DOM nodes are created but **before they’re inserted into the document**. The callback receives the element value. Use it to set up properties before the user sees the element, or to trigger an immediate re-render:
 
 ```jsx
 function *FadeIn() {
@@ -116,7 +116,20 @@ function *FadeIn() {
 }
 ```
 
-When a component updates, the callback runs before any element which is already on the page is changed. New elements have been created, but elements which stay still have their old props and children. Use `after()` to read the updated DOM.
+When a component updates, the callback runs before the elements of the component are changed. New elements have been created, but elements which stay still have their old props and children. Parents and earlier siblings might have been updated already. This is the time to read what the update is about to change, like a scroll position:
+
+```jsx
+function *Feed({posts}) {
+  let scrollTop = 0;
+  for ({posts} of this) {
+    this.schedule((el) => (scrollTop = el.scrollTop));
+    this.after((el) => (el.scrollTop = scrollTop));
+    yield <div class="feed">{posts.map((post) => <Post key={post.id} post={post} />)}</div>;
+  }
+}
+```
+
+Use `after()` to read or change the updated DOM. Props which are set on an element in `schedule()` can be overwritten by the update.
 
 #### Async callbacks
 
@@ -185,7 +198,7 @@ For cleanup that lives inside the component, code after the `for...of` loop is u
 
 For any given render:
 1. `ref` callbacks fire (host nodes created, children arranged, not yet inserted)
-2. `schedule()` callbacks run (new nodes exist but are not inserted, and nodes which are already on the page have not changed)
+2. `schedule()` callbacks run (new nodes exist but are not inserted, and the nodes which the component already has on the page have not changed)
 3. Host nodes are inserted into the document
 4. `after()` callbacks run (nodes live in DOM)
 5. `cleanup()` callbacks run on unmount
