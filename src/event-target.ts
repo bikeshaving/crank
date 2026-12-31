@@ -303,11 +303,11 @@ CustomEventTarget.findDelegates = _findDelegates;
 export function addEventTargetDelegates<T extends CustomEventTarget>(
 	target: T,
 	delegates: Array<unknown>,
-	include: (target1: T) => boolean = (target1) => target === target1,
+	include?: (target1: T) => boolean,
 ): void {
 	for (
 		let target1: T | null = target;
-		target1 && include(target1);
+		target1 && (include ? include(target1) : target1 === target);
 		target1 = target1[_parent]
 	) {
 		if (!target1[_delegates]) {
@@ -335,11 +335,11 @@ export function addEventTargetDelegates<T extends CustomEventTarget>(
 export function removeEventTargetDelegates<T extends CustomEventTarget>(
 	target: T,
 	delegates: Array<unknown>,
-	include: (target1: T) => boolean = (target1) => target === target1,
+	include?: (target1: T) => boolean,
 ): void {
 	for (
 		let target1: T | null = target;
-		target1 && include(target1);
+		target1 && (include ? include(target1) : target1 === target);
 		target1 = target1[_parent]
 	) {
 		if (!target1[_delegates]) {
