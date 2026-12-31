@@ -213,6 +213,11 @@
 
 - **Unsetting `currentTime`** (#409)
   Playback stays where it is, where it went back to `0`.
+- **A component which throws while an earlier async run is pending can render
+  again**
+  If the run which was enqueued threw before returning a promise, every later
+  update waited forever.
+
 ### Bug Fixes
 - **Errors in abandoned siblings no longer go unhandled** (#402)
   When a component threw while an async sibling was still pending, and the
