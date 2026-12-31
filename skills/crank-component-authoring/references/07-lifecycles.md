@@ -116,6 +116,27 @@ function *FadeIn() {
 }
 ```
 
+When a component updates, the callback runs before any element which is already on the page is changed. New elements have been created, but elements which stay still have their old props and children. Use `after()` to read the updated DOM.
+
+#### Async callbacks
+
+If a callback returns a promise, the component waits for it. A component which is mounting is not shown until the promise settles, and a component which is updating stays as it was. This can be used to load an image before it replaces another one:
+
+```jsx
+function *Photo({src}) {
+  for ({src} of this) {
+    this.schedule((img) => img.decode());
+    yield <img key={src} src={src} />;
+  }
+}
+```
+
+The `key` makes sure that every `src` gets its own element. Without it, the callback would be passed the element which is already on the page, with the old `src`.
+
+- Siblings and parents do not wait. The promise returned from `renderer.render()` does.
+- Updates which happen while a component is waiting are shown together, once the callbacks of the latest one have settled too.
+- If the promise rejects, the component stays as it was until its next update.
+
 ### after(): After Insertion
 
 `after(callback)` runs after the element is inserted and live in the DOM. The callback receives the element value. Use it for focus, measurement, or animations that require the element to be visible:
@@ -164,7 +185,7 @@ For cleanup that lives inside the component, code after the `for...of` loop is u
 
 For any given render:
 1. `ref` callbacks fire (host nodes created, children arranged, not yet inserted)
-2. `schedule()` callbacks run (same timing — nodes exist, not inserted)
+2. `schedule()` callbacks run (new nodes exist but are not inserted, and nodes which are already on the page have not changed)
 3. Host nodes are inserted into the document
 4. `after()` callbacks run (nodes live in DOM)
 5. `cleanup()` callbacks run on unmount

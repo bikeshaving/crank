@@ -1505,7 +1505,7 @@ function diffChildren<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	newChildren: Children,
 ): Promise<undefined> | undefined {
 	const old = parent.children;
-	const isInitial = !old;
+	const isInitial = !old && !getFlag(parent, DidCommit);
 	// No component runs while children are matched, so nothing sees the chain
 	// before it is complete.
 	let isChanged: boolean;
@@ -1629,6 +1629,9 @@ function matchOnlyChild<TNode, TScope>(
 		}
 	} else {
 		parent.children = ret;
+		if (getFlag(parent, DidCommit)) {
+			ret!.mask = -2;
+		}
 	}
 
 	return true;
@@ -1650,7 +1653,7 @@ function matchChildren<TNode, TScope>(
 	// The bits of the new version and the ones above it.
 	const bits = parent.versions
 		? -1 << Math.min(parent.versions.length, 31)
-		: parent.children
+		: parent.children || getFlag(parent, DidCommit)
 			? -2
 			: -1;
 	let isChanged = false;
@@ -2751,6 +2754,17 @@ function contextContains(parent: ContextState, child: ContextState): boolean {
 // When rendering is done without a root, we use this special anonymous root to
 // make sure after callbacks are still called.
 const ANONYMOUS_ROOT: any = {};
+/** Checks whether a component or one of its parents is not shown yet. */
+function isWaiting(ctx: ContextState): boolean {
+	for (let ctx1: ContextState | undefined = ctx; ctx1; ctx1 = ctx1.parent) {
+		if (ctx1.schedule || getFlag(ctx1.ret, IsScheduling)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 function flush<TRoot>(
 	adapter: RenderAdapter<unknown, unknown, TRoot>,
 	root: TRoot | undefined,
@@ -2775,10 +2789,7 @@ function flush<TRoot>(
 	if (afterMap) {
 		const afterMap1 = new Map<ContextState, Set<ValueCallback>>();
 		for (const [ctx, callbacks] of afterMap) {
-			if (
-				getFlag(ctx.ret, IsScheduling) ||
-				(initiator && !contextContains(initiator, ctx))
-			) {
+			if (isWaiting(ctx) || (initiator && !contextContains(initiator, ctx))) {
 				// copy over callbacks to the new map (defer them)
 				afterMap.delete(ctx);
 				afterMap1.set(ctx, callbacks);
@@ -3198,13 +3209,20 @@ export class Context<
 			}
 		}
 
-		if (getFlag(ctx.ret, IsScheduling)) {
+		if (ctx.schedule || getFlag(ctx.ret, IsScheduling)) {
 			setFlag(ctx, IsSchedulingRefresh);
 		}
 
 		const commitLabel = "commit (" + getTagName(ctx.ret.el.tag) + ")";
 		let diff: Promise<undefined> | undefined;
 		const schedulePromises: Array<PromiseLike<unknown>> = [];
+		// If a parent is waiting to show an update which changed this component,
+		// they are committed together.
+		const isChanged = getFlag(ctx.ret, NeedsCommit);
+		const commit = (old?: ArrangedNodes<unknown>) =>
+			isChanged && ctx.parent && isWaiting(ctx.parent)
+				? getValue(ctx.ret)
+				: commitComponent(ctx, schedulePromises, undefined, old);
 		try {
 			setFlag(ctx, IsRefreshing);
 			if (ctx.inflight) {
@@ -3225,7 +3243,7 @@ export class Context<
 				return diff
 					.then(() => {
 						markStart(commitLabel);
-						const value = commitComponent(ctx, schedulePromises);
+						const value = commit();
 						measureMark(commitLabel);
 						return ctx.adapter.read(value);
 					})
@@ -3264,9 +3282,7 @@ export class Context<
 			}
 
 			markStart(commitLabel);
-			const result = ctx.adapter.read(
-				commitComponent(ctx, schedulePromises, undefined, old),
-			);
+			const result = ctx.adapter.read(commit(old));
 			measureMark(commitLabel);
 			if (schedulePromises.length) {
 				return Promise.all(schedulePromises).then(() => {
@@ -3450,7 +3466,7 @@ function diffComponent<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 				`Component <${getTagName(ctx.ret.el.tag)}> is already executing`,
 			);
 			return;
-		} else if (ctx.schedule) {
+		} else if (ctx.schedule && getFlag(ret, IsScheduling)) {
 			return ctx.schedule.promise.then(() => {
 				return diffComponent(adapter, root, host, parent, scope, ret);
 			});
@@ -4072,18 +4088,201 @@ async function pullComponent<TNode, TResult>(
 	}
 }
 
+/**
+ * Creates the nodes of the children which are new, without changing the ones
+ * which are shown.
+ *
+ * @returns The nodes which will be shown when the children are committed.
+ */
+function prepareChildren<TNode, TScope, TRoot extends TNode | undefined>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, any>,
+	host: Retainer<TNode, TScope>,
+	ctx: ContextState<TNode, TScope, TRoot, any> | undefined,
+	scope: TScope | undefined,
+	root: TRoot | undefined,
+	parent: Retainer<TNode, TScope>,
+	schedulePromises: Array<PromiseLike<unknown>>,
+): Array<TNode> {
+	const values: Array<TNode> = [];
+	// The last version which has settled is the one which will be shown.
+	let i = parent.versions ? parent.versions.length - 1 : 0;
+	while (i > 0 && !parent.versions![i].settled) {
+		i--;
+	}
+
+	for (let child = parent.children; child; child = child.fallback) {
+		if (!((child.mask >> i) & 1)) {
+			continue;
+		}
+
+		const {tag, props} = child.el;
+		let value: ElementValue<TNode>;
+		if (!getFlag(child, DidCommit)) {
+			value = commit(
+				adapter,
+				host,
+				child,
+				ctx,
+				scope,
+				root,
+				schedulePromises,
+				undefined,
+			);
+		} else if (!getFlag(child, NeedsCommit)) {
+			value = getValue(child, true);
+		} else if (typeof tag === "function") {
+			value = prepareComponent(child.ctx!, schedulePromises);
+		} else if (tag === Fragment) {
+			value = prepareChildren(
+				adapter,
+				host,
+				ctx,
+				scope,
+				root,
+				child,
+				schedulePromises,
+			);
+		} else {
+			if (tag !== Text && tag !== Raw && typeof props.copy !== "string") {
+				prepareChildren(
+					adapter,
+					child,
+					ctx,
+					child.scope,
+					tag === Portal ? (child.value as TRoot) : root,
+					child,
+					schedulePromises,
+				);
+			}
+
+			value = getValue(child, true);
+		}
+
+		if (Array.isArray(value)) {
+			for (let j = 0; j < value.length; j++) {
+				values.push(value[j]);
+			}
+		} else if (value) {
+			values.push(value);
+		}
+	}
+
+	return values;
+}
+
+/**
+ * Calls the schedule callbacks of a component which is shown, before its nodes
+ * are changed. If a callback is async, the component stays as it is until all
+ * of the callbacks have settled.
+ */
+function prepareComponent<TNode>(
+	ctx: ContextState<TNode>,
+	schedulePromises: Array<PromiseLike<unknown>>,
+): Array<TNode> {
+	if (ctx.schedule) {
+		return getChildValues(ctx.ret);
+	}
+
+	const prepare = () =>
+		prepareChildren(
+			ctx.adapter,
+			ctx.host,
+			ctx,
+			ctx.scope,
+			ctx.root,
+			ctx.ret,
+			schedulePromises,
+		);
+	let values = prepare();
+	const promises: Array<PromiseLike<unknown>> = [];
+	// The callbacks can refresh the component, which can add more callbacks.
+	for (
+		let callbacks = scheduleMap.get(ctx);
+		callbacks;
+		callbacks = scheduleMap.get(ctx)
+	) {
+		scheduleMap.delete(ctx);
+		setFlag(ctx.ret, IsScheduling);
+		try {
+			const result = ctx.adapter.read(unwrap(values));
+			for (const callback of callbacks) {
+				const promise = callback(result);
+				if (isPromiseLike(promise)) {
+					promises.push(promise);
+				}
+			}
+		} finally {
+			setFlag(ctx.ret, IsScheduling, false);
+			// The host might have been arranged without this component.
+			setFlag(ctx.host, NeedsArrange);
+		}
+
+		values = prepare();
+	}
+
+	if (promises.length) {
+		let onAbort!: () => void;
+		const promise = safeRace([
+			Promise.all(promises).then(() => {}),
+			new Promise<void>((resolve) => (onAbort = resolve)),
+		])
+			.finally(() => {
+				ctx.schedule = undefined;
+			})
+			.then(() => {
+				// If a parent is waiting too, this is committed with it.
+				if (
+					!getFlag(ctx.ret, IsUnmounted) &&
+					!(ctx.parent && isWaiting(ctx.parent))
+				) {
+					const schedulePromises1: Array<PromiseLike<unknown>> = [];
+					// The component might be updating again, but it is shown now.
+					setFlag(ctx, IsUpdating, false);
+					commitComponent(ctx, schedulePromises1);
+					return Promise.all(schedulePromises1);
+				}
+			});
+		ctx.schedule = {promise, onAbort, onShow: undefined};
+		schedulePromises.push(promise);
+		return getChildValues(ctx.ret);
+	}
+
+	return values;
+}
+
 function commitComponent<TNode>(
 	ctx: ContextState<TNode>,
 	schedulePromises: Array<PromiseLike<unknown>>,
 	hydrationNodes?: Array<TNode> | undefined,
 	old?: ArrangedNodes<TNode> | undefined,
+	isMounting = !getFlag(ctx.ret, DidCommit),
 ): ElementValue<TNode> {
 	if (ctx.schedule) {
-		ctx.schedule.promise.then(() => {
-			commitComponent(ctx, []);
-			propagateComponent(ctx);
-		});
+		if (getFlag(ctx.ret, IsScheduling)) {
+			ctx.schedule.promise.then(() => {
+				// The component is shown with its latest children, so callbacks which
+				// were added while it was mounting are not waited for.
+				commitComponent(ctx, [], undefined, undefined, true);
+				propagateComponent(ctx);
+			});
+		} else if (!getFlag(ctx, IsRefreshing)) {
+			// A refresh() does not wait, because callbacks can wait for it.
+			schedulePromises.push(ctx.schedule.promise);
+		}
+
 		return getValue(ctx.ret);
+	} else if (!isMounting && scheduleMap.has(ctx)) {
+		if (getFlag(ctx.ret, IsScheduling)) {
+			// refresh() was called in a callback, so prepareComponent() continues.
+			return getValue(ctx.ret);
+		}
+
+		prepareComponent(ctx, schedulePromises);
+		if (ctx.schedule) {
+			setFlag(ctx, IsUpdating, false);
+			setFlag(ctx.ret, NeedsCommit);
+			return getValue(ctx.ret, true);
+		}
 	}
 
 	const values = commitChildren(

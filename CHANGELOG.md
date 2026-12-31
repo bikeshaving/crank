@@ -17,6 +17,10 @@
   the props.
 
 ### Added
+- **Async `schedule()` callbacks defer updates** (#298)
+  They used to defer only the first render of a component. Now, a component
+  which updates stays as it was until its callbacks have settled. Children which
+  are replaced or removed stay until then.
 - **`tags`: element functions without JSX** (#392 by @zakarialaoui10)
   Reading any property of the `tags` object returns a function which creates
   elements for that tag, so every HTML, SVG and custom element name works.
@@ -32,6 +36,17 @@
   tag and merges them into the props. The tag defaults to `div`, so
   `h(".card")` is a div with the class `card`.
 
+- **`onDoubleClick`** (#409)
+  React’s name for `ondblclick` works.
+
+- **The HTML renderer prints the values of `<select>` and `<textarea>`** (#409)
+  `value` on a `<select>` selects the matching option, and `value` or
+  `defaultValue` on a `<textarea>` is its text.
+
+- **The HTML renderer knows more prop names** (#409)
+  `acceptCharset`, `httpEquiv`, `ariaLabel` and the like, and `defaultValue`,
+  `defaultChecked`, `defaultSelected` and `defaultMuted` are printed under the
+  names of their attributes.
 - **`@b9g/crank/wc` — write Web Components with Crank**
   A `CrankHTMLElement` base class: declare configuration as static fields
   (`props`, `events`, `shadow`, `formAssociated`) and write a `render`

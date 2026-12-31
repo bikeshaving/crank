@@ -164,6 +164,8 @@ this.schedule(() => {
 });
 ```
 
+If the callback returns a promise, the component is not shown or updated until it settles.
+
 ### after(callback)
 Runs after the component is fully rendered and live in DOM:
 
