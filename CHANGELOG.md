@@ -95,7 +95,8 @@
   fails.
   Custom elements registered with `define()` stream too: what an element
   renders is sent in one piece, and the children after it as they are ready.
-  Updates to a component whose HTML has already been sent are ignored.
+  What has been written cannot change, so a component which renders more than
+  once has to be in a `Suspense` component.
 
 - **Out-of-order streaming for `Suspense`** (#403)
   When a `Suspense` component is rendered into a stream and its children take

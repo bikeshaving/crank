@@ -169,7 +169,7 @@ The response is ended when the render finishes, and destroyed if the render fail
 - The promise returned by `render()` still resolves to the complete HTML string.
 - The stream is closed when the render finishes, and the tree is unmounted, as it is for a render without a root: a stream cannot be rendered into a second time. If the render fails, the stream is aborted and the promise rejects. HTML which has already been sent cannot be taken back, so a response which fails partway is a truncated document.
 - Content is written in document order. A slow component holds back everything after it, even if later components have finished.
-- Updates to a component whose HTML has already been sent are ignored, such as a refresh from a timer or a later `yield` of an async generator component. A `schedule()` callback which refreshes its component replaces the first output only if none of it has been sent, so a component which [renders twice](/guides/crank-style-guide) should not have async children inside its first output.
+- What has been written cannot change. If a component renders again while the document is being written, and its HTML is different, the render fails: a refresh from a timer, a later `yield` of an async generator component, or a `schedule()` callback which refreshes its component. Put these components in a `Suspense` component. Updates after the document is done are ignored.
 - The contents of `<style>` and `<script>` elements, and of elements with an `innerHTML` prop, are written together with the closing tag.
 - Writes are not held back for a slow consumer.
 - Browsers may wait for a minimum amount of the response before they start parsing it. WebKit on Linux did not begin to parse a page whose first chunk was under a hundred bytes until the response had finished, and did once the chunk was a couple of kilobytes. A real document head is usually large enough.
@@ -200,6 +200,7 @@ If `Posts` is slow, this is what is sent, with the last line arriving when `Post
 ```
 
 - Browsers which support [`<template for>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/template#out-of-order_patching) replace the fallback themselves. A small inline script, written after each template, does it in the others. The script is written with the `nonce` of the first `<script>` element in the document which has one, so that it runs under a content security policy which requires a nonce.
+- The children are not written until they are done, so components in them can render more than once. CSS-in-JS libraries which extract styles from HTML can be used here, with a component which [renders twice](/guides/crank-style-guide) and puts the styles in front of the children. A component like this around the whole document cannot be streamed, because the styles depend on everything after them.
 - If the children are ready within the timeout, they are written in place and there is no fallback or template.
 - If the children fail after the fallback has been written, the document is finished without them and the stream is closed normally, and the promise returned by `render()` rejects with the error. When the document is hydrated, the browser renders the children and replaces the fallback, with a hydration warning because they do not match it.
 - The promise resolves to everything which was written, including the templates.

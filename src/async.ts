@@ -1,5 +1,5 @@
 import type {Children, Component, Context} from "./crank.js";
-import {createElement, Portal, Raw} from "./crank.js";
+import {createElement, Raw} from "./crank.js";
 
 /**
  * Creates a lazy-loaded component from an initializer function.
@@ -82,7 +82,8 @@ function SuspenseChildren(
 	return children;
 }
 
-function* SuspenseBoundaryChildren(
+/** Renders the children of a Suspense component into its boundary. */
+function SuspenseBoundaryChildren(
 	this: Context,
 	{
 		children,
@@ -93,24 +94,45 @@ function* SuspenseBoundaryChildren(
 		boundary: SuspenseBoundary;
 		ready: (boundary: SuspenseBoundary | undefined) => void;
 	},
-): Generator<Children> {
+): Promise<null> | null {
 	// Suspense components in the children are in the contents of the boundary.
 	this.provide(SuspenseBoundaries, () => boundary.boundary());
-	for ({children, boundary, ready} of this) {
-		try {
+	const onReady = (): null => {
+		if (boundary.deferred) {
+			ready(boundary);
+		} else {
+			// The commit decides whether the children are written in place.
 			this.schedule(() => ready(boundary));
-			yield children;
-		} catch (err) {
-			// Once the fallback has replaced the children, the rest of the document
-			// does not depend on them, so the error is the boundary's.
-			if (!boundary.abort(err)) {
-				throw err;
-			}
-
-			ready(undefined);
-			yield null;
 		}
-	}
+
+		return null;
+	};
+
+	const onError = (err: unknown): null => {
+		// Once the fallback has replaced the children, the rest of the document
+		// does not depend on them, so the error is the boundary's.
+		if (!boundary.abort(err)) {
+			throw err;
+		}
+
+		boundary.render(null, this);
+		ready(undefined);
+		return null;
+	};
+
+	this.cleanup(() => boundary.render(null, this));
+	const rendering = boundary.render(children, this);
+	return rendering ? rendering.then(onReady, onError) : onReady();
+}
+
+/** Renders the fallback of a Suspense component into its placeholder. */
+function SuspenseBoundaryFallback(
+	this: Context,
+	{children, boundary}: {children: Children; boundary: SuspenseBoundary},
+): Promise<null> | null {
+	this.cleanup(() => boundary.placeholder.render(null, this));
+	const rendering = boundary.placeholder.render(children, this);
+	return rendering ? rendering.then(() => null) : null;
 }
 
 /**
@@ -204,11 +226,10 @@ export async function* Suspense(
 				yield createElement(SuspenseFallback, {
 					timeout: timeout!,
 					children: [
-						createElement(
-							Portal,
-							{root: boundary.placeholder},
-							canShow ? fallback : null,
-						),
+						createElement(SuspenseBoundaryFallback, {
+							children: canShow ? fallback : null,
+							boundary,
+						}),
 						createElement(Raw, {value: boundary.placeholder}),
 					],
 					schedule: () => {},
@@ -217,11 +238,7 @@ export async function* Suspense(
 			}
 
 			yield [
-				createElement(
-					Portal,
-					{root: boundary},
-					createElement(SuspenseBoundaryChildren, {children, boundary, ready}),
-				),
+				createElement(SuspenseBoundaryChildren, {children, boundary, ready}),
 				createElement(Raw, {value: boundary}),
 			];
 			continue;
@@ -270,11 +287,15 @@ const SuspenseListController = Symbol.for("SuspenseListController");
 const SuspenseBoundaries = Symbol.for("crank.SuspenseBoundaries");
 
 interface SuspenseBoundary {
-	/**
-	 * What the fallback is rendered into, and what is rendered in place until
-	 * the children can replace it.
-	 */
-	placeholder: object;
+	/** What is rendered in place until the children can replace it. */
+	placeholder: {
+		/** Renders the fallback. */
+		render(children: Children, ctx: Context): Promise<void> | void;
+	};
+	/** Renders the children. */
+	render(children: Children, ctx: Context): Promise<void> | void;
+	/** Whether the placeholder has been rendered in place. */
+	deferred: boolean;
 	/** Whether the placeholder has the fallback in it. */
 	showing: boolean;
 	/** Whether the children took longer than the timeout of the fallback. */

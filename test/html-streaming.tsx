@@ -531,65 +531,67 @@ describe("html streaming", () => {
 		expect(stream.isClosed()).toBe(true);
 	});
 
-	test("schedule refreshes replace what has not been sent", async () => {
+	test("schedule refreshes which change what was written fail", async () => {
 		function* Twice(
 			this: Context,
-			{second}: {second: (first: unknown) => Children},
+			{first, second}: {first: Children; second: Children},
 		): Generator<Children> {
-			for ({second} of this) {
+			for ({first, second} of this) {
 				this.schedule(() => this.refresh());
-				const first: unknown = yield <u>one</u>;
-				yield second(first);
+				yield first;
+				yield second;
 			}
 		}
 
-		const tree = () => (
-			<main>
-				<Twice second={(first) => [<b>two</b>, String(first).length]} />
-				<Twice
-					second={(first) => (
-						<Delay ms={5}>
-							<i>{String(first).length}</i>
-						</Delay>
-					)}
-				/>
-				<p>
-					<Twice second={() => <Twice second={() => "nested"} />} />
-				</p>
-				<Delay ms={30}>slow</Delay>
-				<br />
-			</main>
-		);
+		for (const [first, second] of [
+			[<u>one</u>, <b>two</b>],
+			[<u>one</u>, <u>two</u>],
+			[<u class="one" />, <u class="two" />],
+			["one", "two"],
+			[<style>one</style>, <style>two</style>],
+			[<u>one</u>, <Delay ms={5}>two</Delay>],
+			[<Delay ms={5}>one</Delay>, "two"],
+		]) {
+			const stream = record();
+			let error: any;
+			try {
+				await renderer.render(
+					<main>
+						<Twice first={first} second={second} />
+						<br />
+					</main>,
+					stream.writable,
+				);
+			} catch (err) {
+				error = err;
+			}
 
-		const expected = "<main><b>two</b>10<i>10</i><p>nested</p>slow<br></main>";
-		expect(await renderer.render(tree())).toBe(expected);
+			expect(String(error)).toContain("HTML changed after it was written");
+			expect(stream.aborted()).toBe(error);
+		}
+
+		// A refresh which changes nothing is fine.
 		const stream = record();
-		expect(await renderer.render(tree(), stream.writable)).toBe(expected);
-		expect(stream.text()).toBe(expected);
+		await renderer.render(
+			<Twice first={<u class="a">one</u>} second={<u class="a">one</u>} />,
+			stream.writable,
+		);
+		expect(stream.text()).toBe('<u class="a">one</u>');
 	});
 
-	test("updates to what has been sent are ignored", async () => {
+	test("updates to components which have been written fail until the document is done", async () => {
 		function* Timer(this: Context): Generator<Children> {
 			let i = 0;
-			setTimeout(() => this.refresh(), 10);
+			setTimeout(async () => {
+				try {
+					await this.refresh();
+				} catch (err) {
+					// The render rejects with it too.
+				}
+			}, 10);
 			for ({} of this) {
 				yield i++ ? [<b>new</b>, <p>{i}</p>] : <p>{i}</p>;
 			}
-		}
-
-		let n = 0;
-		function Partial(this: Context): Children {
-			if (!n) {
-				setTimeout(() => this.refresh(() => n++), 10);
-			}
-
-			return (
-				<section>
-					<h1>{n}</h1>
-					<Delay ms={40}>slow</Delay>
-					<h2>{n}</h2>
-				</section>
-			);
 		}
 
 		async function* Loader(this: Context): AsyncGenerator<Children> {
@@ -600,21 +602,66 @@ describe("html streaming", () => {
 			}
 		}
 
+		for (const tag of [Timer, Loader]) {
+			const stream = record();
+			let error: any;
+			try {
+				await renderer.render(
+					<main>
+						{createElement(tag)}
+						<Delay ms={40}>slow</Delay>
+					</main>,
+					stream.writable,
+				);
+			} catch (err) {
+				error = err;
+			}
+
+			expect(String(error)).toContain("HTML changed after it was written");
+			expect(stream.aborted()).toBe(error);
+		}
+
 		const stream = record();
-		const result = await renderer.render(
+		await renderer.render(
 			<main>
-				<Timer />
 				<Loader />
-				<Partial />
-				<br />
+				<Suspense fallback="A?" timeout={5}>
+					<Delay ms={40}>slow</Delay>
+				</Suspense>
 			</main>,
 			stream.writable,
 		);
-		expect(result).toBe(
-			"<main><p>1</p><p>loading</p><section><h1>0</h1>slow<h2>0</h2></section><br></main>",
+		expect(stream.text()).toContain(
+			'<main><p>loading</p><?start name="crank-0">A?<?end></main>',
 		);
-		expect(stream.text()).toBe(result);
 		expect(stream.isClosed()).toBe(true);
+	});
+
+	test("a component which changes when part of it has been written fails", async () => {
+		let i = 0;
+		function Partial(this: Context): Children {
+			if (!i) {
+				setTimeout(() => this.refresh(() => i++), 10);
+			}
+
+			return (
+				<section>
+					<h1>{i}</h1>
+					<Delay ms={30}>slow</Delay>
+				</section>
+			);
+		}
+
+		const stream = record();
+		let error: any;
+		try {
+			await renderer.render(<Partial />, stream.writable);
+		} catch (err) {
+			error = err;
+		}
+
+		expect(String(error)).toContain("HTML changed after it was written");
+		expect(stream.aborted()).toBe(error);
 	});
 
 	test("a component which throws rejects the render and aborts the stream", async () => {
@@ -1290,6 +1337,41 @@ describe("html streaming suspense", () => {
 		expect(stripScripts(stream.text())).toBe(
 			`<body>${placeholder("0", "A?")}</body>` +
 				template("0", "slow<b>two</b><br>"),
+		);
+	});
+
+	test("styles which are extracted from the children of a Suspense component", async () => {
+		// The way to use libraries like Emotion, which find styles in HTML.
+		function* Styled(
+			this: Context,
+			{children}: {children: Children},
+		): Generator<Children, void, string> {
+			for ({children} of this) {
+				this.schedule(() => this.refresh());
+				const html = yield children;
+				const names = Array.from(html.matchAll(/class="(\w+)"/g), (m) => m[1]);
+				yield [<style>{names.join()}</style>, <Raw value={html} />];
+			}
+		}
+
+		const stream = record();
+		await renderer.render(
+			<body>
+				<nav>nav</nav>
+				<Suspense fallback="A?" timeout={5}>
+					<Styled>
+						<p class="a">a</p>
+						<Delay ms={30}>
+							<p class="b">b</p>
+						</Delay>
+					</Styled>
+				</Suspense>
+			</body>,
+			stream.writable,
+		);
+		expect(stripScripts(stream.text())).toBe(
+			`<body><nav>nav</nav>${placeholder("0", "A?")}</body>` +
+				template("0", '<style>a,b</style><p class="a">a</p><p class="b">b</p>'),
 		);
 	});
 });

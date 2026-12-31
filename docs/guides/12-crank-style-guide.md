@@ -947,4 +947,4 @@ function *Component() {
 }
 ```
 
-When HTML is [streamed](/api/html/HTMLRenderer#streaming), the first output is replaced only if none of it has been sent yet.
+When HTML is [streamed](/api/html/HTMLRenderer#streaming), a component like this has to be in a `Suspense` component, because what has been written to the stream cannot change.
