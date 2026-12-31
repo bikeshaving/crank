@@ -76,6 +76,53 @@ function SuspenseChildren(
 	return children;
 }
 
+/** Renders a fallback with the HTML which marks where it is. */
+async function StreamedFallback(
+	this: Context,
+	{
+		children,
+		timeout,
+		placeholder,
+	}: {children: Children; timeout: number; placeholder: Placeholder},
+): Promise<Children> {
+	this.schedule(() => (placeholder.isShown = true));
+	await new Promise((resolve) => setTimeout(resolve, timeout));
+	placeholder.isLate = true;
+	return [
+		createElement(Raw, {value: placeholder.start}),
+		children,
+		createElement(Raw, {value: placeholder.end}),
+	];
+}
+
+/** Renders children in a template if their fallback has been written. */
+function* StreamedChildren(
+	this: Context,
+	{
+		children,
+		fallback,
+		placeholder,
+	}: {children: Children; fallback: Children; placeholder: Placeholder},
+): Generator<Children> {
+	for ({children, fallback, placeholder} of this) {
+		try {
+			yield [
+				createElement(Raw, {value: placeholder.before}),
+				children,
+				createElement(Raw, {value: placeholder.after}),
+			];
+		} catch (err) {
+			if (!placeholder.isLate) {
+				throw err;
+			}
+
+			// The rest of the document does not need the children.
+			placeholder.fail(err);
+			yield placeholder.isShown ? null : fallback;
+		}
+	}
+}
+
 /**
  * A component that displays a fallback while its children are loading.
  *
@@ -123,20 +170,12 @@ export async function* Suspense(
 			// The children cannot replace the fallback in a stream, but the browser
 			// can do it.
 			const placeholder = createPlaceholder();
-			yield createElement(SuspenseFallback, {
+			yield createElement(StreamedFallback, {
 				timeout: timeout!,
-				children: [
-					createElement(Raw, {value: placeholder.start}),
-					fallback,
-					createElement(Raw, {value: placeholder.end}),
-				],
-				schedule: () => (placeholder.isShown = true),
+				placeholder,
+				children: fallback,
 			});
-			yield [
-				createElement(Raw, {value: placeholder.before}),
-				children,
-				createElement(Raw, {value: placeholder.after}),
-			];
+			yield createElement(StreamedChildren, {placeholder, fallback, children});
 			continue;
 		} else if (!controller) {
 			yield createElement(SuspenseFallback, {
@@ -176,8 +215,12 @@ const SuspenseListController = Symbol.for("SuspenseListController");
 const Placeholders = Symbol.for("crank.Placeholders");
 
 interface Placeholder {
-	/** Set when the placeholder has been rendered. */
+	/** Set when the timeout has passed. */
+	isLate: boolean;
+	/** Set when the fallback has been written. */
 	isShown: boolean;
+	/** Makes the render reject once the document is finished. */
+	fail(err: unknown): void;
 	/** What is rendered around the fallback. */
 	start: string;
 	end: string;

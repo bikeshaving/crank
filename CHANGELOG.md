@@ -95,13 +95,14 @@
   fails.
   Custom elements registered with `define()` stream too: what an element
   renders is sent in one piece, and the children after it as they are ready.
-  What has been written cannot change, so a component which renders more than
-  once has to be in a `Suspense` component.
+  A stream can only be added to, so what a component renders after it has been
+  written, like the next `yield` of an async generator component, is written
+  after everything else.
 
 - **Out-of-order streaming for `Suspense`** (#403)
   When a `Suspense` component is rendered into a stream and its children take
   longer than its timeout, the fallback is written in place and the rest of
-  the document carries on. The children are written after the document, and
+  the document carries on. The children are written when they are ready, and
   the browser puts them where the fallback was.
   ```html
   <h1>Posts</h1>
@@ -111,9 +112,8 @@
   ```
   Browsers which support `<template for>` do the replacement themselves, and
   a small inline script does it in the others. Children which are ready
-  within the timeout are written in place with no markers. In a
-  `SuspenseList`, `revealOrder` and `tail` decide the order in which the
-  children are sent and which fallbacks are shown.
+  within the timeout are written in place with no markers. A `SuspenseList`
+  has no effect in a stream.
 
 - **Keyed elements keep their state when they are moved**
   Focus, animations and the contents of iframes used to be reset. This needs

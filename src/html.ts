@@ -309,7 +309,13 @@ class StreamRoot {
 	placeholder(): Placeholder {
 		const name = "crank-" + this.placeholders++;
 		const placeholder: Placeholder = {
+			isLate: false,
 			isShown: false,
+			fail: (err) => {
+				if (this.error === undefined) {
+					this.error = err;
+				}
+			},
 			start: `<?start name="${name}">`,
 			end: "<?end>",
 			before: {
@@ -346,7 +352,9 @@ class StreamRoot {
 			}
 		} catch (err) {
 			// The document is complete without what failed.
-			this.error = err;
+			if (this.error === undefined) {
+				this.error = err;
+			}
 		}
 
 		this.flush();
@@ -396,8 +404,12 @@ const PATCH_SCRIPT =
 	"t.remove()" +
 	"}";
 interface Placeholder {
-	/** Set when the placeholder is written. */
+	/** Set when the timeout has passed. */
+	isLate: boolean;
+	/** Set when the fallback has been written. */
 	isShown: boolean;
+	/** Makes the render reject once the document is finished. */
+	fail(err: unknown): void;
 	start: string;
 	end: string;
 	/** Nodes which are empty if the placeholder was not written. */

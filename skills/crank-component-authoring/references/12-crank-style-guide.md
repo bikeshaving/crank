@@ -947,4 +947,4 @@ function *Component() {
 }
 ```
 
-When HTML is [streamed](/api/html/HTMLRenderer#streaming), a component like this has to be in a `Suspense` component, because what has been written to the stream cannot change.
+When HTML is [streamed](/api/html/HTMLRenderer#streaming), both renders are written, one after the other, because what has been written to the stream cannot change. Render pages with a component like this to a string.
