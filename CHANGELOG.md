@@ -223,6 +223,10 @@
   If the run which was enqueued threw before returning a promise, every later
   update waited forever.
 
+- **The HTML renderer prints components which refreshed inside copied elements**
+  The HTML of an element was only updated if the component was its child, so
+  `<Copy />` could print what was there before.
+
 - **Errors in abandoned siblings no longer go unhandled** (#402)
   When a component threw while an async sibling was still pending, and the
   sibling then rejected, its error was an unhandled rejection, which exits a

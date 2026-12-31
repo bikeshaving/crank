@@ -178,6 +178,10 @@ interface TextNode {
 	// props it was printed from.
 	open?: string;
 	props?: Record<string, any>;
+	// The children of an element whose value is only its tags. They are printed
+	// when the element is read, because components inside it can refresh.
+	children?: Array<TextNode | string>;
+	close?: string;
 }
 
 /**
@@ -775,11 +779,18 @@ function hasOwnContents(
 	);
 }
 
+function print(node: TextNode | string): string {
+	return typeof node === "string"
+		? node
+		: node.children
+			? node.value + join(node.children) + node.close
+			: node.value || "";
+}
+
 function join(children: Array<TextNode | string>): string {
 	let result = "";
 	for (let i = 0; i < children.length; i++) {
-		const child = children[i];
-		result += typeof child === "string" ? child : child.value;
+		result += print(children[i]);
 	}
 
 	return result;
@@ -811,11 +822,7 @@ function joinRawText(
 	for (let i = 0; i < children.length; i++) {
 		const child = children[i];
 		result +=
-			typeof child === "string"
-				? child
-				: child.raw != null
-					? child.raw
-					: child.value;
+			typeof child === "object" && child.raw != null ? child.raw : print(child);
 	}
 
 	// In valid JSON, < can only appear inside a string, where \u003C is a
@@ -899,7 +906,7 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				!root.held &&
 				!(value instanceof Boundary && value.written)
 			) {
-				root.write(typeof value === "string" ? value : value.value || "");
+				root.write(print(value));
 			}
 
 			return value as ElementValue<TextNode>;
@@ -953,13 +960,9 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 		read(value: ElementValue<TextNode>): string {
 			if (Array.isArray(value)) {
 				return join(value);
-			} else if (typeof value === "undefined") {
-				return "";
-			} else if (typeof value === "string") {
-				return value;
-			} else {
-				return value.value || "";
 			}
+
+			return value === undefined ? "" : print(value);
 		},
 
 		arrange({
@@ -990,8 +993,16 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 					? node.open!
 					: printOpen(tag, props, scope, children);
 			let result: string;
+			node.children = undefined;
 			if (voidTags.has(tag)) {
 				result = open;
+			} else if (
+				!(root instanceof Sink) &&
+				!hasOwnContents(tag, props, scope)
+			) {
+				result = open;
+				node.children = children;
+				node.close = `</${tag}>`;
 			} else {
 				const close = `</${tag}>`;
 				const html = printInnerHTML(props);
