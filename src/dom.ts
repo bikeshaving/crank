@@ -699,6 +699,12 @@ function patchProp(
 				// For URL properties like src and href, the DOM property returns the
 				// resolved absolute URL. We need to resolve the prop value the same way
 				// to compare correctly.
+				if (typeof value === "function" && value !== oldValue) {
+					// Reading a listener is as slow as setting it.
+					(element as any)[name] = value;
+					return;
+				}
+
 				let domValue = (element as any)[name];
 				let propValue = value;
 				if (
@@ -730,12 +736,14 @@ function patchProp(
 						);
 					}
 					// if the property is writable, assign it directly
-					const current = (element as any).value;
-					(element as any)[name] = value;
 					if (isHydrating && name === "defaultValue" && props.value != null) {
 						// An input which was not edited reads as its default, and the
 						// value from the server has yet to be compared.
+						const current = (element as any).value;
+						(element as any)[name] = value;
 						(element as any).value = current;
+					} else {
+						(element as any)[name] = value;
 					}
 				}
 

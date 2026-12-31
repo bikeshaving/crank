@@ -48,6 +48,9 @@ function normalizeListenerOptions(
 const _parent = Symbol.for("CustomEventTarget.parent");
 const _listeners = Symbol.for("CustomEventTarget.listeners");
 const _delegates = Symbol.for("CustomEventTarget.delegates");
+
+// Shared by the targets which never had a listener.
+const NO_LISTENERS: Array<EventListenerRecord> = [];
 const _findDelegates = Symbol.for("CustomEventTarget.findDelegates");
 const _dispatchEventOnSelf = Symbol.for("CustomEventTarget.dispatchSelf");
 
@@ -71,7 +74,7 @@ export class CustomEventTarget<
 	declare [_delegates]: Set<EventTarget> | undefined;
 	constructor(parent: TParent | null = null) {
 		this[_parent] = parent;
-		this[_listeners] = [];
+		this[_listeners] = NO_LISTENERS;
 		this[_delegates] = undefined;
 	}
 
@@ -82,6 +85,10 @@ export class CustomEventTarget<
 	): void {
 		if (!isListenerOrListenerObject(listener)) {
 			return;
+		}
+
+		if (this[_listeners] === NO_LISTENERS) {
+			this[_listeners] = [];
 		}
 
 		const listeners = this[_listeners];

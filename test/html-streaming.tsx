@@ -472,6 +472,38 @@ describe("html streaming", () => {
 		expect(stream.isClosed()).toBe(true);
 	});
 
+	test("a component in another refreshes while a render to a string waits", async () => {
+		function* Counter(this: Context): Generator<Children> {
+			let i = 0;
+			setTimeout(() => this.refresh(() => i++), 10);
+			for ({} of this) {
+				yield (
+					<div>
+						<span>{i}</span>
+						<Delay ms={60}>
+							<b>slow {i}</b>
+						</Delay>
+					</div>
+				);
+			}
+		}
+
+		function Wrapper({children}: {children: Children}): Children {
+			return children;
+		}
+
+		// The new children are not ready, so none of them are rendered.
+		expect(
+			await renderer.render(
+				<Wrapper>
+					<main>
+						<Counter />
+					</main>
+				</Wrapper>,
+			),
+		).toBe("<main><div><span>0</span><b>slow 0</b></div></main>");
+	});
+
 	test("a component which refreshes before the render reaches it", async () => {
 		function* Counter(this: Context): Generator<Children> {
 			let i = 0;

@@ -548,6 +548,12 @@ class Retainer<TNode, TScope = unknown> {
 	 * first version is the one which was last committed. See mask.
 	 */
 	declare versions: Array<Version> | undefined;
+	/**
+	 * The text of a host whose only child is text, which does not get a retainer
+	 * of its own.
+	 */
+	declare text: string | undefined;
+	declare textNode: TNode | undefined;
 
 	constructor(el: Element, parent: Retainer<TNode, TScope> | undefined) {
 		this.f = NeedsCommit | NeedsPatch | NeedsArrange;
@@ -564,6 +570,8 @@ class Retainer<TNode, TScope = unknown> {
 		this.pendingDiff = undefined;
 		this.onNextDiff = undefined;
 		this.versions = undefined;
+		this.text = undefined;
+		this.textNode = undefined;
 	}
 }
 
@@ -2132,15 +2140,37 @@ function diffHost<TNode, TScope, TRoot extends TNode | undefined>(
 		});
 	}
 
-	return diffChildren(
-		adapter,
-		root,
-		ret,
-		ctx,
-		scope,
-		ret,
-		ret.el.props.children,
-	);
+	const children = el.props.children;
+	if (
+		(typeof children === "string" || typeof children === "number") &&
+		(ret.text !== undefined || (!ret.children && !getFlag(ret, DidCommit))) &&
+		!ret.versions &&
+		el.tag !== Portal
+	) {
+		const text = String(children);
+		if (ret.text !== text) {
+			ret.text = text;
+			setFlag(ret, NeedsCommit);
+		}
+
+		return finishDiff(ret, undefined, undefined);
+	} else if (ret.text !== undefined) {
+		retainText(ret);
+	}
+
+	return diffChildren(adapter, root, ret, ctx, scope, ret, children);
+}
+
+/** Creates the retainer for the text of a host which gets other children. */
+function retainText<TNode>(ret: Retainer<TNode>): void {
+	const child = new Retainer<TNode>(new Element(Text, {value: ret.text!}), ret);
+	if (ret.textNode !== undefined) {
+		child.value = ret.textNode;
+		setFlag(child, DidCommit);
+	}
+
+	ret.children = child;
+	ret.text = ret.textNode = undefined;
 }
 
 /**
@@ -2224,6 +2254,7 @@ function commit<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 			undefined,
 			undefined,
 			following,
+			isCommitted,
 		);
 	} else {
 		if (tag === Fragment) {
@@ -3001,20 +3032,29 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 
 	const children = copyChildren
 		? undefined
-		: commitChildren(
-				adapter,
-				ret,
-				ctx,
-				scope,
-				tag === Portal ? (node as TRoot) : root,
-				ret,
-				schedulePromises,
-				hydrationMetaProp && !hydrationMetaProp.includes("children")
-					? undefined
-					: childHydrationNodes,
-				following,
-				isCommitted,
-			);
+		: ret.text !== undefined
+			? commitLoneText(
+					adapter,
+					ret,
+					root,
+					hydrationMetaProp && !hydrationMetaProp.includes("children")
+						? undefined
+						: childHydrationNodes,
+				)
+			: commitChildren(
+					adapter,
+					ret,
+					ctx,
+					scope,
+					tag === Portal ? (node as TRoot) : root,
+					ret,
+					schedulePromises,
+					hydrationMetaProp && !hydrationMetaProp.includes("children")
+						? undefined
+						: childHydrationNodes,
+					following,
+					isCommitted,
+				);
 	if (following && isPromiseLike(children)) {
 		return resume(
 			children as Promise<Array<TNode>>,
@@ -3033,6 +3073,29 @@ function commitHost<TNode, TScope, TRoot extends TNode | undefined>(
 		props,
 		root,
 	);
+}
+
+/** Commits the text of a host whose only child is text. */
+function commitLoneText<TNode, TScope, TRoot extends TNode | undefined>(
+	adapter: RenderAdapter<TNode, TScope, TRoot, unknown>,
+	ret: Retainer<TNode, TScope>,
+	root: TRoot | undefined,
+	hydrationNodes: Array<TNode> | undefined,
+): Array<TNode> {
+	const node = adapter.text({
+		value: ret.text!,
+		scope: ret.scope,
+		oldNode: ret.textNode,
+		hydrationNodes,
+		root,
+	});
+	if (node !== ret.textNode) {
+		ret.textNode = node;
+		setFlag(ret, NeedsArrange);
+	}
+
+	setFlag(ret, NeedsCommit, false);
+	return [node];
 }
 
 function commitHostEnd<TNode, TScope, TRoot extends TNode | undefined>(
@@ -3223,6 +3286,13 @@ function unmount<TNode, TScope, TRoot extends TNode | undefined, TResult>(
 	} else {
 		if (ret.children) {
 			unmountChildren(adapter, ret, ctx, root, ret, true);
+		} else if (ret.textNode !== undefined) {
+			adapter.remove({
+				node: ret.textNode,
+				parentNode: ret.value as TNode,
+				isNested: true,
+				root,
+			});
 		}
 
 		if (getFlag(ret, DidCommit)) {
@@ -3441,6 +3511,7 @@ class ContextState<
 
 		this.pull = undefined;
 		this.schedule = undefined;
+		this.output = undefined;
 	}
 }
 
@@ -4753,6 +4824,7 @@ function commitComponent<TNode>(
 	old?: ArrangedNodes<TNode> | undefined,
 	isMounting = !getFlag(ctx.ret, DidCommit),
 	following = false,
+	isCommitted = false,
 ): Promise<ElementValue<TNode>> | ElementValue<TNode> {
 	if (ctx.schedule) {
 		if (getFlag(ctx.ret, IsScheduling)) {
@@ -4787,6 +4859,7 @@ function commitComponent<TNode>(
 						old,
 						isMounting,
 						false,
+						isCommitted,
 					);
 				} finally {
 					output.resume(paused);
@@ -4802,6 +4875,7 @@ function commitComponent<TNode>(
 		old,
 		isMounting,
 		following,
+		isCommitted,
 	);
 }
 
@@ -4812,6 +4886,7 @@ function commitComponentChildren<TNode>(
 	old: ArrangedNodes<TNode> | undefined,
 	isMounting: boolean,
 	following: boolean,
+	isCommitted: boolean,
 ): Promise<ElementValue<TNode>> | ElementValue<TNode> {
 	if (!isMounting && scheduleMap.has(ctx)) {
 		if (getFlag(ctx.ret, IsScheduling)) {
@@ -4837,6 +4912,7 @@ function commitComponentChildren<TNode>(
 		schedulePromises,
 		hydrationNodes,
 		following,
+		isCommitted,
 	);
 	if (following && isPromiseLike(values)) {
 		return resume(
