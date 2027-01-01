@@ -131,8 +131,7 @@ describe("warnings", () => {
 
 		// Second render - should not warn because schedule() is called
 		await ctx!.refresh();
-		// TODO: async updating is not yet implemented
-		expect(document.body.innerHTML).toBe("<div>Render 2</div>");
+		expect(document.body.innerHTML).toBe("<div>Second 2</div>");
 		expect(mock.callCount).toBe(0);
 
 		// Third render - should warn because schedule() is NOT called

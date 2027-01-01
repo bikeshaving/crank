@@ -75,7 +75,7 @@ renderer.render(<App />, document.body);
 
 ## DOM Lifecycle Methods
 
-The generator regions cover most lifecycle needs. But sometimes you need precise timing around DOM operations — knowing when nodes are created, when they\u2019re inserted, and when they\u2019re removed.
+The generator regions cover most lifecycle needs. But sometimes you need precise timing around DOM operations — knowing when nodes are created, when they’re inserted, and when they’re removed.
 
 ### ref: Capture a Host Element
 
@@ -101,7 +101,7 @@ function MyInput({ref, class: cls, ...props}) {
 
 ### schedule(): Before Insertion
 
-`schedule(callback)` runs after DOM nodes are created but **before they\u2019re inserted into the document**. The callback receives the element value. Use it to set up properties before the user sees the element, or to trigger an immediate re-render:
+`schedule(callback)` runs after DOM nodes are created but **before they’re inserted into the document**. The callback receives the element value. Use it to set up properties before the user sees the element, or to trigger an immediate re-render:
 
 ```jsx
 function *FadeIn() {
@@ -115,6 +115,40 @@ function *FadeIn() {
   }
 }
 ```
+
+When a component updates, the callback runs before the elements of the component are changed. New elements have been created, but elements which stay still have their old props and children. Parents and earlier siblings might have been updated already. This is the time to read what the update is about to change, like a scroll position:
+
+```jsx
+function *Feed({posts}) {
+  let scrollTop = 0;
+  for ({posts} of this) {
+    this.schedule((el) => (scrollTop = el.scrollTop));
+    this.after((el) => (el.scrollTop = scrollTop));
+    yield <div class="feed">{posts.map((post) => <Post key={post.id} post={post} />)}</div>;
+  }
+}
+```
+
+Use `after()` to read or change the updated DOM. Props which are set on an element in `schedule()` can be overwritten by the update.
+
+#### Async callbacks
+
+If a callback returns a promise, the component waits for it. A component which is mounting is not shown until the promise settles, and a component which is updating stays as it was. This can be used to load an image before it replaces another one:
+
+```jsx
+function *Photo({src}) {
+  for ({src} of this) {
+    this.schedule((img) => img.decode());
+    yield <img key={src} src={src} />;
+  }
+}
+```
+
+The `key` makes sure that every `src` gets its own element. Without it, the callback would be passed the element which is already on the page, with the old `src`.
+
+- Siblings and parents do not wait. The promise returned from `renderer.render()` does.
+- Updates which happen while a component is waiting are shown together, once the callbacks of the latest one have settled too.
+- If the promise rejects, the component stays as it was until its next update.
 
 ### after(): After Insertion
 
@@ -164,10 +198,14 @@ For cleanup that lives inside the component, code after the `for...of` loop is u
 
 For any given render:
 1. `ref` callbacks fire (host nodes created, children arranged, not yet inserted)
-2. `schedule()` callbacks run (same timing — nodes exist, not inserted)
+2. `schedule()` callbacks run (new nodes exist but are not inserted, and the nodes which the component already has on the page have not changed)
 3. Host nodes are inserted into the document
 4. `after()` callbacks run (nodes live in DOM)
 5. `cleanup()` callbacks run on unmount
+
+When a tree with async components is rendered for the first time, the `ref` and `schedule()` callbacks of each component run as soon as that component and everything before it in the document have rendered, without waiting for slower components later in the tree. `after()` callbacks still wait until the whole tree has been inserted. Updates to a tree which is already in the document are applied all at once, when every component has rendered.
+
+If a render throws, the components which that render mounted are unmounted and their `cleanup()` callbacks run, while components which were already mounted stay mounted. If an async render into a root rejects, the components it mounted stay mounted until the root is rendered into again.
 
 ### Promise-based API
 
@@ -219,6 +257,10 @@ function *Component() {
   }
 }
 ```
+
+### isHydrating
+
+`this.isHydrating` is `true` while the component is being rendered by a call to `hydrate()` which has not finished, and `false` for every later render. Use it when the first render in the browser has to match what the server rendered. The [`Suspense`](/api/async/components/Suspense) component uses it to leave server-rendered children in place rather than show a fallback.
 
 ## The Two-Pass Render Pattern
 

@@ -48,6 +48,10 @@ function normalizeListenerOptions(
 const _parent = Symbol.for("CustomEventTarget.parent");
 const _listeners = Symbol.for("CustomEventTarget.listeners");
 const _delegates = Symbol.for("CustomEventTarget.delegates");
+
+// Shared by the targets which never had a listener.
+const NO_LISTENERS: Array<EventListenerRecord> = [];
+const _findDelegates = Symbol.for("CustomEventTarget.findDelegates");
 const _dispatchEventOnSelf = Symbol.for("CustomEventTarget.dispatchSelf");
 
 interface EventListenerRecord {
@@ -63,13 +67,15 @@ export class CustomEventTarget<
 	TParent extends CustomEventTarget<TParent> = any,
 > implements EventTarget {
 	declare static dispatchEventOnSelf: typeof _dispatchEventOnSelf;
+	declare static findDelegates: typeof _findDelegates;
 	declare [_parent]: TParent | null;
 	declare [_listeners]: Array<EventListenerRecord>;
-	declare [_delegates]: Set<EventTarget>;
+	/** This is only assigned once there are listeners or delegates to keep. */
+	declare [_delegates]: Set<EventTarget> | undefined;
 	constructor(parent: TParent | null = null) {
 		this[_parent] = parent;
-		this[_listeners] = [];
-		this[_delegates] = new Set<EventTarget>();
+		this[_listeners] = NO_LISTENERS;
+		this[_delegates] = undefined;
 	}
 
 	addEventListener(
@@ -79,6 +85,10 @@ export class CustomEventTarget<
 	): void {
 		if (!isListenerOrListenerObject(listener)) {
 			return;
+		}
+
+		if (this[_listeners] === NO_LISTENERS) {
+			this[_listeners] = [];
 		}
 
 		const listeners = this[_listeners];
@@ -115,6 +125,11 @@ export class CustomEventTarget<
 
 		listeners.push(record);
 
+		if (!this[_delegates]) {
+			const delegates = this[_findDelegates] && this[_findDelegates]();
+			this[_delegates] = new Set((delegates || []).filter(isEventTarget));
+		}
+
 		for (const delegate of this[_delegates]) {
 			delegate.addEventListener(type, record.callback, record.options);
 		}
@@ -145,7 +160,7 @@ export class CustomEventTarget<
 		const record = listeners[i];
 		listeners.splice(i, 1);
 
-		for (const delegate of this[_delegates]) {
+		for (const delegate of this[_delegates] || []) {
 			delegate.removeEventListener(
 				record.type,
 				record.callback,
@@ -274,20 +289,35 @@ export class CustomEventTarget<
 	}
 
 	[_dispatchEventOnSelf](_ev: Event): void {}
+
+	/**
+	 * Finds the delegates when the first listener is added. Without this method,
+	 * delegates are kept from the start.
+	 */
+	[_findDelegates]?(): Array<unknown>;
 }
 
 CustomEventTarget.dispatchEventOnSelf = _dispatchEventOnSelf;
+CustomEventTarget.findDelegates = _findDelegates;
 
 export function addEventTargetDelegates<T extends CustomEventTarget>(
 	target: T,
 	delegates: Array<unknown>,
-	include: (target1: T) => boolean = (target1) => target === target1,
+	include?: (target1: T) => boolean,
 ): void {
 	for (
 		let target1: T | null = target;
-		target1 && include(target1);
+		target1 && (include ? include(target1) : target1 === target);
 		target1 = target1[_parent]
 	) {
+		if (!target1[_delegates]) {
+			if (target1[_findDelegates]) {
+				continue;
+			}
+
+			target1[_delegates] = new Set();
+		}
+
 		for (let i = 0; i < delegates.length; i++) {
 			const delegate = delegates[i];
 			if (!isEventTarget(delegate) || target1[_delegates].has(delegate)) {
@@ -305,13 +335,17 @@ export function addEventTargetDelegates<T extends CustomEventTarget>(
 export function removeEventTargetDelegates<T extends CustomEventTarget>(
 	target: T,
 	delegates: Array<unknown>,
-	include: (target1: T) => boolean = (target1) => target === target1,
+	include?: (target1: T) => boolean,
 ): void {
 	for (
 		let target1: T | null = target;
-		target1 && include(target1);
+		target1 && (include ? include(target1) : target1 === target);
 		target1 = target1[_parent]
 	) {
+		if (!target1[_delegates]) {
+			continue;
+		}
+
 		for (let i = 0; i < delegates.length; i++) {
 			const delegate = delegates[i];
 			if (!isEventTarget(delegate) || !target1[_delegates].has(delegate)) {
@@ -333,6 +367,10 @@ export function removeEventTargetDelegates<T extends CustomEventTarget>(
 export function clearEventListeners(target: CustomEventTarget): void {
 	const listeners = target[_listeners];
 	const delegates = target[_delegates];
+	if (!delegates) {
+		return;
+	}
+
 	for (let i = 0; i < listeners.length; i++) {
 		const record = listeners[i];
 		for (const delegate of delegates) {
@@ -345,5 +383,5 @@ export function clearEventListeners(target: CustomEventTarget): void {
 	}
 
 	listeners.length = 0;
-	delegates.clear();
+	target[_delegates] = undefined;
 }

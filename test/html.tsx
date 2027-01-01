@@ -623,4 +623,29 @@ describe("html", () => {
 		);
 		expect(JSON.parse(inner)).toEqual(data);
 	});
+
+	test("elements which are copied have what was refreshed inside them", () => {
+		let refresh!: () => unknown;
+		let i = 0;
+		function* Counter(this: Context): Generator<Element> {
+			refresh = () => this.refresh();
+			for ({} of this) {
+				yield <b>{i++}</b>;
+			}
+		}
+
+		const root = {};
+		renderer.render(
+			<main>
+				<p>
+					<Counter />
+				</p>
+			</main>,
+			root,
+		);
+		refresh();
+		expect(renderer.render(<Copy />, root)).toBe(
+			"<main><p><b>1</b></p></main>",
+		);
+	});
 });

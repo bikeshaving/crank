@@ -946,3 +946,5 @@ function *Component() {
   }
 }
 ```
+
+When HTML is [streamed](/api/html/HTMLRenderer#streaming), both renders are written, one after the other, because what has been written to the stream cannot change. Render pages with a component like this to a string.

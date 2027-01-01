@@ -187,6 +187,34 @@ describe("async functions", () => {
 		expect(document.body.innerHTML).toBe("<div><span>Hello 2</span></div>");
 	});
 
+	test("an enqueued update which throws does not block later updates", async () => {
+		let resolve!: Function;
+		function Component({message}: {message: string}): any {
+			if (message === "async") {
+				return new Promise((resolve1) => (resolve = resolve1));
+			} else if (message === "throw") {
+				throw new Error("enqueued");
+			}
+
+			return <span>{message}</span>;
+		}
+
+		const p1 = renderer.render(<Component message="async" />, document.body);
+		const p2 = renderer.render(<Component message="throw" />, document.body);
+		resolve(<span>async</span>);
+		await p1;
+		let error: any;
+		try {
+			await p2;
+		} catch (err) {
+			error = err;
+		}
+
+		expect(error.message).toBe("enqueued");
+		await renderer.render(<Component message="after" />, document.body);
+		expect(document.body.innerHTML).toBe("<span>after</span>");
+	});
+
 	test("async children enqueue", async () => {
 		const Child = Sinon.fake(async function Child({
 			message,
@@ -227,5 +255,29 @@ describe("async functions", () => {
 		expect(await p8).toBe(document.body.firstChild);
 		expect(document.body.innerHTML).toBe("<div>Hello 8</div>");
 		expect(Child.callCount).toBe(4);
+	});
+
+	test("renders again after a rejected run", async () => {
+		let fail = true;
+		async function Component(): Promise<Element> {
+			await new Promise((resolve) => setTimeout(resolve, 1));
+			if (fail) {
+				throw new Error("boom");
+			}
+
+			return <span>ok</span>;
+		}
+
+		let error: unknown;
+		try {
+			await renderer.render(<Component />, document.body);
+		} catch (err) {
+			error = err;
+		}
+
+		expect((error as Error).message).toBe("boom");
+		fail = false;
+		await renderer.render(<Component />, document.body);
+		expect(document.body.innerHTML).toBe("<span>ok</span>");
 	});
 });

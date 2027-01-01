@@ -49,6 +49,8 @@ Suspense components that are not rendered immediately (because they are children
 
 In Crank, async components by default render together. The \u201Ctogether\u201D mode might not be necessary unless you\u2019re using Suspense fallbacks.
 
+The order only applies in the browser. When rendered to a stream by the [HTML renderer](/api/html/classes/HTMLRenderer#suspenselist), the children of each `Suspense` component are sent when they are ready.
+
 ## Examples
 
 ### Sequential reveal (forwards)

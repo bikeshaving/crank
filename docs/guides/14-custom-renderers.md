@@ -90,19 +90,24 @@ synchronization.
 
 ```typescript
 patch({node, props, oldProps}) {
-  for (const [key, value] of Object.entries(props)) {
-    if (oldProps?.[key] !== value) {
-      if (key.startsWith("on")) {
-        const eventName = key.slice(2).toLowerCase();
+  const {children, key, ref, copy, hydrate, ...rest} = props;
+  for (const [name, value] of Object.entries(rest)) {
+    if (oldProps?.[name] !== value) {
+      if (name.startsWith("on")) {
+        const eventName = name.slice(2).toLowerCase();
         node.removeAllListeners(eventName);
         if (value) node.on(eventName, value);
       } else {
-        node[key] = value;
+        node[name] = value;
       }
     }
   }
 }
 ```
+
+Every adapter method receives the props of the element as they are. If you loop
+over them, skip the ones which are for Crank: `children`, `key`, `ref`, `copy`
+and `hydrate`. Do not change the object, because it belongs to the element.
 
 **Parameters:** `tag`, `tagName`, `node`, `props`, `oldProps`, `scope`, `root`,
 `copyProps`, `isHydrating`, `quietProps`
@@ -126,7 +131,26 @@ arrange({node, children}) {
 ```
 
 **Parameters:** `tag`, `tagName`, `node`, `props`, `children`, `oldProps`,
-`root`
+`scope`, `root`
+
+When a component refreshes and its nodes stay the same, `arrange` is not called
+for its parent.
+
+#### `insert(data): void`
+Optional. Inserts a new node before another child of its parent. It is called
+when a component refreshes and all of its nodes are new, so that `arrange` does
+not have to go through the siblings of the component.
+
+```typescript
+insert({node, parentNode, nextNode}) {
+  parentNode.addChildAt(node, parentNode.getChildIndex(nextNode));
+}
+```
+
+**Parameters:** `node`, `parentNode`, `nextNode`, `root`
+
+`arrange` is called with all children instead if this method is left out, or if
+there is no node after the component.
 
 #### `remove(data): void`
 Removes a node when an element is unmounted.
@@ -321,7 +345,7 @@ const canvasAdapter: RenderAdapter<CanvasNode, CanvasScope, HTMLCanvasElement> =
     node.y = (props.y || 0) + (scope?.offsetY || 0);
 
     // Update other properties
-    Object.assign(node.props, props);
+    node.props = props;
 
     if (node.type === "rect") {
       node.width = props.width || node.width;

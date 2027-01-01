@@ -8,6 +8,7 @@ import {
 	Fragment,
 	Portal,
 } from "../src/crank.js";
+import type {Children} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
 
 describe("cleanup", () => {
@@ -388,6 +389,164 @@ describe("cleanup", () => {
 		expect(fn.callCount).toBe(2);
 	});
 
+	test("components mounted by a render which throws", () => {
+		const cleanups: Array<string> = [];
+		function* Mounted(
+			this: Context,
+			{name}: {name: string},
+		): Generator<Element> {
+			this.cleanup(() => cleanups.push(name));
+			for ({} of this) {
+				yield <span>Hello</span>;
+			}
+		}
+
+		function Thrower(this: Context): never {
+			this.cleanup(() => cleanups.push("thrower"));
+			throw new Error("boom");
+		}
+
+		expect(() =>
+			renderer.render(
+				<div>
+					<Mounted name="sibling" />
+					<p>
+						<Mounted name="nested" />
+						<Thrower />
+					</p>
+				</div>,
+				document.body,
+			),
+		).toThrow("boom");
+		expect(cleanups).toEqual(["nested", "thrower", "sibling"]);
+		expect(document.body.innerHTML).toBe("");
+	});
+
+	test("a generator component which throws before it yields", async () => {
+		const rejections: Array<unknown> = [];
+		const onRejection = (ev: PromiseRejectionEvent) => {
+			ev.preventDefault();
+			rejections.push(ev.reason);
+		};
+		window.addEventListener("unhandledrejection", onRejection);
+		const log: Array<string> = [];
+		// eslint-disable-next-line require-yield
+		function* Child(this: Context): Generator<Children> {
+			this.cleanup(() => log.push("cleanup"));
+			throw new Error("child");
+		}
+
+		function* Parent(this: Context): Generator<Children> {
+			for ({} of this) {
+				try {
+					yield <Child />;
+				} catch (err: any) {
+					yield <p>{err.message}</p>;
+				}
+			}
+		}
+
+		try {
+			renderer.render(<Parent />, document.body);
+			expect(document.body.innerHTML).toBe("<p>child</p>");
+			expect(log).toEqual(["cleanup"]);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(rejections).toEqual([]);
+		} finally {
+			window.removeEventListener("unhandledrejection", onRejection);
+		}
+	});
+
+	test("components mounted by an update which throws", () => {
+		const cleanups: Array<string> = [];
+		function* Mounted(
+			this: Context,
+			{name}: {name: string},
+		): Generator<Element> {
+			this.cleanup(() => cleanups.push(name));
+			for ({name} of this) {
+				yield <span>{name}</span>;
+			}
+		}
+
+		function Thrower(): never {
+			throw new Error("boom");
+		}
+
+		renderer.render(
+			<div>
+				<Mounted name="old" />
+			</div>,
+			document.body,
+		);
+		expect(() =>
+			renderer.render(
+				<div>
+					<Mounted name="old" />
+					<Mounted name="new" />
+					<Thrower />
+				</div>,
+				document.body,
+			),
+		).toThrow("boom");
+		expect(cleanups).toEqual(["new"]);
+		expect(document.body.innerHTML).toBe("<div><span>old</span></div>");
+		renderer.render(null, document.body);
+		expect(cleanups).toEqual(["new", "old"]);
+	});
+
+	test("component reused from a fallback throws", async () => {
+		const cleanup = Sinon.fake();
+		function* Thrower(
+			this: Context,
+			{fail}: {fail?: boolean},
+		): Generator<Element> {
+			this.cleanup(cleanup);
+			for ({fail} of this) {
+				if (fail) {
+					throw new Error("boom");
+				}
+
+				yield <span>Hello</span>;
+			}
+		}
+
+		async function Async(): Promise<Element> {
+			await new Promise((r) => setTimeout(r, 50));
+			return <b>Async</b>;
+		}
+
+		renderer.render(
+			<div>
+				<Thrower />
+			</div>,
+			document.body,
+		);
+		// The mounted component is the fallback of the pending component.
+		const p = renderer.render(
+			<div>
+				<Async />
+			</div>,
+			document.body,
+		);
+		expect(document.body.innerHTML).toBe("<div><span>Hello</span></div>");
+		// Rendering the component again reuses it from the fallback.
+		expect(() =>
+			renderer.render(
+				<div>
+					<Thrower fail={true} />
+				</div>,
+				document.body,
+			),
+		).toThrow("boom");
+		// The render which failed changes nothing.
+		expect(cleanup.callCount).toBe(0);
+		expect(document.body.innerHTML).toBe("<div><span>Hello</span></div>");
+		await p;
+		expect(document.body.innerHTML).toBe("<div><b>Async</b></div>");
+		expect(cleanup.callCount).toBe(1);
+	});
+
 	test("components can linger", async () => {
 		let fn = Sinon.fake();
 		let resolve: Function;
@@ -590,13 +749,13 @@ describe("cleanup", () => {
 		expect(cleanupA.callCount).toBe(1);
 		expect(cleanupB.callCount).toBe(1);
 		expect(document.body.innerHTML).toBe(
-			"<div><span>A</span><span>Sibling</span><span>B</span></div>",
+			"<div><span>A</span><span>B</span><span>Sibling</span></div>",
 		);
 
 		resolveA();
 		await new Promise((resolve) => setTimeout(resolve));
 		expect(document.body.innerHTML).toBe(
-			"<div><span>Sibling</span><span>B</span></div>",
+			"<div><span>B</span><span>Sibling</span></div>",
 		);
 
 		resolveB();
@@ -1172,5 +1331,32 @@ describe("cleanup", () => {
 		);
 		expect(cleanup.callCount).toBe(1);
 		expect(cleanup.lastCall.args[0]).toBe("b");
+	});
+	test("components which leave stay in place and are removed", async () => {
+		function* Leaving(this: Context, {name}: {name: string}) {
+			this.cleanup(() => new Promise((resolve) => setTimeout(resolve, 20)));
+			for ({name} of this) {
+				yield name;
+			}
+		}
+
+		const render = (names: string) =>
+			renderer.render(
+				<div>
+					{Array.from(names, (name) => (
+						<Leaving key={name} name={name} />
+					))}
+				</div>,
+				document.body,
+			);
+		render("abcd");
+		render("ad");
+		expect(document.body.innerHTML).toBe("<div>abcd</div>");
+		render("d");
+		expect(document.body.innerHTML).toBe("<div>abcd</div>");
+		render("xd");
+		expect(document.body.innerHTML).toBe("<div>xabcd</div>");
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		expect(document.body.innerHTML).toBe("<div>xd</div>");
 	});
 });

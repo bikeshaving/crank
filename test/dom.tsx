@@ -1,7 +1,8 @@
 import {describe, test, beforeEach, afterEach, expect} from "@b9g/libuild/test";
 /// <ref lib="dom" />
-import {Copy, createElement, Fragment, Raw} from "../src/crank.js";
-import type {Context} from "../src/crank.js";
+import * as Sinon from "sinon";
+import {Copy, createElement, Fragment, Raw, Renderer} from "../src/crank.js";
+import type {Children, Context} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
 
 describe("dom", () => {
@@ -514,6 +515,237 @@ describe("dom", () => {
 		div.innerHTML = "<span>child</span>";
 		renderer.render(<div>{null}</div>, document.body);
 		expect(document.body.innerHTML).toBe("<div><span>child</span></div>");
+	});
+
+	test("props which have not changed are left alone", () => {
+		const render = (title: string) =>
+			renderer.render(
+				<div class="a" title={title}>
+					text
+				</div>,
+				document.body,
+			);
+		render("1");
+		const div = document.body.firstChild as HTMLDivElement;
+		div.classList.add("b");
+		render("2");
+		expect(document.body.innerHTML).toBe(
+			'<div class="a b" title="2">text</div>',
+		);
+	});
+
+	test("props which users change are compared with the DOM", () => {
+		const render = () =>
+			renderer.render(
+				<div>
+					<input value="a" />
+					<input type="checkbox" checked={false} />
+					<details open={false} />
+				</div>,
+				document.body,
+			);
+		render();
+		const [input, checkbox, details] = Array.from(
+			document.body.firstChild!.childNodes,
+		) as [HTMLInputElement, HTMLInputElement, HTMLDetailsElement];
+		input.value = "b";
+		checkbox.checked = true;
+		details.open = true;
+		render();
+		expect(input.value).toBe("a");
+		expect(checkbox.checked).toBe(false);
+		expect(details.open).toBe(false);
+	});
+
+	test("objects in props can be mutated", () => {
+		const style: Record<string, string> = {color: "red"};
+		const render = () => renderer.render(<div style={style} />, document.body);
+		render();
+		style.color = "blue";
+		render();
+		expect((document.body.firstChild as HTMLDivElement).style.color).toBe(
+			"blue",
+		);
+	});
+
+	test("innerHTML is replaced by the same children", () => {
+		const child = <Raw value={document.createElement("b")} />;
+		renderer.render(<div>{child}</div>, document.body);
+		renderer.render(<div innerHTML="<i></i>">{child}</div>, document.body);
+		expect(document.body.innerHTML).toBe("<div><i></i></div>");
+		renderer.render(<div>{child}</div>, document.body);
+		expect(document.body.innerHTML).toBe("<div><b></b></div>");
+	});
+
+	test("a component which refreshes with a new node is inserted", () => {
+		let ctx!: Context;
+		let tag = "b";
+		function* Component(this: Context): Generator<Children> {
+			ctx = this;
+			for ({} of this) {
+				yield createElement(tag, null, tag);
+			}
+		}
+
+		renderer.render(
+			<div>
+				<i>1</i>
+				<Fragment>
+					<Component />
+				</Fragment>
+				{null}
+				<Fragment>
+					<i>2</i>
+				</Fragment>
+				<i>3</i>
+			</div>,
+			document.body,
+		);
+		const insertBefore = Sinon.spy(Node.prototype, "insertBefore");
+		try {
+			tag = "u";
+			ctx.refresh();
+			expect(document.body.innerHTML).toBe(
+				"<div><i>1</i><u>u</u><i>2</i><i>3</i></div>",
+			);
+			tag = "s";
+			ctx.refresh();
+			expect(document.body.innerHTML).toBe(
+				"<div><i>1</i><s>s</s><i>2</i><i>3</i></div>",
+			);
+			expect(insertBefore.callCount).toBe(4);
+		} finally {
+			insertBefore.restore();
+		}
+	});
+
+	test("custom renderers can insert the nodes of a refreshed component", () => {
+		let ctx!: Context;
+		let tags: Array<string> = [];
+		function* Component(this: Context): Generator<Children> {
+			ctx = this;
+			for ({} of this) {
+				yield tags.map((tag) => createElement(tag, {key: tag}));
+			}
+		}
+
+		const calls: Array<string> = [];
+		const renderer1 = new Renderer<any, any>({
+			create: ({tag}) => String(tag),
+			arrange: ({node, children}) =>
+				void calls.push(`arrange ${node}: ${children.join()}`),
+			insert: ({node, parentNode, nextNode}) =>
+				void calls.push(`insert ${node} in ${parentNode} before ${nextNode}`),
+		});
+		const render = (el: Children) => renderer1.render(<main>{el}</main>, {});
+		const refresh = (...tags1: Array<string>) => {
+			calls.length = 0;
+			tags = tags1;
+			ctx.refresh();
+			return calls.filter((call) => call.includes("main"));
+		};
+		render([
+			<i key="i" />,
+			<Fragment key="f">
+				<Component />
+				{null}
+			</Fragment>,
+			<Fragment key="g">{[<u />]}</Fragment>,
+		]);
+		expect(refresh("a", "b")).toEqual([
+			"insert b in main before u",
+			"insert a in main before b",
+		]);
+		expect(refresh("a", "b")).toEqual([]);
+		expect(refresh("b", "a")).toEqual(["arrange main: i,b,a,u"]);
+		expect(refresh("s")).toEqual(["insert s in main before u"]);
+
+		render([<i key="i" />, <Component key="c" />]);
+		expect(refresh("b")).toEqual(["arrange main: i,b"]);
+	});
+
+	test("a component which refreshes leaves the nodes of others in place", () => {
+		let ctx!: Context;
+		let isShown = false;
+		function* Component(this: Context): Generator<Children> {
+			ctx = this;
+			for ({} of this) {
+				yield isShown && <b />;
+			}
+		}
+
+		document.body.innerHTML = "<script></script>";
+		renderer.render([<i />, <Component />], document.body);
+		expect(document.body.innerHTML).toBe("<i></i><script></script>");
+		isShown = true;
+		ctx.refresh();
+		expect(document.body.innerHTML).toBe("<i></i><b></b><script></script>");
+
+		renderer.render([<i />, <Component />, <u />], document.body);
+		isShown = false;
+		ctx.refresh();
+		document.body.insertBefore(
+			document.createElement("s"),
+			document.body.querySelector("u"),
+		);
+		isShown = true;
+		ctx.refresh();
+		expect(document.body.innerHTML).toBe(
+			"<i></i><s></s><b></b><u></u><script></script>",
+		);
+		document.body.querySelector("s")!.remove();
+		document.body.querySelector("script")!.remove();
+	});
+
+	test("refreshing a component leaves its siblings alone", () => {
+		let ctx!: Context;
+		let tag = "b";
+		function* Component(this: Context) {
+			ctx = this;
+			for ({} of this) {
+				const Tag = tag as any;
+				yield <Tag>{tag}</Tag>;
+			}
+		}
+
+		renderer.render(
+			<div>
+				<i />
+				<Component />
+				<u />
+			</div>,
+			document.body,
+		);
+		const div = document.body.firstChild as HTMLDivElement;
+		const insertBefore = Sinon.spy(div, "insertBefore");
+		ctx.refresh();
+		expect(insertBefore.callCount).toBe(0);
+		tag = "s";
+		ctx.refresh();
+		expect(div.innerHTML).toBe("<i></i><s>s</s><u></u>");
+	});
+
+	test("an option which refreshes is selected by its select", async () => {
+		let ctx!: Context;
+		let value = "a";
+		function* Option(this: Context) {
+			ctx = this;
+			for ({} of this) {
+				yield <option value={value}>{value}</option>;
+			}
+		}
+
+		renderer.render(
+			<select value="b">
+				<option value="c">c</option>
+				<Option />
+			</select>,
+			document.body,
+		);
+		const select = document.body.firstChild as HTMLSelectElement;
+		value = "b";
+		ctx.refresh();
+		expect(select.value).toBe("b");
 	});
 
 	test("unknown attribute", () => {

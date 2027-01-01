@@ -1,5 +1,6 @@
 import type {Children, Component, Context} from "./crank.js";
-import {createElement} from "./crank.js";
+import {createElement, Raw} from "./crank.js";
+import {isStreaming} from "./html.js";
 
 /**
  * Creates a lazy-loaded component from an initializer function.
@@ -54,7 +55,7 @@ async function SuspenseFallback(
 	}: {
 		children: Children;
 		timeout: number;
-		schedule: () => Promise<unknown>;
+		schedule: () => unknown;
 	},
 ): Promise<Children> {
 	this.schedule(schedule);
@@ -69,11 +70,50 @@ function SuspenseChildren(
 		schedule,
 	}: {
 		children: Children;
-		schedule: () => Promise<unknown>;
+		schedule: () => unknown;
 	},
 ) {
 	this.schedule(schedule);
 	return children;
+}
+
+/** Replaces a fallback which has been written to a stream. */
+function* SuspenseTemplate(
+	this: Context,
+	{
+		name,
+		fallback,
+		children,
+	}: {name: string; fallback: Children; children: Children},
+): Generator<Children> {
+	for ({name, fallback, children} of this) {
+		let isRendered = false;
+		this.schedule(() => (isRendered = true));
+		try {
+			yield createElement("template", {for: name}, children);
+		} catch (err) {
+			if (isRendered) {
+				throw err;
+			}
+
+			// The rest of the document does not need the children, so the error is
+			// thrown after the fallback has taken their place.
+			yield [
+				createElement("template", {for: name}, fallback),
+				createElement(SuspenseError, {err}),
+			];
+		}
+	}
+}
+
+async function* SuspenseError(
+	this: Context,
+	{err}: {err: unknown},
+): AsyncGenerator<Children> {
+	for await ({err} of this) {
+		yield null;
+		throw err;
+	}
 }
 
 /**
@@ -103,6 +143,8 @@ export async function* Suspense(
 	}: {children: Children; fallback: Children; timeout?: number},
 ): AsyncGenerator<Children> {
 	const controller = this.consume(SuspenseListController);
+	// What is in a stream is not held back for the rest of a list.
+	const isInStream = isStreaming(this);
 	this.provide(SuspenseListController, undefined);
 	for await ({children, fallback, timeout} of this) {
 		if (timeout == null) {
@@ -113,7 +155,31 @@ export async function* Suspense(
 			}
 		}
 
-		if (!controller) {
+		if (this.isHydrating) {
+			// The document already has the children, so a fallback would only
+			// replace them.
+			yield controller
+				? createElement(SuspenseChildren, {children, schedule: () => {}})
+				: children;
+			continue;
+		}
+
+		if (isInStream) {
+			// What has been sent cannot be removed, so the browser replaces the
+			// fallback with the template.
+			const name = "crank-" + Math.random().toString(36).slice(2);
+			yield createElement(SuspenseFallback, {
+				timeout: timeout!,
+				children: [
+					createElement(Raw, {value: `<?start name="${name}">`}),
+					fallback,
+					createElement(Raw, {value: "<?end>"}),
+				],
+				schedule: () => {},
+			});
+			yield createElement(SuspenseTemplate, {name, fallback, children});
+			continue;
+		} else if (!controller) {
 			yield createElement(SuspenseFallback, {
 				timeout: timeout!,
 				children: fallback,

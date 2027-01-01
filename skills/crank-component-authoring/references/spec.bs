@@ -394,6 +394,13 @@ Note: In the DOM [=renderer=], the [=element value=] is a DOM Node or array of D
 
 Note: This section is specific to the DOM and HTML [=renderers=]. Both follow the same rules, so that the HTML [=renderer=] prints what the DOM [=renderer=] would have rendered. The shared tables are in `src/_attrs.ts`, and `test/props.tsx` checks the rules against every property which the browser defines.
 
+## Unchanged Props ## {#unchanged-props}
+
+A prop with the same value as in the last render is skipped, so changes which were made to the element from outside stay. There are two exceptions:
+
+1. Props which users and browsers change are always compared with the element: `checked`, `currentTime`, `indeterminate`, `muted`, `open`, `playbackRate`, `scrollLeft`, `scrollTop`, `selected`, `value` and `volume`, and anything with the `prop:` prefix.
+2. Objects are always applied, because they might have been mutated.
+
 ## Boolean and Nullish Props ## {#boolean-props}
 
 1. `null` and `undefined` mean that the prop is not there. The element is what it would be if the prop had never been set, which is also what happens when a prop is left out of a later render.

@@ -33,7 +33,7 @@ The object passed to every component as its `this` value. Provides:
 The class responsible for converting element trees into nodes in a target environment (DOM, HTML strings, Canvas, Terminal, etc.). Maintains a cache of element trees by root and coordinates diffing and committing.
 
 ### RenderAdapter
-An interface defining how elements map to nodes in a specific environment. Contains methods like `create`, `patch`, `arrange`, `remove`, `text`, `raw`, `adopt`, `scope`, `read`, and `finalize`.
+An interface defining how elements map to nodes in a specific environment. Contains methods like `create`, `patch`, `arrange`, `insert`, `remove`, `text`, `raw`, `adopt`, `scope`, `read`, and `finalize`.
 
 ---
 
@@ -156,13 +156,15 @@ this.refresh(() => count++); // update state then re-render
 ```
 
 ### schedule(callback)
-Runs after nodes are created but before insertion into DOM:
+Runs after nodes are created but before insertion into DOM, and before the nodes which the component already has are updated:
 
 ```jsx
 this.schedule(() => {
   // DOM nodes exist but aren't visible yet
 });
 ```
+
+If the callback returns a promise, the component is not shown or updated until it settles.
 
 ### after(callback)
 Runs after the component is fully rendered and live in DOM:
