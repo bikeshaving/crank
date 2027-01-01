@@ -1,4 +1,4 @@
-import {createElement, Portal, Raw, Renderer} from "./crank.js";
+import {Copy, createElement, Fragment, Portal, Renderer} from "./crank.js";
 import type {Children, Context, ElementValue, RenderAdapter} from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
@@ -185,8 +185,8 @@ interface TextNode {
 	isHeld?: boolean;
 	// Whether the element is in the late nodes of a stream.
 	isLate?: boolean;
-	// Whether a template starts or ends with this node.
-	isTemplate?: boolean;
+	// Whether the element is a template which replaces something in a stream.
+	isReplacement?: boolean;
 	// Returns what is written to a stream, if it is not the value.
 	write?(): string;
 }
@@ -201,12 +201,13 @@ interface StreamScope {
 	parent: StreamScope | undefined;
 	/** The element, or the root. It is defined when the element is patched. */
 	node: TextNode | undefined;
+	/** Whether something in the element was added before it was patched. */
+	isHeld?: boolean;
 }
 
 interface LateNode {
 	node: TextNode;
 	scope: StreamScope;
-	isTemplate: boolean;
 }
 
 /** Whether an element, or one which it is in, is held. */
@@ -245,8 +246,6 @@ class StreamRoot {
 	 * them until then do not have to be written again.
 	 */
 	declare late: Array<LateNode>;
-	/** Whether nodes which are added are in a template. */
-	declare isTemplate: boolean;
 	/** Whether the document is done. */
 	declare isDone: boolean;
 	declare renderer: HTMLRenderer;
@@ -266,8 +265,8 @@ class StreamRoot {
 	/** What has been written but not flushed to the stream. */
 	declare buffer: string;
 	declare timer: ReturnType<typeof setTimeout> | undefined;
-	/** The fallbacks by the id prop of their component. */
-	declare fallbacks: Map<unknown, FallbackState>;
+	/** The names of the <?start name> markers which have been written. */
+	declare names: Set<string>;
 	/** Whether the script which replaces placeholders has been written. */
 	declare hasScript: boolean;
 	/**
@@ -281,7 +280,6 @@ class StreamRoot {
 	) {
 		this.current = this as unknown as TextNode;
 		this.late = [];
-		this.isTemplate = false;
 		this.isDone = false;
 		this.renderer = renderer;
 		this.sent = "";
@@ -293,7 +291,7 @@ class StreamRoot {
 		this.stop = undefined;
 		this.buffer = "";
 		this.timer = undefined;
-		this.fallbacks = new Map();
+		this.names = new Set();
 		this.hasScript = false;
 		this.nonce = undefined;
 	}
@@ -305,16 +303,18 @@ class StreamRoot {
 		}
 
 		node.isHeld = false;
-		if (isHeld(scope)) {
+		if (!scope.node) {
+			// The element which it is in is written as a whole.
+			scope.isHeld = true;
+			return;
+		} else if (isHeld(scope)) {
 			// It is written with the element which it is in.
 			return;
 		} else if (scope.node === this.current) {
 			this.write(printWrite(node));
 		} else {
-			const isTemplate = this.isTemplate || !!node.isTemplate;
-			this.isTemplate = node.isTemplate ?? this.isTemplate;
 			node.isLate = node.isHeld = true;
-			this.late.push({node, scope, isTemplate});
+			this.late.push({node, scope});
 			this.schedule();
 		}
 	}
@@ -330,7 +330,7 @@ class StreamRoot {
 					s = s.parent;
 				}
 
-				if (!s || late.isTemplate) {
+				if (!s || late.node.isReplacement) {
 					return true;
 				}
 
@@ -373,7 +373,13 @@ class StreamRoot {
 			isDone = current === node;
 			this.current = current.parent!;
 			current.parent = undefined;
-			this.write(`</${/^<([^\s>]+)/.exec(current.open!)![1]}>`);
+			// A template which has nothing to replace is opened without a tag.
+			if (current.open) {
+				this.write(`</${/^<([^\s>]+)/.exec(current.open)![1]}>`);
+				if (current.isReplacement) {
+					this.write(this.printPatch(current.props!.for));
+				}
+			}
 		}
 
 		this.writeLate(this.current);
@@ -454,52 +460,38 @@ class StreamRoot {
 		}
 	}
 
-	getFallback(id: unknown): FallbackState {
-		let state = this.fallbacks.get(id);
-		if (!state) {
-			state = {
-				name: "crank-" + this.fallbacks.size,
-				children: undefined,
-				isLate: false,
-				isShown: false,
-				isWritten: false,
-			};
-			this.fallbacks.set(id, state);
-		}
-
-		return state;
-	}
-
-	printEnd(name: string): string {
+	/** Prints the script which applies a template. */
+	printPatch(name: string): string {
 		const nonce =
 			this.nonce === undefined ? "" : ` nonce="${escape(this.nonce)}"`;
 		// The script which defines $crank() is only written once.
 		const script = this.hasScript ? "" : PATCH_SCRIPT;
 		this.hasScript = true;
-		return `</template>${OPEN_SCRIPT}${nonce}>${script}$crank("${name}")</script>`;
+		return `${OPEN_SCRIPT}${nonce}>${script}$crank("${name}")</script>`;
 	}
 
 	/** Closes the stream when no component is going to write anything else. */
 	async end(): Promise<string> {
 		this.isDone = true;
 		this.schedule();
-		try {
-			for (
-				let running;
-				!this.failed && (running = getRunning(this.renderer.cache.get(this)));
-			) {
+		for (
+			let running;
+			!this.failed && (running = getRunning(this.renderer.cache.get(this)));
+		) {
+			try {
 				await new Promise((resolve, reject) => {
 					this.stop = resolve as () => void;
 					running.then(resolve, reject);
 				});
-				// What has been diffed is committed.
-				await new Promise((resolve) => setTimeout(resolve));
+			} catch (err) {
+				// The document is complete without what failed.
+				if (this.error === undefined) {
+					this.error = err;
+				}
 			}
-		} catch (err) {
-			// The document is complete without what failed.
-			if (this.error === undefined) {
-				this.error = err;
-			}
+
+			// What has been diffed is committed.
+			await new Promise((resolve) => setTimeout(resolve));
 		}
 
 		this.flush();
@@ -571,16 +563,6 @@ const PATCH_SCRIPT =
 	"s.replaceWith(...(t.content||t).childNodes);" +
 	"t.remove()" +
 	"}";
-interface FallbackState {
-	name: string;
-	children: Children;
-	/** Whether the fallback has been asked for. */
-	isLate: boolean;
-	/** Whether the fallback has been rendered. */
-	isShown: boolean;
-	/** Whether the fallback has been written. */
-	isWritten: boolean;
-}
 
 // This is only used in this module.
 const Stream = Symbol.for("crank.Stream") as any;
@@ -590,92 +572,32 @@ export function isStreaming(ctx: Context): boolean {
 	return !!ctx.consume(Stream);
 }
 
-/**
- * Renders its children, for components which show a fallback first. What has
- * been sent to a stream cannot be removed, so the browser replaces them with
- * the children of the StreamReplacement which has the same id. Outside of a
- * stream, it only renders its children.
- *
- * @param id - Any value which is unique to the fallback, like an object.
- */
-export function StreamFallback(
-	this: Context,
-	{id, children}: {id: unknown; children?: Children},
-): Children {
-	const stream: StreamRoot | undefined = this.consume(Stream);
-	if (!stream) {
-		return children;
-	}
-
-	const state = stream.getFallback(id);
-	state.children = children;
-	state.isLate = true;
-	this.schedule(() => (state.isShown = true));
-	const start: TextNode = {
-		write() {
-			state.isWritten = true;
-			return `<?start name="${state.name}">`;
-		},
-	};
-	return [
-		createElement(Raw, {value: start}),
-		children,
-		createElement(Raw, {value: "<?end>"}),
-	];
-}
-
-/**
- * Renders its children. In a stream, they replace the StreamFallback which has
- * the same id, if it has been sent.
- */
-export function* StreamReplacement(
-	this: Context,
-	{id, children}: {id: unknown; children?: Children},
-): Generator<Children> {
-	const stream: StreamRoot | undefined = this.consume(Stream);
-	for ({id, children} of this) {
-		if (!stream) {
-			yield children;
-			continue;
-		}
-
-		const state = stream.getFallback(id);
-		const before: TextNode = {
-			isTemplate: true,
-			write: () => (state.isWritten ? `<template for="${state.name}">` : ""),
-		};
-		const after: TextNode = {
-			isTemplate: false,
-			write: () => (state.isWritten ? stream.printEnd(state.name) : ""),
-		};
-		try {
-			yield [
-				createElement(Raw, {value: before}),
-				children,
-				createElement(Raw, {value: after}),
-			];
-		} catch (err) {
-			if (!state.isLate) {
-				throw err;
-			}
-
-			// The rest of the document does not need the children. The render
-			// rejects when it is finished.
-			if (stream.error === undefined) {
-				stream.error = err;
-			}
-
-			yield state.isShown ? null : state.children;
-		}
-	}
-}
-
-function StreamProvider(
+function* StreamProvider(
 	this: Context,
 	{stream, children}: {stream: StreamRoot; children: Children},
-): Children {
+): Generator<Children> {
 	this.provide(Stream, stream);
-	return children;
+	let isSync = true;
+	Promise.resolve().then(() => (isSync = false));
+	for ({children, stream} of this) {
+		let next: Children = createElement(Fragment, null, children);
+		while (next) {
+			try {
+				yield next;
+				next = undefined;
+			} catch (err) {
+				if (isSync || stream.error === err) {
+					throw err;
+				} else if (stream.error === undefined) {
+					stream.error = err;
+				}
+
+				// The rest of the document does not need what failed after it was
+				// first rendered. If this is the first render, the copy fails too.
+				next = createElement(Copy);
+			}
+		}
+	}
 }
 
 /**
@@ -765,9 +687,11 @@ function isSelectedByText(
 function print(node: TextNode | string): string {
 	return typeof node === "string"
 		? node
-		: node.children
-			? node.value + join(node.children) + node.closing
-			: node.value || "";
+		: node.isReplacement
+			? join(node.children!)
+			: node.children
+				? node.value + join(node.children) + node.closing
+				: node.value || "";
 }
 
 /** Prints a node which is being written to a stream. */
@@ -783,9 +707,10 @@ function printWrite(node: TextNode | string): string {
 	let result = node.value!;
 	for (const child of node.children) {
 		// What is in an element which is written as a whole is already in place.
-		if (typeof child === "string" || child.isTemplate === undefined) {
-			result += printWrite(child);
-		}
+		result +=
+			typeof child === "object" && child.isReplacement
+				? child.children!.map(printWrite).join("")
+				: printWrite(child);
 	}
 
 	return result + node.closing;
@@ -920,7 +845,18 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 		}): ElementValue<TextNode> {
 			if (root instanceof StreamRoot) {
 				if (typeof value === "string") {
-					value = {value};
+					const html = value;
+					const match = /^<\?start name="([^"]*)">$/.exec(html);
+					value = {
+						value: html,
+						write() {
+							if (match) {
+								root.names.add(match[1]);
+							}
+
+							return html;
+						},
+					};
 				}
 
 				root.add(value, scope);
@@ -954,6 +890,17 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 
 			const {name, parent} = scope as StreamScope;
 			scope.node = node;
+			if (tag === "template" && typeof props.for === "string") {
+				node.isReplacement = true;
+				node.write = () =>
+					root.names.has(props.for)
+						? node.value +
+							node.children!.map(printWrite).join("") +
+							node.closing +
+							root.printPatch(props.for)
+						: node.children!.map(printWrite).join("");
+			}
+
 			if (node.parent) {
 				// It is still open.
 				return;
@@ -961,13 +908,19 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 				node.closing === undefined &&
 				parent!.node === root.current &&
 				!parent!.node.isHeld &&
+				!scope.isHeld &&
 				!voidTags.has(tag) &&
 				!node.isHeld &&
 				!hasOwnContents(tag, props, name) &&
 				!isSelectedByText(tag, props, name)
 			) {
 				node.props = props;
-				root.open(node, printOpen(tag, props, name, []));
+				root.open(
+					node,
+					node.isReplacement && !root.names.has(props.for)
+						? ""
+						: printOpen(tag, props, name, []),
+				);
 			} else if (typeof props.copy !== "string") {
 				root.hold(node, scope);
 			}

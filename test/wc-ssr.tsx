@@ -1113,11 +1113,14 @@ describe("wc SSR streaming", () => {
 		);
 		await wait();
 		const own = `<${name}><b>own</b></${name}>`;
+		const name1 = /<\?start name="([^"]*)">/.exec(stream.text())![1];
 		expect(stream.text()).toBe(
-			`<div><?start name="crank-0">${own}<?end></div>`,
+			`<div><?start name="${name1}">${own}<?end></div>`,
 		);
 		slow.resolve();
-		expect(await result).toContain(`<template for="crank-0">${own}</template>`);
+		expect(await result).toContain(
+			`<template for="${name1}">${own}</template>`,
+		);
 	});
 
 	test("a Suspense component which fails still finishes the document", async () => {
@@ -1157,7 +1160,7 @@ describe("wc SSR streaming", () => {
 		expect(err.message).toBe("boom");
 		expect(stream.aborted()).toBe(undefined);
 		expect(stream.text()).toContain("shadow</template>");
-		expect(stream.text().endsWith("<p>after</p></div>")).toBe(true);
+		expect(stream.text()).toContain("<p>after</p></div>");
 	});
 
 	for (const isAsync of [false, true]) {
