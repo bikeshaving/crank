@@ -107,16 +107,16 @@
   the browser puts them where the fallback was.
   ```html
   <h1>Posts</h1>
-  <?start name="crank-0"><p>Loading…</p><?end>
+  <?start name="crank-k3v9x2"><p>Loading…</p><?end>
   <footer>About</footer>
-  <template for="crank-0"><ul>…</ul></template>
+  <template for="crank-k3v9x2"><ul>…</ul></template>
   ```
   Browsers which support `<template for>` do the replacement themselves, and
   a small inline script does it in the others. Children which are ready
   within the timeout are written in place with no markers. A `SuspenseList`
-  has no effect in a stream. Other components can do the same with
-  `StreamFallback`, `StreamReplacement` and `isStreaming()`, which are exported
-  from `@b9g/crank/html`.
+  has no effect in a stream. Other components can do the same: the
+  `isStreaming()` function, which is exported from `@b9g/crank/html`, returns
+  whether a component is being rendered to a stream.
 
 - **Keyed elements keep their state when they are moved**
   Focus, animations and the contents of iframes used to be reset. This needs

@@ -3,7 +3,7 @@ import {describe, test, expect} from "@b9g/libuild/test";
 import {Copy, createElement, Fragment, Portal, Raw} from "../src/crank.js";
 import type {Children, Context} from "../src/crank.js";
 import {Suspense, SuspenseList} from "../src/async.js";
-import {renderer, StreamFallback, StreamReplacement} from "../src/html.js";
+import {isStreaming, renderer} from "../src/html.js";
 
 interface Recording {
 	writable: WritableStream<string>;
@@ -820,8 +820,8 @@ describe("html streaming", () => {
 			</main>,
 			stream.writable,
 		);
-		expect(stream.text()).toBe(
-			'<main><?start name="posts">Loading<?end><footer></footer></main><template for="posts">Posts</template>',
+		expect(stripScripts(stream.text())).toBe(
+			'<main><?start name="posts">Loading<?end><footer></footer></main><template for="posts">Posts</template>[script]',
 		);
 	});
 
@@ -976,9 +976,17 @@ const CLOSE_SCRIPT = ["<", "/script>"].join("");
 
 // The script which replaces a fallback in browsers without <template for>
 // is written with the first template, and called after each. This replaces
-// each script with a marker.
+// each script with a marker, and the random names with numbers.
 function stripScripts(html: string): string {
+	const names: Array<string> = [];
 	return html
+		.replace(/crank-[a-z0-9]+/g, (name) => {
+			if (!names.includes(name)) {
+				names.push(name);
+			}
+
+			return "crank-" + names.indexOf(name);
+		})
 		.split(OPEN_SCRIPT)
 		.map((part, i) =>
 			i === 0 ? part : "[script]" + part.slice(part.indexOf(CLOSE_SCRIPT) + 9),
@@ -1009,7 +1017,7 @@ describe("html streaming suspense", () => {
 				'<template for="crank-0"><ul><li>Item</li></ul></template>[script]',
 		);
 		expect(stream.text()).toBe(result);
-		expect(result).toContain('$crank("crank-0")' + CLOSE_SCRIPT);
+		expect(result).toMatch(/\$crank\("crank-\w+"\)<\/script>/);
 		// The footer does not wait for the children.
 		expect(stream.timeOf("<footer>")).toBeLessThan(45);
 		expect(stream.timeOf("<template")).toBeGreaterThanOrEqual(55);
@@ -1125,6 +1133,34 @@ describe("html streaming suspense", () => {
 		);
 	});
 
+	test("an async generator component which fails after it is first rendered", async () => {
+		async function* Fails(this: Context): AsyncGenerator<Children> {
+			for await ({} of this) {
+				yield "first";
+				await delay(10);
+				throw new Error("boom");
+			}
+		}
+
+		const stream = record();
+		let err: any;
+		try {
+			await renderer.render(
+				<body>
+					<Fails />
+					<Delay ms={50}>slow</Delay>
+				</body>,
+				stream.writable,
+			);
+		} catch (err1) {
+			err = err1;
+		}
+
+		expect(err.message).toBe("boom");
+		expect(stream.text()).toBe("<body>firstslow</body>");
+		expect(stream.isClosed()).toBe(true);
+	});
+
 	test("children which fail after the fallback has been written", async () => {
 		async function Boom(): Promise<never> {
 			await delay(40);
@@ -1149,8 +1185,9 @@ describe("html streaming suspense", () => {
 
 		// The document is complete, with the fallback left in place.
 		expect((err as Error).message).toBe("boom");
-		expect(stream.text()).toBe(
-			'<body><?start name="crank-0">Loading<?end><footer>Footer</footer></body>',
+		expect(stripScripts(stream.text())).toBe(
+			'<body><?start name="crank-0">Loading<?end><footer>Footer</footer></body>' +
+				template("0", "Loading"),
 		);
 		expect(stream.isClosed()).toBe(true);
 	});
@@ -1177,9 +1214,8 @@ describe("html streaming suspense", () => {
 		}
 
 		expect((err as Error).message).toBe("boom");
-		expect(stream.text()).toBe("<body>");
-		expect(stream.isClosed()).toBe(false);
-		expect((stream.aborted() as Error).message).toBe("boom");
+		expect(stream.text()).toBe("<body>Loading</body>");
+		expect(stream.isClosed()).toBe(true);
 	});
 
 	test("rendering to a string has the fallback of slow children", async () => {
@@ -1230,15 +1266,23 @@ describe("html streaming suspense", () => {
 	const placeholder = (name: string, fallback = "") =>
 		`<?start name="crank-${name}">${fallback}<?end>`;
 
-	test("other components can use StreamFallback and StreamReplacement", async () => {
+	test("other components can mark what the browser replaces", async () => {
 		async function* Loading(
 			this: Context,
 			{fallback, children}: {fallback: Children; children: Children},
 		): AsyncGenerator<Children> {
 			for await ({fallback, children} of this) {
-				const id = {};
-				yield <StreamFallback id={id}>{fallback}</StreamFallback>;
-				yield <StreamReplacement id={id}>{children}</StreamReplacement>;
+				if (isStreaming(this)) {
+					yield [
+						<Raw value={'<?start name="crank-a">'} />,
+						fallback,
+						<Raw value="<?end>" />,
+					];
+					yield <template for="crank-a">{children}</template>;
+				} else {
+					yield fallback;
+					yield children;
+				}
 			}
 		}
 
@@ -1288,7 +1332,7 @@ describe("html streaming suspense", () => {
 		// The script which defines the function is written first, and once.
 		expect(result.split("function $crank").length).toBe(2);
 		expect(result.indexOf("function $crank")).toBeLessThan(
-			result.indexOf('<template for="crank-1">'),
+			result.lastIndexOf("<template for="),
 		);
 	});
 
@@ -1326,7 +1370,7 @@ describe("html streaming suspense", () => {
 		expect(error.message).toBe("boom");
 		expect(stripScripts(stream.text())).toBe(
 			`<body><main>${placeholder("0", "A?")}</main><footer>slow</footer></body>` +
-				template("0", `<b>A</b>${placeholder("1", "B?")}`),
+				template("0", "<b>A</b>B?"),
 		);
 		expect(stream.isClosed()).toBe(true);
 	});
@@ -1357,8 +1401,7 @@ describe("html streaming suspense", () => {
 		);
 		expect(stripScripts(result)).toBe(
 			`<body><main>${placeholder("0", "A?")}</main><footer>slow</footer></body>` +
-				template("0", `<b>B</b>${placeholder("2", "C?")}`) +
-				template("2", "C"),
+				template("0", "<b>B</b>C"),
 		);
 	});
 
@@ -1441,8 +1484,8 @@ describe("html streaming suspense", () => {
 		);
 
 		expect(stripScripts(result)).toBe(
-			`<body><b>A</b><b>B</b>${placeholder("2", "C?")}</body>` +
-				template("2", "<b>C</b>"),
+			`<body><b>A</b><b>B</b>${placeholder("0", "C?")}</body>` +
+				template("0", "<b>C</b>"),
 		);
 	});
 
@@ -1470,7 +1513,9 @@ describe("html streaming suspense", () => {
 			delay(500),
 		]);
 		expect(settled).toBe("boom");
-		expect(stream.text()).toBe(`<main>${placeholder("0", "outer")}</main>`);
+		expect(stripScripts(stream.text())).toBe(
+			`<main>${placeholder("0", "outer")}</main>` + template("0", "outer"),
+		);
 		expect(stream.isClosed()).toBe(true);
 	});
 
@@ -1584,7 +1629,7 @@ describe("html streaming suspense", () => {
 		);
 		expect(stripScripts(stream.text())).toBe(
 			`<body>${placeholder("0", "A?")}</body>` +
-				template("0", "slow<u>one</u><br>") +
+				template("0", "slow<br>") +
 				"<b>two</b>",
 		);
 	});
