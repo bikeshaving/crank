@@ -1609,7 +1609,7 @@ describe("html streaming suspense", () => {
 				this.schedule(() => this.refresh());
 				yield <u>one</u>;
 				yield (
-					<Delay ms={5}>
+					<Delay ms={50}>
 						<b>two</b>
 					</Delay>
 				);
