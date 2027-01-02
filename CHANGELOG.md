@@ -76,6 +76,10 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **Function components render again after an error** (#363)
+  When a function component threw or its promise rejected, it rendered nothing
+  from then on, even if later renders succeeded.
+
 - **Elements which are reused while a render is pending are updated.** When a
   component got new children and refreshed before they had finished rendering,
   the old children stayed in the document. It also happened with `<Copy />`.

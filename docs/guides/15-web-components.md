@@ -362,7 +362,7 @@ to another form.
 | When | What happens |
 |---|---|
 | The element is created | Its shadow root is attached. Nothing is rendered. |
-| It is added to the document | It renders right away, or on `DOMContentLoaded` if the page is still loading. |
+| It is added to the document | It renders right away, or once the page is parsed if it is still loading. |
 | An attribute for one of its props changes | It re-renders. |
 | It is moved in the document | It keeps its state and re-renders. |
 | It is removed from the document | It unmounts, and `cleanup` callbacks run. |

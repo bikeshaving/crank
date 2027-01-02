@@ -376,9 +376,9 @@ interface Placeholder {
 
 interface CustomElementState {
 	registry: Map<string, Definition>;
-	// By id. An entry lives as long as its node, because a node Crank keeps
-	// across renders (copy, a reused element) expands again.
-	placeholders: Map<string, Placeholder>;
+	// By id, for each root. An entry lives as long as its node, because a node
+	// Crank keeps across renders (copy, a reused element) expands again.
+	getPlaceholders(root: unknown): Map<string, Placeholder>;
 	pattern: RegExp;
 }
 
@@ -414,13 +414,15 @@ function then<T, U>(
 function expand(
 	renderer: HTMLRenderer,
 	html: Promise<string> | string,
+	root: unknown,
 ): Promise<string> | string {
 	return then(html, (html) => {
-		const {registry, placeholders, pattern} = states.get(renderer)!;
+		const {registry, getPlaceholders, pattern} = states.get(renderer)!;
 		if (!registry.size) {
 			return html;
 		}
 
+		const placeholders = getPlaceholders(root);
 		const parts: Array<Promise<string> | string> = [];
 		let isAsync = false;
 		let last = 0;
@@ -429,7 +431,7 @@ function expand(
 			last = match.index + match[0].length;
 			const placeholder = placeholders.get(match[1]);
 			if (placeholder) {
-				const part = expandElement(renderer, placeholder);
+				const part = expandElement(renderer, placeholder, root);
 				if (part instanceof Promise) {
 					// A later element may throw before anything reads this one.
 					part.catch(() => {});
@@ -449,8 +451,22 @@ function expand(
 
 // Turns the props which are printed in a different form into attributes, so
 // that render reads the same values from the element as the browser would.
-function normalizeProps(props: Record<string, any>): Record<string, any> {
-	props = {...props};
+function normalizeProps(original: Record<string, any>): Record<string, any> {
+	const props: Record<string, any> = {};
+	for (const name in original) {
+		const attr = getAttributeName(name);
+		if (attr !== name && original[attr] != null) {
+			continue;
+		}
+
+		const value = original[name];
+		props[attr] =
+			typeof value === "boolean"
+				? // true is kept for attributes which only have to be present
+					formatBoolean(attr.replace(/^attr:/, ""), value) || value
+				: value;
+	}
+
 	if (typeof props.style === "object" && props.style !== null) {
 		props.style = printStyleObject(props.style);
 	}
@@ -473,6 +489,7 @@ function normalizeProps(props: Record<string, any>): Record<string, any> {
 function expandElement(
 	renderer: HTMLRenderer,
 	{tag, definition, props, children}: Placeholder,
+	root: unknown,
 ): Promise<string> | string {
 	const prepared = definition.prepare(normalizeProps(props));
 	if (prepared.template === null) {
@@ -488,7 +505,7 @@ function expandElement(
 	// Light children follow the declarative shadow root, where slots project
 	// them.
 	const template = printAttrs("template", prepared.template);
-	const inner = expand(renderer, children);
+	const inner = expand(renderer, children, root);
 	if (inner instanceof Promise) {
 		// The contents may throw before anything reads the children.
 		inner.catch(() => {});
@@ -510,15 +527,31 @@ function expandElement(
 export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 	constructor() {
 		const registry = new Map<string, Definition>();
-		const placeholders = new Map<string, Placeholder>();
+		// Renders without a root share a map. The others belong to their root, so
+		// that a root which is dropped without being unmounted takes them along.
+		const rootless = new Map<string, Placeholder>();
+		const rooted = new WeakMap<object, Map<string, Placeholder>>();
+		const getPlaceholders = (root: unknown): Map<string, Placeholder> => {
+			if (typeof root !== "object" || root === null) {
+				return rootless;
+			}
+
+			let placeholders = rooted.get(root);
+			if (!placeholders) {
+				placeholders = new Map();
+				rooted.set(root, placeholders);
+			}
+
+			return placeholders;
+		};
 		const nonce = Math.random().toString(36).slice(2);
 		const ids = new WeakMap<TextNode, string>();
 		let nextId = 0;
-		let removed: Array<string> = [];
+		let removed: Array<() => unknown> = [];
 		super({
 			...impl,
 			arrange(data) {
-				const {tag, node, props, children, scope} = data;
+				const {tag, node, props, children, scope, root} = data;
 				// Inside SVG and MathML, a hyphenated tag is a foreign element, not
 				// a custom element.
 				const definition =
@@ -542,7 +575,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 					ids.set(node, id);
 				}
 
-				placeholders.set(id, {
+				getPlaceholders(root).set(id, {
 					tag: tag as string,
 					definition,
 					props,
@@ -557,15 +590,16 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 					// expanded, so the placeholders have to outlive them.
 					if (!removed.length) {
 						setTimeout(() => {
-							for (const id of removed) {
-								placeholders.delete(id);
+							for (const remove of removed) {
+								remove();
 							}
 
 							removed = [];
 						});
 					}
 
-					removed.push(id);
+					const placeholders = getPlaceholders(data.root);
+					removed.push(() => placeholders.delete(id));
 				}
 
 				impl.remove?.(data);
@@ -573,7 +607,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		});
 		states.set(this, {
 			registry,
-			placeholders,
+			getPlaceholders,
 			pattern: new RegExp(`<!--crank-element:${nonce}:(\\d+)-->`, "g"),
 		});
 	}
@@ -583,7 +617,7 @@ export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 		root?: any,
 		bridge?: Context,
 	): Promise<string> | string {
-		return expand(this, super.render(children, root, bridge));
+		return expand(this, super.render(children, root, bridge), root);
 	}
 
 	/**

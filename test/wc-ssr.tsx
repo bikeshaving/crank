@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 /** @jsx createElement */
 import {describe, test, afterEach, expect} from "@b9g/libuild/test";
-import {createElement} from "../src/crank.js";
+import {Copy, createElement} from "../src/crank.js";
 import type {Context} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
 import {HTMLRenderer} from "../src/html.js";
@@ -647,6 +647,72 @@ describe("wc SSR parity", () => {
 		expect(render({style: {color: "red"}})).toBe("false  color:red;");
 		// Objects are not assigned to properties which only have a getter.
 		expect(render({fixed: {}, dataset: {a: 1}})).toBe("false  null");
+	});
+
+	test("render reads booleans and property names as they are printed", () => {
+		const name = tag("x-words");
+		const names = [
+			"aria-hidden",
+			"aria-busy",
+			"aria-pressed",
+			"draggable",
+			"contenteditable",
+			"data-on",
+			"data-off",
+		];
+		class El extends CrankHTMLElement {
+			render() {
+				return names.map((name) => String(this.getAttribute(name))).join(" ");
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		const result = html.render(
+			createElement(name, {
+				"aria-hidden": true,
+				"aria-busy": false,
+				ariaPressed: false,
+				draggable: true,
+				"attr:contenteditable": false,
+				"data-on": true,
+				"data-off": false,
+			}),
+		) as string;
+		const div = document.createElement("div");
+		div.innerHTML = result;
+		const printed = names.map((name) =>
+			String(div.firstElementChild!.getAttribute(name)),
+		);
+		expect(printed.join(" ")).toBe("true false false true false  null");
+		expect(result.replace(/<.*?>/g, "")).toBe(printed.join(" "));
+	});
+
+	test("elements are kept for each root", async () => {
+		const name = tag("x-roots");
+		class El extends CrankHTMLElement {
+			static props = {label: String};
+			render({label}: {label: string}) {
+				return label;
+			}
+		}
+
+		customElements.define(name, El);
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		const print = (label: string) =>
+			`<div><${name} label="${label}"><template shadowrootmode="open">${label}</template></${name}></div>`;
+		const a = {};
+		const b = {};
+		const element = (label: string) =>
+			createElement("div", null, createElement(name, {label}));
+		expect(html.render(element("a"), a)).toBe(print("a"));
+		expect(html.render(element("b"), b)).toBe(print("b"));
+		html.render(null, a);
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(html.render(createElement(Copy), b)).toBe(print("b"));
+		expect(html.render(element("c"), a)).toBe(print("c"));
 	});
 
 	test("an error in a constructor is thrown as it is", () => {
