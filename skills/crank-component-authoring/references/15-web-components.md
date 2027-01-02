@@ -106,6 +106,11 @@ property and the attribute are always in sync, so `el.speed = 5` and
 Setting a string, number or keyword prop to `null` or `undefined` removes its
 attribute.
 
+Some names throw an error: `children`, `key`, `ref`, `copy` and `hydrate`, which
+mean something to Crank, the names of `CrankHTMLElement`'s own methods, like
+`render`, and two names which only differ in case, because they would share an
+attribute.
+
 Props can't be arrays or objects, because those don't fit in an attribute. Pass
 lists and other structured content as children instead, and show them with
 `<slot>`:
@@ -132,6 +137,9 @@ render({speed}) {
 
 This treats `speed="0"` as missing too. To tell them apart, check
 `this.hasAttribute("speed")`.
+
+Don't write a default as a class field, like `speed = 6`. It would replace the
+value from the page, so it throws an error.
 
 ### Other properties
 

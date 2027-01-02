@@ -4,6 +4,7 @@ import {describe, test, afterEach, expect} from "@b9g/libuild/test";
 import {createElement} from "../src/crank.js";
 import type {Context} from "../src/crank.js";
 import {renderer} from "../src/dom.js";
+import {HTMLRenderer} from "../src/html.js";
 import {CrankHTMLElement} from "../src/wc.js";
 import type {ElementProps, EventHandlers} from "../src/wc.js";
 
@@ -217,6 +218,93 @@ describe("wc", () => {
 		customElements.define(tag("x-type"), El);
 		expect(() => new El()).toThrow(TypeError);
 		expect(() => new El()).toThrow(TypeError);
+	});
+
+	test("props with names which cannot work throw", () => {
+		const create = (props: any) => {
+			class El extends CrankHTMLElement {
+				static props = props;
+			}
+
+			customElements.define(tag("x-reserved"), El);
+			return new El();
+		};
+
+		for (const name of [
+			"children",
+			"key",
+			"ref",
+			"copy",
+			"hydrate",
+			"render",
+			"requestUpdate",
+			"updateComplete",
+		]) {
+			expect(() => create({[name]: String})).toThrow(
+				`El cannot have a prop named ${name}`,
+			);
+		}
+
+		expect(() => create({fooBar: String, foobar: String})).toThrow(
+			"El has two props which use the foobar attribute",
+		);
+		// Names of built-in properties are fine.
+		expect(create({title: String, hidden: Boolean}).title).toBe("");
+	});
+
+	test("a class field named like a prop throws", () => {
+		const name = tag("x-field");
+		class El extends CrankHTMLElement {
+			static props = {speed: Number};
+			speed = 5;
+			render() {
+				return this.speed;
+			}
+		}
+
+		const errors: Array<string> = [];
+		const onerror = (ev: ErrorEvent) => {
+			ev.preventDefault();
+			errors.push(ev.error.message);
+		};
+		window.addEventListener("error", onerror);
+		try {
+			// One is upgraded with a value from the page, and one is created.
+			const el = document.createElement(name) as any;
+			el.speed = 10;
+			document.body.appendChild(el);
+			customElements.define(name, El);
+			document.body.appendChild(new El());
+		} finally {
+			window.removeEventListener("error", onerror);
+		}
+
+		expect(errors.length).toBe(2);
+		for (const message of errors) {
+			expect(message).toContain("has a class field named speed");
+		}
+
+		const html = new HTMLRenderer();
+		html.define(name, El);
+		expect(() => html.render(createElement(name, null))).toThrow(
+			"has a class field named speed",
+		);
+	});
+
+	test("a property set before upgrade can be set again before it connects", () => {
+		const name = tag("x-again");
+		const el = document.createElement(name) as any;
+		el.value = 5;
+		class El extends CrankHTMLElement {
+			static props = {value: Number};
+		}
+
+		customElements.define(name, El);
+		customElements.upgrade(el);
+		el.value = 6;
+		document.body.appendChild(el);
+		expect(el.getAttribute("value")).toBe("6");
+		expect(Object.keys(el)).toEqual([]);
 	});
 
 	test("a keyword prop without keywords throws", () => {

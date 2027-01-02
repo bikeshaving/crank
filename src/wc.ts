@@ -41,7 +41,7 @@ export type EventHandlers<O> = O extends {events: infer E}
  * An event's class in `static events`: `Event`, `MouseEvent`, or a generic
  * one with its type argument, like `CustomEvent<number>`.
  */
-export type EventType = abstract new (...args: any) => Event;
+type EventType = abstract new (...args: any) => Event;
 
 // Event types with a built-in handler property (onchange, oninput, ...) keep
 // the platform's, which already fires for dispatched events of that type.
@@ -55,7 +55,7 @@ type Props = Record<string, unknown>;
  * A prop's declared type in `static props`: `String`, `Number`, `Boolean`, or
  * an array of keywords. Each reflects to an attribute.
  */
-export type PropType =
+type PropType =
 	| StringConstructor
 	| NumberConstructor
 	| BooleanConstructor
@@ -65,7 +65,7 @@ export type PropType =
  * What `CrankHTMLElement` reads its types from: usually the class itself
  * (`typeof X`), whose static fields have these shapes.
  */
-export interface ElementOptions {
+interface ElementOptions {
 	events?: Record<string, EventType>;
 	props?: Record<string, PropType>;
 }
@@ -428,6 +428,8 @@ function getProps(el: CrankHTMLElementImpl): Props {
 	return props;
 }
 
+// Props which mean something to Crank when they are passed to a component.
+const crankProps = new Set(["children", "key", "ref", "copy", "hydrate"]);
 // Classes whose declared props have accessors on their prototype.
 const defined = new WeakSet<Function>();
 // The getters of those accessors, which a subclass may declare differently.
@@ -455,7 +457,21 @@ function defineProps(ctor: typeof CrankHTMLElementImpl): void {
 	}
 
 	const declared = ctor.props;
+	const attrs = new Set<string>();
 	for (const name in declared) {
+		const attr = name.toLowerCase();
+		if (
+			crankProps.has(name) ||
+			Object.prototype.hasOwnProperty.call(CrankHTMLElementImpl.prototype, name)
+		) {
+			throw new TypeError(`${ctor.name} cannot have a prop named ${name}`);
+		} else if (attrs.has(attr)) {
+			throw new TypeError(
+				`${ctor.name} has two props which use the ${attr} attribute`,
+			);
+		}
+
+		attrs.add(attr);
 		if (!hasOwnAccessor(ctor, name)) {
 			Object.defineProperty(
 				ctor.prototype,
@@ -541,28 +557,49 @@ function createAccessor(name: string, type: PropType): PropertyDescriptor {
 	return descriptor;
 }
 
+function hasAccessor(el: CrankHTMLElementImpl, name: string): boolean {
+	let proto = Object.getPrototypeOf(el);
+	while (proto && proto !== Base.prototype) {
+		const desc = Object.getOwnPropertyDescriptor(proto, name);
+		if (desc && (desc.get || desc.set)) {
+			return true;
+		}
+
+		proto = Object.getPrototypeOf(proto);
+	}
+
+	return false;
+}
+
 // Properties assigned before the element was upgraded sit as own data
-// properties shadowing the class accessors. Re-apply each through its accessor
-// so getters/setters (and their re-render) take effect.
+// properties shadowing the class accessors. This runs in the constructor, and
+// hides them from enumeration. Assigning to one keeps it hidden, but a class
+// field defines it again, which is how upgradeProperties() tells them apart.
+function markProperties(el: CrankHTMLElementImpl): void {
+	for (const name of Object.keys(el)) {
+		const own = Object.getOwnPropertyDescriptor(el, name)!;
+		if ("value" in own && own.configurable && hasAccessor(el, name)) {
+			Object.defineProperty(el, name, {enumerable: false});
+		}
+	}
+}
+
+// Re-applies each of those properties through its accessor so getters/setters
+// (and their re-render) take effect.
 function upgradeProperties(el: CrankHTMLElementImpl): void {
-	for (const key of Object.keys(el)) {
-		const own = Object.getOwnPropertyDescriptor(el, key);
-		if (!own || !("value" in own)) {
+	const declared = (el.constructor as typeof CrankHTMLElementImpl).props;
+	for (const name of Object.getOwnPropertyNames(el)) {
+		const own = Object.getOwnPropertyDescriptor(el, name)!;
+		if (!("value" in own) || !hasAccessor(el, name)) {
 			continue;
+		} else if (own.enumerable && declared && name in declared) {
+			throw new TypeError(
+				`<${el.localName}> has a class field named ${name}, which would replace the value from the page. For a default, use || in render.`,
+			);
 		}
 
-		let proto = Object.getPrototypeOf(el);
-		while (proto && proto !== Base.prototype) {
-			const desc = Object.getOwnPropertyDescriptor(proto, key);
-			if (desc && (desc.get || desc.set)) {
-				const value = (el as any)[key];
-				delete (el as any)[key];
-				(el as any)[key] = value;
-				break;
-			}
-
-			proto = Object.getPrototypeOf(proto);
-		}
+		delete (el as any)[name];
+		(el as any)[name] = own.value;
 	}
 }
 
@@ -687,6 +724,7 @@ function renderForServer(
 	props: Record<string, any>,
 ): ServerRender {
 	const el = constructForServer(ctor, tagName);
+	upgradeProperties(el);
 	applyProps(el, props);
 	return {
 		children: createElement(components.get(el)!, getProps(el)),
@@ -828,6 +866,7 @@ class CrankHTMLElementImpl<O extends ElementOptions = {}> extends Base {
 		super();
 		const ctor = this.constructor as typeof CrankHTMLElementImpl;
 		defineProps(ctor);
+		markProperties(this);
 		roots.set(this, attachRoot(this, ctor.shadow));
 		components.set(this, (props: Props, ctx: Context) =>
 			this.render(props as ElementProps<O>, ctx),
