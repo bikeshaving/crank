@@ -1,5 +1,5 @@
 import {Portal, Renderer} from "./crank.js";
-import type {ElementValue, RenderAdapter} from "./crank.js";
+import type {Children, Context, ElementValue, RenderAdapter} from "./crank.js";
 import {camelToKebabCase, formatStyleValue} from "./_css.js";
 import {formatBoolean, getAttributeName} from "./_attrs.js";
 import {fromReactName, fromReactValue, hasInnerHTML} from "./_react.js";
@@ -53,6 +53,13 @@ function printStyleObject(style: Record<string, any>): string {
 	}
 
 	return cssStrings.join("");
+}
+
+// class={{"foo bar": true, "baz": false}} syntax
+function printClasses(value: Record<string, unknown>): string {
+	return Object.keys(value)
+		.filter((name) => value[name])
+		.join(" ");
 }
 
 function printInnerHTML(props: Record<string, any>): string | undefined {
@@ -118,10 +125,7 @@ function printAttrs(
 			if (typeof value === "string" || value === true) {
 				attrs.push(`class="${escape(value === true ? "" : value)}"`);
 			} else if (typeof value === "object" && value !== null) {
-				// class={{"foo bar": true, "baz": false}} syntax
-				const classes = Object.keys(value)
-					.filter((k) => value[k])
-					.join(" ");
+				const classes = printClasses(value);
 				if (classes) {
 					attrs.push(`class="${escape(classes)}"`);
 				}
@@ -347,9 +351,311 @@ export const impl: Partial<RenderAdapter<TextNode, string, TextNode, string>> =
 		},
 	};
 
+// Classes which can render on the server (CrankHTMLElement) expose a function
+// under this key. Given a tag name, it returns a function which prepares an
+// element for rendering from its props. The HTML renderer never imports the
+// web components module.
+const _ServerRender = Symbol.for("crank.ServerRender");
+
+interface ServerRender {
+	children: Children;
+	template: Record<string, unknown> | null;
+}
+
+interface Definition {
+	ctor: Function;
+	prepare(props: Record<string, any>): ServerRender;
+}
+
+interface Placeholder {
+	tag: string;
+	definition: Definition;
+	props: Record<string, any>;
+	children: string;
+}
+
+interface CustomElementState {
+	registry: Map<string, Definition>;
+	// By id, for each root. An entry lives as long as its node, because a node
+	// Crank keeps across renders (copy, a reused element) expands again.
+	getPlaceholders(root: unknown): Map<string, Placeholder>;
+	pattern: RegExp;
+}
+
+const states = new WeakMap<HTMLRenderer, CustomElementState>();
+
+const reservedNames = new Set([
+	"annotation-xml",
+	"color-profile",
+	"font-face",
+	"font-face-src",
+	"font-face-uri",
+	"font-face-format",
+	"font-face-name",
+	"missing-glyph",
+]);
+
+// A simplified version of the HTML spec's valid custom element name.
+function isValidElementName(name: string): boolean {
+	return (
+		/^[a-z][^\sA-Z/>=]*-[^\sA-Z/>=]*$/.test(name) && !reservedNames.has(name)
+	);
+}
+
+function then<T, U>(
+	value: Promise<T> | T,
+	fn: (value: T) => Promise<U> | U,
+): Promise<U> | U {
+	return value instanceof Promise ? value.then(fn) : fn(value as T);
+}
+
+// Replaces each placeholder in rendered HTML with its element, rendered in a
+// root of its own as it would be in a browser.
+function expand(
+	renderer: HTMLRenderer,
+	html: Promise<string> | string,
+	root: unknown,
+): Promise<string> | string {
+	return then(html, (html) => {
+		const {registry, getPlaceholders, pattern} = states.get(renderer)!;
+		if (!registry.size) {
+			return html;
+		}
+
+		const placeholders = getPlaceholders(root);
+		const parts: Array<Promise<string> | string> = [];
+		let isAsync = false;
+		let last = 0;
+		for (const match of html.matchAll(pattern)) {
+			parts.push(html.slice(last, match.index));
+			last = match.index + match[0].length;
+			const placeholder = placeholders.get(match[1]);
+			if (placeholder) {
+				const part = expandElement(renderer, placeholder, root);
+				if (part instanceof Promise) {
+					// A later element may throw before anything reads this one.
+					part.catch(() => {});
+					isAsync = true;
+				}
+
+				parts.push(part);
+			}
+		}
+
+		parts.push(html.slice(last));
+		return isAsync
+			? Promise.all(parts).then((parts) => parts.join(""))
+			: parts.join("");
+	});
+}
+
+// Turns the props which are printed in a different form into attributes, so
+// that render reads the same values from the element as the browser would.
+function normalizeProps(original: Record<string, any>): Record<string, any> {
+	const props: Record<string, any> = {};
+	for (const name in original) {
+		const attr = getAttributeName(name);
+		if (attr !== name && original[attr] != null) {
+			continue;
+		}
+
+		const value = original[name];
+		props[attr] =
+			typeof value === "boolean"
+				? // true is kept for attributes which only have to be present
+					formatBoolean(attr.replace(/^attr:/, ""), value) || value
+				: value;
+	}
+
+	if (typeof props.style === "object" && props.style !== null) {
+		props.style = printStyleObject(props.style);
+	}
+
+	if ("className" in props) {
+		if (!("class" in props)) {
+			props.class = props.className;
+		}
+
+		delete props.className;
+	}
+
+	if (typeof props.class === "object" && props.class !== null) {
+		props.class = printClasses(props.class) || undefined;
+	}
+
+	return props;
+}
+
+function expandElement(
+	renderer: HTMLRenderer,
+	{tag, definition, props, children}: Placeholder,
+	root: unknown,
+): Promise<string> | string {
+	const prepared = definition.prepare(normalizeProps(props));
+	if (prepared.template === null) {
+		if (children) {
+			console.error(
+				`<${tag}> renders into itself, so its children are ignored. Use a shadow root and a <slot> to show them.`,
+			);
+		}
+
+		return then(renderer.render(prepared.children), print);
+	}
+
+	// Light children follow the declarative shadow root, where slots project
+	// them.
+	const template = printAttrs("template", prepared.template);
+	const inner = expand(renderer, children, root);
+	if (inner instanceof Promise) {
+		// The contents may throw before anything reads the children.
+		inner.catch(() => {});
+	}
+
+	return then(renderer.render(prepared.children), (contents) =>
+		then(inner, (children) =>
+			print(`<template ${template}>${contents}</template>${children}`),
+		),
+	);
+
+	function print(inner: string): string {
+		// The tag's attributes come from its props, as for any element.
+		const attrs = printAttrs(tag, props);
+		return `<${tag}${attrs.length ? " " : ""}${attrs}>${inner}</${tag}>`;
+	}
+}
+
 export class HTMLRenderer extends Renderer<TextNode, string, any, string> {
 	constructor() {
-		super(impl);
+		const registry = new Map<string, Definition>();
+		// Renders without a root share a map. The others belong to their root, so
+		// that a root which is dropped without being unmounted takes them along.
+		const rootless = new Map<string, Placeholder>();
+		const rooted = new WeakMap<object, Map<string, Placeholder>>();
+		const getPlaceholders = (root: unknown): Map<string, Placeholder> => {
+			if (typeof root !== "object" || root === null) {
+				return rootless;
+			}
+
+			let placeholders = rooted.get(root);
+			if (!placeholders) {
+				placeholders = new Map();
+				rooted.set(root, placeholders);
+			}
+
+			return placeholders;
+		};
+		const nonce = Math.random().toString(36).slice(2);
+		const ids = new WeakMap<TextNode, string>();
+		let nextId = 0;
+		let removed: Array<() => unknown> = [];
+		super({
+			...impl,
+			arrange(data) {
+				const {tag, node, props, children, scope, root} = data;
+				// Inside SVG and MathML, a hyphenated tag is a foreign element, not
+				// a custom element.
+				const definition =
+					typeof tag === "string" && scope === undefined
+						? registry.get(tag)
+						: undefined;
+				if (!definition) {
+					return impl.arrange!(data);
+				} else if ("innerHTML" in props || "dangerouslySetInnerHTML" in props) {
+					console.error(
+						`<${tag as string}> is a defined custom element, so its innerHTML is ignored.`,
+					);
+				}
+
+				// A defined element renders in a root of its own once this render
+				// finishes, so for now it is a placeholder. Text is escaped, so no
+				// rendered text can contain one.
+				let id = ids.get(node);
+				if (id === undefined) {
+					id = String(nextId++);
+					ids.set(node, id);
+				}
+
+				getPlaceholders(root).set(id, {
+					tag: tag as string,
+					definition,
+					props,
+					children: join(children),
+				});
+				node.value = `<!--crank-element:${nonce}:${id}-->`;
+			},
+			remove(data) {
+				const id = ids.get(data.node);
+				if (id !== undefined) {
+					// A render without a root removes its nodes before its HTML is
+					// expanded, so the placeholders have to outlive them.
+					if (!removed.length) {
+						setTimeout(() => {
+							for (const remove of removed) {
+								remove();
+							}
+
+							removed = [];
+						});
+					}
+
+					const placeholders = getPlaceholders(data.root);
+					removed.push(() => placeholders.delete(id));
+				}
+
+				impl.remove?.(data);
+			},
+		});
+		states.set(this, {
+			registry,
+			getPlaceholders,
+			pattern: new RegExp(`<!--crank-element:${nonce}:(\\d+)-->`, "g"),
+		});
+	}
+
+	render(
+		children: Children,
+		root?: any,
+		bridge?: Context,
+	): Promise<string> | string {
+		return expand(this, super.render(children, root, bridge), root);
+	}
+
+	/**
+	 * Registers a custom element class with this renderer, the server's
+	 * equivalent of `customElements.define`. A shadow DOM element renders its
+	 * contents as a declarative shadow root, in a root of its own as in a
+	 * browser. A light DOM element renders its contents inside its tag, and
+	 * ignores children passed to it. Both hydrate in the browser.
+	 *
+	 * Defining the same tag with the same class again does nothing.
+	 */
+	define(tagName: string, ctor: CustomElementConstructor): void {
+		const {registry} = states.get(this)!;
+		const existing = registry.get(tagName);
+		if (existing && existing.ctor === ctor) {
+			return;
+		} else if (existing) {
+			throw new Error(`<${tagName}> has already been defined`);
+		} else if (!isValidElementName(tagName)) {
+			throw new SyntaxError(`"${tagName}" is not a valid custom element name`);
+		} else if (typeof (ctor as any)[_ServerRender] !== "function") {
+			throw new TypeError(
+				`Cannot define <${tagName}>: ${ctor.name || "class"} is not a CrankHTMLElement`,
+			);
+		}
+
+		for (const [name, definition] of registry) {
+			if (definition.ctor === ctor) {
+				throw new Error(
+					`${ctor.name || "class"} has already been defined as <${name}>`,
+				);
+			}
+		}
+
+		registry.set(tagName, {
+			ctor,
+			prepare: (ctor as any)[_ServerRender](tagName),
+		});
 	}
 }
 

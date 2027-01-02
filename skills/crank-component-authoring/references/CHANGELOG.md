@@ -37,6 +37,36 @@
   `defaultChecked`, `defaultSelected` and `defaultMuted` are printed under the
   names of their attributes.
 
+- **`@b9g/crank/wc` — write Web Components with Crank**
+  A `CrankHTMLElement` base class: declare configuration as static fields
+  (`props`, `events`, `shadow`, `formAssociated`) and write a `render`
+  method, which is a normal Crank component in any of the four forms.
+  `static props = {label: String, count: Number, open: Boolean, size:
+  ["medium", "small"]}` declares the element's properties. Each reflects to
+  the attribute of the same name, both ways, and becomes an accessor on the
+  element and a prop `render` receives. Elements
+  render into an open shadow root by default; `shadow` takes the options
+  passed to `attachShadow`, or `null` for light DOM.
+  `requestUpdate()` queues a microtask-batched re-render, and
+  `updateComplete` resolves once the element has finished rendering. Errors
+  thrown from `render` dispatch a cancelable `error` event on the element.
+  `static events = {bounce: Event, pick: CustomEvent<number>}` declares the
+  events the element emits and generates an `on<type>` handler property for
+  each. `class X extends CrankHTMLElement<typeof X>` types those handlers by
+  their event class, and `ElementProps<typeof X>` types the props `render`
+  receives from `static props`.
+
+- **Server rendering for web components**
+  `HTMLRenderer.prototype.define(tagName, ctor)` registers a `CrankHTMLElement`
+  class with the HTML renderer, which then renders a shadow DOM element's
+  contents as a declarative shadow root, and a light DOM element's contents
+  inside its tag. The element hydrates them in the browser. The module loads
+  where there is no DOM.
+
+- **Hydration leaves the contents of childless custom elements alone**
+  A custom element which is not passed children renders its own, so
+  `hydrate()` no longer removes what the server put in it.
+
 ### Performance
 - **The `jsx` template tag caches static subtrees** (#383)
   Parts of a template with no expressions are built once and the same element
@@ -46,6 +76,10 @@
   out-of-band DOM mutations to them are no longer overwritten on re-render.
 
 ### Fixed
+- **Function components render again after an error** (#363)
+  When a function component threw or its promise rejected, it rendered nothing
+  from then on, even if later renders succeeded.
+
 - **Elements which are reused while a render is pending are updated.** When a
   component got new children and refreshed before they had finished rendering,
   the old children stayed in the document. It also happened with `<Copy />`.

@@ -120,4 +120,20 @@ describe("sync function", () => {
 		renderer.render(<Component />, document.body);
 		expect(ctx1).toBe(ctx2);
 	});
+
+	test("renders again after a run which throws", () => {
+		function Component({fail}: {fail: boolean}): Element {
+			if (fail) {
+				throw new Error("boom");
+			}
+
+			return <span>ok</span>;
+		}
+
+		expect(() =>
+			renderer.render(<Component fail={true} />, document.body),
+		).toThrow("boom");
+		renderer.render(<Component fail={false} />, document.body);
+		expect(document.body.innerHTML).toBe("<span>ok</span>");
+	});
 });
